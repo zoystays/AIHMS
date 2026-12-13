@@ -1,5 +1,5 @@
 """FastAPI application entry point for AIHMS Rates & Inventory backend."""
-
+import os
 import asyncio
 from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI, status
@@ -34,12 +34,16 @@ async def _tentative_expiration_loop() -> None:
         await asyncio.sleep(15)
 
 
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Verify database tables, seed initial data, and start tentative expiry worker."""
-    init_and_seed()
+    """Start the application without modifying the production database schema."""
+    if os.getenv("APP_ENV", "development").lower() != "production":
+        init_and_seed()
+
     with SessionLocal() as db:
         expire_tentative_bookings(db)
+
     worker = asyncio.create_task(_tentative_expiration_loop())
     try:
         yield
@@ -47,54 +51,3 @@ async def lifespan(_app: FastAPI):
         worker.cancel()
         with suppress(asyncio.CancelledError):
             await worker
-
-
-app = FastAPI(
-    title="AIHMS Rates & Inventory API",
-    version="1.0.0",
-    lifespan=lifespan,
-)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.cors_origin_list,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-app.include_router(auth_router)
-app.include_router(rates_router)
-app.include_router(rooms_router)
-app.include_router(bulk_router)
-app.include_router(bookings_router)
-app.include_router(settings_router)
-app.include_router(logs_router)
-app.include_router(webhooks_router)
-app.include_router(hotels_router)
-app.include_router(hotel_admin_router)
-app.include_router(super_admin_router)
-
-
-@app.get("/", tags=["Health"])
-def root():
-    """Provide basic API service metadata at the root URL."""
-    return {
-        "status": "ok",
-        "service": "AIHMS Rates & Inventory API",
-        "health": "/api/health",
-        "docs": "/docs",
-    }
-
-
-@app.get("/api/health", tags=["Health"])
-def health_check():
-    """Confirm API availability and live MySQL connection."""
-    try:
-        check_db_connection()
-        return {"status": "ok", "database": "connected"}
-    except SQLAlchemyError as exc:
-        return JSONResponse(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            content={"status": "error", "database": "disconnected", "detail": str(exc)},
-        )
