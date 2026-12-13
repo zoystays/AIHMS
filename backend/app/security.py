@@ -1,0 +1,315 @@
+"""Security helpers: Argon2 password hashing, JWT + session validation, rate limiting, and RBAC."""
+
+from collections import defaultdict, deque
+from datetime import datetime, timedelta, timezone
+import hashlib
+import re
+import secrets
+from threading import Lock
+from typing import Callable
+
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerifyMismatchError
+from fastapi import Depends, HTTPException, Request, status
+import jwt
+from jwt import InvalidTokenError
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.database import get_db
+from app.models import AuthSession, User
+
+SESSION_COOKIE_NAME = "aihms_session"
+
+ALL_PERMISSIONS = (
+    "update_rates",
+    "update_rooms",
+    "bulk_update",
+    "live_bookings",
+    "create_reservation",
+    "settings",
+    "onboard_property",
+    "manage_users",
+)
+
+ROLE_DEFAULT_PERMISSIONS: dict[str, list[str]] = {
+    "super_admin": list(ALL_PERMISSIONS),
+    "hotel_admin": [
+        "update_rates",
+        "update_rooms",
+        "bulk_update",
+        "live_bookings",
+        "create_reservation",
+        "settings",
+    ],
+    "hotel_owner": [
+        "update_rates",
+        "update_rooms",
+        "bulk_update",
+        "live_bookings",
+        "create_reservation",
+        "settings",
+    ],
+    "staff": [
+        "update_rooms",
+        "live_bookings",
+        "create_reservation",
+    ],
+}
+
+_ph = PasswordHasher()
+
+# Thread-safe sliding window rate limiter for login attempts
+_LOGIN_ATTEMPTS: dict[str, deque[float]] = defaultdict(deque)
+_RATE_LOCK = Lock()
+MAX_LOGIN_ATTEMPTS = 5
+RATE_WINDOW_SECONDS = 300.0
+
+
+def hash_password(password: str) -> str:
+    """Hash a plaintext password using Argon2id."""
+    return _ph.hash(password)
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    """Verify a plaintext password against an Argon2id hash."""
+    if not stored_hash or not stored_hash.startswith("$argon2"):
+        return False
+    try:
+        return _ph.verify(stored_hash, password)
+    except (VerifyMismatchError, InvalidHashError):
+        return False
+
+
+def validate_password_strength(password: str) -> str | None:
+    """Return an error string if password does not meet complexity requirements."""
+    if len(password) < 8:
+        return "Password must be at least 8 characters long."
+    if len(password) > 128:
+        return "Password cannot exceed 128 characters."
+    if not re.search(r"[A-Z]", password):
+        return "Password must contain at least one uppercase letter."
+    if not re.search(r"[a-z]", password):
+        return "Password must contain at least one lowercase letter."
+    if not re.search(r"\d", password):
+        return "Password must contain at least one digit."
+    if not re.search(r"[^A-Za-z0-9]", password):
+        return "Password must contain at least one special character."
+    return None
+
+
+def hash_reset_token(raw_token: str) -> str:
+    """Hash a password-reset token with SHA-256 before storing or querying in MySQL."""
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def get_effective_permissions(user: User) -> list[str]:
+    """Compute effective permission list for a user based on role and assigned overrides."""
+    if user.role == "super_admin":
+        return list(ALL_PERMISSIONS)
+    if user.role in ("hotel_admin", "hotel_owner"):
+        return list(ROLE_DEFAULT_PERMISSIONS[user.role])
+    if isinstance(user.permissions_json, list):
+        allowed = set(ROLE_DEFAULT_PERMISSIONS["hotel_admin"])
+        return [p for p in user.permissions_json if p in allowed]
+    return list(ROLE_DEFAULT_PERMISSIONS["staff"])
+
+
+def _rate_key(request: Request, identifier: str) -> str:
+    client_host = request.client.host if request.client else "unknown"
+    return f"{client_host}:{identifier.strip().lower()}"
+
+
+def check_login_rate_limit(request: Request, identifier: str) -> None:
+    """Raise 429 Too Many Requests if failed attempts exceed threshold in window."""
+    key = _rate_key(request, identifier)
+    now = datetime.now(timezone.utc).timestamp()
+    with _RATE_LOCK:
+        bucket = _LOGIN_ATTEMPTS[key]
+        while bucket and (now - bucket[0]) > RATE_WINDOW_SECONDS:
+            bucket.popleft()
+        if len(bucket) >= MAX_LOGIN_ATTEMPTS:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many failed login attempts. Please try again in 5 minutes.",
+            )
+
+
+def record_failed_login(request: Request, identifier: str) -> None:
+    """Record a failed login timestamp for rate limiting."""
+    key = _rate_key(request, identifier)
+    now = datetime.now(timezone.utc).timestamp()
+    with _RATE_LOCK:
+        bucket = _LOGIN_ATTEMPTS[key]
+        while bucket and (now - bucket[0]) > RATE_WINDOW_SECONDS:
+            bucket.popleft()
+        bucket.append(now)
+
+
+def clear_login_attempts(request: Request, identifier: str) -> None:
+    """Clear failed login counter after a successful login."""
+    key = _rate_key(request, identifier)
+    with _RATE_LOCK:
+        _LOGIN_ATTEMPTS.pop(key, None)
+
+
+def create_access_session(
+    db: Session,
+    user: User,
+    remember_me: bool = False,
+) -> tuple[str, int | None]:
+    """Issue a signed JWT and persist its session ID in auth_sessions for revocation support."""
+    jti = secrets.token_hex(24)
+    now_utc = datetime.now(timezone.utc)
+    if remember_me:
+        delta = timedelta(days=settings.remember_me_expire_days)
+        max_age: int | None = int(delta.total_seconds())
+    else:
+        delta = timedelta(minutes=settings.access_token_expire_minutes)
+        max_age = None
+
+    exp_utc = now_utc + delta
+    payload = {
+        "sub": str(user.id),
+        "jti": jti,
+        "role": user.role,
+        "iat": int(now_utc.timestamp()),
+        "exp": int(exp_utc.timestamp()),
+    }
+    token = jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+
+    db.add(
+        AuthSession(
+            jti=jti,
+            user_id=user.id,
+            expires_at=exp_utc.replace(tzinfo=None),
+        )
+    )
+    db.commit()
+    return token, max_age
+
+
+def extract_token_from_request(request: Request) -> str | None:
+    """Read JWT from HttpOnly cookie first, or Authorization Bearer header."""
+    cookie_token = request.cookies.get(SESSION_COOKIE_NAME)
+    if cookie_token:
+        return cookie_token
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.startswith("Bearer "):
+        return auth_header[7:].strip() or None
+    return None
+
+
+def decode_and_validate_session(token: str, db: Session) -> tuple[User, AuthSession]:
+    """Verify JWT signature, expiry, active server-side session, and active user status."""
+    try:
+        payload = jwt.decode(
+            token,
+            settings.jwt_secret_key,
+            algorithms=[settings.jwt_algorithm],
+        )
+    except InvalidTokenError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required or session expired.",
+        ) from exc
+
+    jti = payload.get("jti")
+    sub = payload.get("sub")
+    if not jti or not sub:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authentication token.",
+        )
+
+    session_row = db.scalar(select(AuthSession).where(AuthSession.jti == jti))
+    now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+    if (
+        session_row is None
+        or session_row.revoked_at is not None
+        or session_row.expires_at <= now_naive
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session has expired or been logged out.",
+        )
+
+    user = db.scalar(select(User).where(User.id == int(sub)))
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authenticated user no longer exists.",
+        )
+    if user.account_status != "active":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Account is {user.account_status}.",
+        )
+    return user, session_row
+
+
+def get_current_user(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> User:
+    """FastAPI dependency returning the authenticated active User or 401/403."""
+    token = extract_token_from_request(request)
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required.",
+        )
+    user, _ = decode_and_validate_session(token, db)
+    return user
+
+
+def require_roles(*roles: str) -> Callable[[User], User]:
+    """Dependency enforcing that the authenticated user holds one of the given roles."""
+    allowed = set(roles)
+
+    def _checker(user: User = Depends(get_current_user)) -> User:
+        if user.role not in allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to perform this action.",
+            )
+        return user
+
+    return _checker
+
+
+def require_permission(permission: str) -> Callable[[User], User]:
+    """Dependency enforcing that the authenticated user holds the specified permission."""
+
+    def _checker(user: User = Depends(get_current_user)) -> User:
+        if permission not in get_effective_permissions(user):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to access this resource.",
+            )
+        return user
+
+    return _checker
+
+
+def require_external_api_token(request: Request) -> None:
+    """Authenticate external API integrations via X-API-Key or Authorization: Bearer <token>."""
+    expected = settings.external_api_token.strip()
+    if not expected:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="External API token authentication is not configured.",
+        )
+
+    provided = request.headers.get("X-API-Key", "").strip()
+    if not provided:
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.startswith("Bearer "):
+            provided = auth_header[7:].strip()
+
+    if not provided or not secrets.compare_digest(provided, expected):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing external API token.",
+        )

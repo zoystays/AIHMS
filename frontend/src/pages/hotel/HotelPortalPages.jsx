@@ -1,0 +1,526 @@
+import { useEffect, useState } from 'react';
+import { hotelOwnerApi } from '../../services/api';
+import StatusBadge from '../../components/common/StatusBadge';
+
+function PageState({ loading, error, children }) {
+  if (loading) {
+    return (
+      <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-xs text-slate-500">
+        Loading data...
+      </div>
+    );
+  }
+  if (error) {
+    return (
+      <div className="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-xs font-medium text-red-700">
+        {error}
+      </div>
+    );
+  }
+  return children;
+}
+
+export function HotelDashboardOverview() {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    hotelOwnerApi
+      .getDashboard()
+      .then(setData)
+      .catch((e) => setError(e?.message || 'Failed to load dashboard.'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const s = data?.summary || {};
+
+  return (
+    <div className="space-y-5 max-w-[1440px] mx-auto">
+      <div>
+        <h1 className="text-[22px] font-bold text-slate-900">
+          {data?.property?.name || 'Dashboard Overview'}
+        </h1>
+        <p className="text-[12.5px] text-slate-500 mt-0.5">
+          {data?.property?.city ? `${data.property.city} · Property overview` : 'Property overview'}
+        </p>
+      </div>
+
+      <PageState loading={loading} error={error}>
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div className="bg-white rounded-xl border border-slate-200 p-5">
+            <div className="text-xs font-semibold text-[#1D63C6]">Total Rooms</div>
+            <div className="mt-2 text-2xl font-bold text-slate-900">{s.total_rooms ?? 0}</div>
+            <div className="mt-1 text-xs text-slate-500">{s.room_categories ?? 0} categories</div>
+          </div>
+          <div className="bg-[#EAF9F0] rounded-xl border border-[#C6F0D8] p-5">
+            <div className="text-xs font-semibold text-[#15803D]">Available Today</div>
+            <div className="mt-2 text-2xl font-bold text-slate-900">{s.available_today ?? 0}</div>
+            <div className="mt-1 text-xs text-slate-600">{s.occupancy_pct ?? 0}% occupied</div>
+          </div>
+          <div className="bg-[#FDF2EA] rounded-xl border border-[#FCD9BD] p-5">
+            <div className="text-xs font-semibold text-[#C2410C]">Total Reservations</div>
+            <div className="mt-2 text-2xl font-bold text-slate-900">{s.total_bookings ?? 0}</div>
+            <div className="mt-1 text-xs text-slate-600">Assigned property only</div>
+          </div>
+          <div className="bg-[#F6EEFC] rounded-xl border border-[#E9D5FF] p-5">
+            <div className="text-xs font-semibold text-[#7E22CE]">Gross Revenue</div>
+            <div className="mt-2 text-2xl font-bold text-slate-900">
+              ₹{Number(s.total_revenue || 0).toLocaleString('en-IN')}
+            </div>
+            <div className="mt-1 text-xs text-slate-600">Confirmed &amp; active bookings</div>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-xl border border-slate-200 p-5">
+          <h2 className="text-[15px] font-bold text-slate-900 mb-3">Recent Reservations</h2>
+          {(data?.recent_bookings || []).length === 0 ? (
+            <p className="text-sm text-slate-500">No reservations found for this property.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-[13px] min-w-[600px]">
+                <thead>
+                  <tr className="border-b border-slate-200 text-xs text-slate-500 uppercase">
+                    <th className="py-2 pr-3">Booking ID</th>
+                    <th className="py-2 px-3">Guest</th>
+                    <th className="py-2 px-3">Dates</th>
+                    <th className="py-2 px-3">Amount</th>
+                    <th className="py-2 pl-3">State</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {data.recent_bookings.map((b) => (
+                    <tr key={b.id}>
+                      <td className="py-2.5 pr-3 font-semibold text-[#1D63C6]">#{b.booking_id}</td>
+                      <td className="py-2.5 px-3">{b.customer_name}</td>
+                      <td className="py-2.5 px-3 text-slate-600">
+                        {b.checkin_date} → {b.checkout_date}
+                      </td>
+                      <td className="py-2.5 px-3 font-semibold">
+                        ₹{Number(b.amount_after_tax || 0).toLocaleString('en-IN')}
+                      </td>
+                      <td className="py-2.5 pl-3">
+                        <StatusBadge label={b.state} variant="green" />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </PageState>
+    </div>
+  );
+}
+
+export function HotelMyPropertyPage() {
+  const [prop, setProp] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    hotelOwnerApi
+      .getProperty()
+      .then(setProp)
+      .catch((e) => setError(e?.message || 'Failed to load property details.'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  return (
+    <div className="space-y-5 max-w-4xl">
+      <h1 className="text-[22px] font-bold text-slate-900">My Property</h1>
+      <PageState loading={loading} error={error}>
+        {prop && (
+          <div className="bg-white rounded-xl border border-slate-200 p-6 grid grid-cols-1 sm:grid-cols-2 gap-4 text-[13px]">
+            <div>
+              <div className="text-xs text-slate-500">Property Name</div>
+              <div className="font-semibold text-slate-900 mt-0.5">{prop.name}</div>
+            </div>
+            <div>
+              <div className="text-xs text-slate-500">City / State</div>
+              <div className="font-semibold text-slate-900 mt-0.5">
+                {prop.city}
+                {prop.settings?.state ? `, ${prop.settings.state}` : ''}
+              </div>
+            </div>
+            <div className="sm:col-span-2">
+              <div className="text-xs text-slate-500">Address</div>
+              <div className="text-slate-800 mt-0.5">{prop.settings?.address || '—'}</div>
+            </div>
+            <div>
+              <div className="text-xs text-slate-500">Currency &amp; Timezone</div>
+              <div className="font-medium text-slate-800 mt-0.5">
+                {prop.settings?.currency} · {prop.settings?.timezone}
+              </div>
+            </div>
+            <div>
+              <div className="text-xs text-slate-500">Contact</div>
+              <div className="font-medium text-slate-800 mt-0.5">
+                {prop.settings?.phone || '—'} · {prop.settings?.email || '—'}
+              </div>
+            </div>
+          </div>
+        )}
+      </PageState>
+    </div>
+  );
+}
+
+export function HotelRoomsPage() {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    hotelOwnerApi
+      .getRooms()
+      .then(setData)
+      .catch((e) => setError(e?.message || 'Failed to load rooms.'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  return (
+    <div className="space-y-5 max-w-[1440px] mx-auto">
+      <h1 className="text-[22px] font-bold text-slate-900">Rooms</h1>
+      <PageState loading={loading} error={error}>
+        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+          <table className="w-full text-left border-collapse text-[13px]">
+            <thead>
+              <tr className="border-b border-slate-200 bg-[#F8FAFC] text-xs font-semibold text-slate-500 uppercase">
+                <th className="py-3 px-4">Room Category</th>
+                <th className="py-3 px-4">Code</th>
+                <th className="py-3 px-4">Total Rooms</th>
+                <th className="py-3 px-4">Available Today</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {(data?.rooms || []).map((r) => (
+                <tr key={r.id}>
+                  <td className="py-3 px-4 font-semibold text-slate-900">{r.name}</td>
+                  <td className="py-3 px-4 font-mono text-xs text-slate-600">{r.code}</td>
+                  <td className="py-3 px-4">{r.total_rooms}</td>
+                  <td className="py-3 px-4 font-semibold text-[#15803D]">{r.available_today}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </PageState>
+    </div>
+  );
+}
+
+export function HotelRatesPage() {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    hotelOwnerApi
+      .getRates()
+      .then(setData)
+      .catch((e) => setError(e?.message || 'Failed to load rates.'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  return (
+    <div className="space-y-5 max-w-[1440px] mx-auto">
+      <h1 className="text-[22px] font-bold text-slate-900">Rates</h1>
+      <PageState loading={loading} error={error}>
+        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+          <table className="w-full text-left border-collapse text-[13px]">
+            <thead>
+              <tr className="border-b border-slate-200 bg-[#F8FAFC] text-xs font-semibold text-slate-500 uppercase">
+                <th className="py-3 px-4">Room</th>
+                <th className="py-3 px-4">Rate Plan</th>
+                <th className="py-3 px-4">Meal Plan</th>
+                <th className="py-3 px-4 text-right">Base Rate (INR)</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {(data?.rates || []).map((rp) => (
+                <tr key={rp.id}>
+                  <td className="py-3 px-4 font-semibold text-slate-900">{rp.room_name}</td>
+                  <td className="py-3 px-4">{rp.label}</td>
+                  <td className="py-3 px-4 text-slate-600">{rp.meal_plan || '—'}</td>
+                  <td className="py-3 px-4 text-right font-bold text-[#1D63C6]">
+                    ₹{Number(rp.base_rate || 0).toLocaleString('en-IN')}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </PageState>
+    </div>
+  );
+}
+
+export function HotelReservationsPage() {
+  const [bookings, setBookings] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    hotelOwnerApi
+      .getBookings()
+      .then((res) => setBookings(res?.bookings || []))
+      .catch((e) => setError(e?.message || 'Failed to load reservations.'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  return (
+    <div className="space-y-5 max-w-[1440px] mx-auto">
+      <h1 className="text-[22px] font-bold text-slate-900">Reservations</h1>
+      <PageState loading={loading} error={error}>
+        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-[13px] min-w-[700px]">
+              <thead>
+                <tr className="border-b border-slate-200 bg-[#F8FAFC] text-xs font-semibold text-slate-500 uppercase">
+                  <th className="py-3 px-4">Booking ID</th>
+                  <th className="py-3 px-4">Guest</th>
+                  <th className="py-3 px-4">Channel</th>
+                  <th className="py-3 px-4">Stay Dates</th>
+                  <th className="py-3 px-4">Amount</th>
+                  <th className="py-3 px-4">State</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {bookings.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-8 text-center text-slate-500">
+                      No reservations found.
+                    </td>
+                  </tr>
+                ) : (
+                  bookings.map((b) => (
+                    <tr key={b.id}>
+                      <td className="py-3 px-4 font-semibold text-[#1D63C6]">#{b.booking_id}</td>
+                      <td className="py-3 px-4">{b.customer_name}</td>
+                      <td className="py-3 px-4">{b.channel}</td>
+                      <td className="py-3 px-4 text-slate-600">
+                        {b.checkin_date} → {b.checkout_date}
+                      </td>
+                      <td className="py-3 px-4 font-semibold">
+                        ₹{Number(b.amount_after_tax || 0).toLocaleString('en-IN')}
+                      </td>
+                      <td className="py-3 px-4">
+                        <StatusBadge label={b.state} variant="green" />
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </PageState>
+    </div>
+  );
+}
+
+export function HotelGuestsPage() {
+  const [guests, setGuests] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    hotelOwnerApi
+      .getGuests()
+      .then((res) => setGuests(res?.guests || []))
+      .catch((e) => setError(e?.message || 'Failed to load guests.'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  return (
+    <div className="space-y-5 max-w-[1440px] mx-auto">
+      <h1 className="text-[22px] font-bold text-slate-900">Guests</h1>
+      <PageState loading={loading} error={error}>
+        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+          <table className="w-full text-left border-collapse text-[13px]">
+            <thead>
+              <tr className="border-b border-slate-200 bg-[#F8FAFC] text-xs font-semibold text-slate-500 uppercase">
+                <th className="py-3 px-4">Name</th>
+                <th className="py-3 px-4">Email</th>
+                <th className="py-3 px-4">Phone</th>
+                <th className="py-3 px-4">Stays</th>
+                <th className="py-3 px-4 text-right">Total Spent</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {guests.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-8 text-center text-slate-500">
+                    No guest records found.
+                  </td>
+                </tr>
+              ) : (
+                guests.map((g, idx) => (
+                  <tr key={idx}>
+                    <td className="py-3 px-4 font-semibold text-slate-900">{g.name}</td>
+                    <td className="py-3 px-4 text-slate-600">{g.email || '—'}</td>
+                    <td className="py-3 px-4 text-slate-600">{g.phone || '—'}</td>
+                    <td className="py-3 px-4">{g.stays}</td>
+                    <td className="py-3 px-4 text-right font-bold">
+                      ₹{Number(g.total_spent || 0).toLocaleString('en-IN')}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </PageState>
+    </div>
+  );
+}
+
+export function HotelReportsPage() {
+  const [report, setReport] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    hotelOwnerApi
+      .getReports()
+      .then(setReport)
+      .catch((e) => setError(e?.message || 'Failed to load reports.'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const s = report?.summary || {};
+
+  return (
+    <div className="space-y-5 max-w-[1440px] mx-auto">
+      <h1 className="text-[22px] font-bold text-slate-900">Reports</h1>
+      <PageState loading={loading} error={error}>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="bg-white rounded-xl border border-slate-200 p-5">
+            <div className="text-xs text-slate-500">Active Bookings</div>
+            <div className="mt-1 text-2xl font-bold">{s.total_bookings ?? 0}</div>
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-5">
+            <div className="text-xs text-slate-500">Gross Revenue</div>
+            <div className="mt-1 text-2xl font-bold">
+              ₹{Number(s.total_revenue || 0).toLocaleString('en-IN')}
+            </div>
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-5">
+            <div className="text-xs text-slate-500">Net Revenue</div>
+            <div className="mt-1 text-2xl font-bold text-[#15803D]">
+              ₹{Number(s.net_revenue || 0).toLocaleString('en-IN')}
+            </div>
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-5">
+            <div className="text-xs text-slate-500">ADR</div>
+            <div className="mt-1 text-2xl font-bold">
+              ₹{Number(s.adr || 0).toLocaleString('en-IN')}
+            </div>
+          </div>
+        </div>
+      </PageState>
+    </div>
+  );
+}
+
+export function HotelProfilePage() {
+  const [form, setForm] = useState({ full_name: '', phone_number: '', email: '', property_name: '' });
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    hotelOwnerApi
+      .getProfile()
+      .then((res) =>
+        setForm({
+          full_name: res.full_name || '',
+          phone_number: res.phone_number || '',
+          email: res.email || '',
+          property_name: res.property_name || '',
+        })
+      )
+      .catch((e) => setError(e?.message || 'Failed to load profile.'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    setError('');
+    setSaved(false);
+    try {
+      await hotelOwnerApi.updateProfile({
+        full_name: form.full_name,
+        phone_number: form.phone_number,
+      });
+      setSaved(true);
+    } catch (err) {
+      setError(err?.message || 'Failed to update profile.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-5 max-w-2xl">
+      <h1 className="text-[22px] font-bold text-slate-900">Profile / Account Settings</h1>
+      <PageState loading={loading} error={error}>
+        {saved && (
+          <div className="rounded-lg bg-[#E6F7EE] border border-[#C6F0D8] px-4 py-2.5 text-xs font-semibold text-[#15803D]">
+            Profile updated successfully.
+          </div>
+        )}
+        <form onSubmit={handleSubmit} className="bg-white rounded-xl border border-slate-200 p-6 space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Full Name</label>
+            <input
+              type="text"
+              required
+              value={form.full_name}
+              onChange={(e) => setForm((p) => ({ ...p, full_name: e.target.value }))}
+              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-[#F8FAFC]"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Phone Number</label>
+            <input
+              type="text"
+              value={form.phone_number}
+              onChange={(e) => setForm((p) => ({ ...p, phone_number: e.target.value }))}
+              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-[#F8FAFC]"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Email (Read-Only)</label>
+            <input
+              type="text"
+              readOnly
+              value={form.email}
+              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-slate-50 text-slate-500"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Assigned Property</label>
+            <input
+              type="text"
+              readOnly
+              value={form.property_name}
+              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-slate-50 text-slate-500"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={saving}
+            className="px-4 py-2 rounded-lg bg-[#0E63C6] hover:bg-[#0B53A8] text-white text-xs font-semibold cursor-pointer"
+          >
+            {saving ? 'Saving...' : 'Save Profile'}
+          </button>
+        </form>
+      </PageState>
+    </div>
+  );
+}

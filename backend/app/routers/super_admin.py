@@ -1,0 +1,664 @@
+"""Super Admin multi-property APIs backed by the shared AIHMS MySQL database."""
+
+from datetime import date, timedelta
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
+from sqlalchemy import func, select, text
+from sqlalchemy.orm import Session, selectinload
+
+from app.database import get_db
+from app.models import (
+    Booking,
+    DailyInventory,
+    HotelSetting,
+    Property,
+    RatePublishLog,
+    RoomType,
+    User,
+)
+from app.security import require_roles
+
+router = APIRouter(
+    prefix="/api/super-admin",
+    tags=["Super Admin"],
+    dependencies=[Depends(require_roles("super_admin"))],
+)
+
+
+class HotelStatusUpdateRequest(BaseModel):
+    is_active: bool
+
+
+class SuperAdminBookingStatusRequest(BaseModel):
+    state: Literal["confirmed", "cancelled", "no_show", "checked_in", "checked_out"]
+
+
+def _fetch_legacy_reservations(db: Session) -> list[dict[str, Any]]:
+    """Read reservations from the reservations table joined with properties and ota_channels."""
+    sql = text(
+        """
+        SELECT
+            r.reservation_id,
+            r.booking_reference,
+            r.property_id,
+            p.name AS property_name,
+            COALESCE(c.name, 'Direct') AS channel,
+            r.guest_name,
+            r.guest_email,
+            r.guest_phone,
+            r.check_in_date,
+            r.check_out_date,
+            r.nights,
+            r.total_adults,
+            r.total_children,
+            r.gross_total_amount,
+            r.ota_commission_amount,
+            r.net_property_revenue,
+            r.payment_mode,
+            r.payment_status,
+            r.booking_status,
+            r.created_at
+        FROM reservations r
+        LEFT JOIN properties p ON p.property_id = r.property_id
+        LEFT JOIN ota_channels c ON c.channel_id = r.channel_id
+        ORDER BY r.created_at DESC
+        """
+    )
+    rows = db.execute(sql).mappings().all()
+    items: list[dict[str, Any]] = []
+    for r in rows:
+        items.append(
+            {
+                "id": f"res-{r['reservation_id']}",
+                "source_table": "reservations",
+                "booking_id": r["booking_reference"],
+                "property_id": int(r["property_id"]),
+                "property_name": r["property_name"] or f"Property #{r['property_id']}",
+                "channel": r["channel"],
+                "customer_name": r["guest_name"],
+                "customer_email": r["guest_email"] or "",
+                "customer_phone": r["guest_phone"] or "",
+                "room_name": "Assigned Room",
+                "checkin_date": r["check_in_date"].isoformat() if r["check_in_date"] else "",
+                "checkout_date": r["check_out_date"].isoformat() if r["check_out_date"] else "",
+                "num_room_nights": int(r["nights"] or 1),
+                "pax": int((r["total_adults"] or 1) + (r["total_children"] or 0)),
+                "amount_after_tax": float(r["gross_total_amount"] or 0),
+                "commission": float(r["ota_commission_amount"] or 0),
+                "net_after_tax": float(r["net_property_revenue"] or 0),
+                "payment_mode": r["payment_mode"] or "pay_at_hotel",
+                "payment_status": r["payment_status"] or "pending",
+                "state": r["booking_status"] or "confirmed",
+                "booked_on": r["created_at"].isoformat() if r["created_at"] else "",
+            }
+        )
+    return items
+
+
+def _collect_all_bookings(db: Session) -> list[dict[str, Any]]:
+    """Combine ORM Booking rows and existing reservations table rows without fabricating data."""
+    orm_rows = list(
+        db.scalars(
+            select(Booking)
+            .options(
+                selectinload(Booking.property),
+                selectinload(Booking.room_type),
+            )
+            .order_by(Booking.booked_on.desc(), Booking.id.desc())
+        )
+    )
+    items: list[dict[str, Any]] = []
+    seen_refs: set[str] = set()
+
+    for b in orm_rows:
+        seen_refs.add(b.booking_id)
+        items.append(
+            {
+                "id": f"bk-{b.id}",
+                "source_table": "bookings",
+                "booking_id": b.booking_id,
+                "property_id": b.property_id,
+                "property_name": b.property.name if b.property else f"Property #{b.property_id}",
+                "channel": b.channel,
+                "customer_name": b.customer_name,
+                "customer_email": b.customer_email,
+                "customer_phone": b.customer_phone,
+                "room_name": b.room_type.name if b.room_type else "",
+                "checkin_date": b.checkin_date.isoformat(),
+                "checkout_date": b.checkout_date.isoformat(),
+                "num_room_nights": b.num_room_nights,
+                "pax": b.pax,
+                "amount_after_tax": float(b.amount_after_tax),
+                "commission": float(b.commission),
+                "net_after_tax": float(b.net_after_tax),
+                "payment_mode": b.payment_mode,
+                "payment_status": b.payment_status,
+                "state": b.state,
+                "booked_on": b.booked_on.isoformat() if b.booked_on else "",
+            }
+        )
+
+    for res in _fetch_legacy_reservations(db):
+        if res["booking_id"] not in seen_refs:
+            items.append(res)
+
+    return items
+
+
+@router.get("/dashboard")
+def get_dashboard(
+    property_id: int | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return real database statistics, occupancy, 7-day projection, room distribution, and logs."""
+    today = date.today()
+
+    prop_stmt = select(Property).order_by(Property.id.asc())
+    if property_id is not None:
+        prop_stmt = prop_stmt.where(Property.id == property_id)
+    props = list(db.scalars(prop_stmt))
+
+    rt_stmt = (
+        select(RoomType)
+        .options(selectinload(RoomType.rate_plans), selectinload(RoomType.property))
+        .order_by(RoomType.sort_order.asc(), RoomType.id.asc())
+    )
+    if property_id is not None:
+        rt_stmt = rt_stmt.where(RoomType.property_id == property_id)
+    room_types = list(db.scalars(rt_stmt))
+
+    rt_ids = [rt.id for rt in room_types]
+    end_day = today + timedelta(days=6)
+    inv_map: dict[tuple[int, date], int] = {}
+    if rt_ids:
+        inv_rows = list(
+            db.scalars(
+                select(DailyInventory).where(
+                    DailyInventory.room_type_id.in_(rt_ids),
+                    DailyInventory.stay_date >= today,
+                    DailyInventory.stay_date <= end_day,
+                )
+            )
+        )
+        inv_map = {(r.room_type_id, r.stay_date): r.available_rooms for r in inv_rows}
+
+    total_rooms = sum((rt.total_rooms if rt.total_rooms is not None else (rt.total_inventory or 0)) for rt in room_types)
+    available_today = sum(
+        max(
+            0,
+            min(
+                rt.total_rooms if rt.total_rooms is not None else (rt.total_inventory or 0),
+                inv_map.get((rt.id, today), rt.total_rooms if rt.total_rooms is not None else (rt.total_inventory or 0)),
+            ),
+        )
+        for rt in room_types
+    )
+    occupied_today = max(0, total_rooms - available_today)
+    occupancy_pct = round((occupied_today / total_rooms) * 100, 1) if total_rooms > 0 else 0.0
+
+    trend_days = []
+    for offset in range(7):
+        d = today + timedelta(days=offset)
+        day_avail = sum(
+            max(
+                0,
+                min(
+                    rt.total_rooms if rt.total_rooms is not None else (rt.total_inventory or 0),
+                    inv_map.get((rt.id, d), rt.total_rooms if rt.total_rooms is not None else (rt.total_inventory or 0)),
+                ),
+            )
+            for rt in room_types
+        )
+        day_occ = max(0, total_rooms - day_avail)
+        pct = round((day_occ / total_rooms) * 100) if total_rooms > 0 else 0
+        trend_days.append({"date": d.strftime("%d %b"), "value": pct, "isPeak": False})
+
+    max_pct = max((d["value"] for d in trend_days), default=0)
+    for d in trend_days:
+        d["isPeak"] = max_pct > 0 and d["value"] == max_pct
+
+    room_distribution = []
+    for idx, rt in enumerate(room_types):
+        rt_total = rt.total_rooms if rt.total_rooms is not None else (rt.total_inventory or 0)
+        rt_code = rt.code or rt.room_type_code or f"RT-{rt.id}"
+        open_cnt = max(0, min(rt_total, inv_map.get((rt.id, today), rt_total)))
+        pct = round((open_cnt / rt_total) * 100, 1) if rt_total > 0 else 0
+        plans = sorted(rt.rate_plans, key=lambda p: (p.sort_order or 0, p.id))
+        p0_label = (plans[0].label or plans[0].name or plans[0].meal_plan or "Plan") if len(plans) >= 1 else ""
+        p0_rate = (plans[0].base_rate if plans[0].base_rate is not None else int(rt.rack_rate or 0)) if len(plans) >= 1 else 0
+        p1_code = (plans[1].code or plans[1].rate_plan_code or plans[1].meal_plan or "Plan") if len(plans) >= 2 else ""
+        p1_rate = (plans[1].base_rate if plans[1].base_rate is not None else int(rt.rack_rate or 0)) if len(plans) >= 2 else 0
+        left_tariff = f"{p0_label} - ₹{p0_rate:,}" if len(plans) >= 1 else ""
+        right_tariff = f"{p1_code.upper()} - ₹{p1_rate:,}" if len(plans) >= 2 else ""
+        room_distribution.append(
+            {
+                "id": rt_code,
+                "name": rt.name,
+                "open": open_cnt,
+                "total": rt_total,
+                "progressPct": pct,
+                "color": ["green", "blue", "orange"][idx % 3],
+                "leftTariff": left_tariff,
+                "rightTariff": right_tariff,
+            }
+        )
+
+    all_bookings = _collect_all_bookings(db)
+    if property_id is not None:
+        all_bookings = [b for b in all_bookings if b["property_id"] == property_id]
+    total_revenue = sum(b["amount_after_tax"] for b in all_bookings if b["state"] != "cancelled")
+    total_users = db.scalar(select(func.count(User.id))) or 0
+
+    log_stmt = select(RatePublishLog).order_by(RatePublishLog.published_at.desc()).limit(5)
+    if property_id is not None:
+        log_stmt = log_stmt.where(RatePublishLog.property_id == property_id)
+    logs = list(db.scalars(log_stmt))
+
+    prop_name_map = {p.id: p.name for p in props}
+    recent_activities = [
+        {
+            "id": f"log-{log.id}",
+            "action": f"Published {log.updated_count} rate update(s) for {prop_name_map.get(log.property_id, f'Property #{log.property_id}')}",
+            "module": "Update Rates",
+            "moduleVariant": "blue",
+            "time": log.published_at.strftime("%d %b, %I:%M %p"),
+        }
+        for log in logs
+    ]
+
+    return {
+        "summary": {
+            "total_properties": len(props),
+            "total_users": int(total_users),
+            "total_bookings": len(all_bookings),
+            "total_revenue": total_revenue,
+        },
+        "kpis": [
+            {
+                "id": "total-rooms",
+                "label": "Total Rooms",
+                "value": str(total_rooms),
+                "subtitle": f"Across {len(room_types)} room categories · {len(props)} hotel(s)",
+                "variant": "default",
+            },
+            {
+                "id": "available-rooms",
+                "label": "Available Rooms",
+                "value": str(available_today),
+                "subtitle": f"{len(all_bookings)} total booking(s) recorded",
+                "variant": "green",
+            },
+            {
+                "id": "occupied-rooms",
+                "label": "Occupied Rooms",
+                "value": str(occupied_today),
+                "subtitle": f"Revenue ₹{total_revenue:,.0f} · {total_users} user(s)",
+                "variant": "orange",
+            },
+            {
+                "id": "occupancy-pct",
+                "label": "Occupancy Percentage",
+                "value": f"{occupancy_pct}%",
+                "subtitle": f"Live DB ({today.strftime('%d %b %Y')})",
+                "variant": "purple",
+            },
+        ],
+        "occupancyOverview": {
+            "percentage": occupancy_pct,
+            "totalUnits": total_rooms,
+            "occupied": occupied_today,
+            "available": available_today,
+            "outOfOrder": 0,
+        },
+        "weeklyTrend": {
+            "rangeLabel": f"Occupancy projection ({today.strftime('%d %b')} - {end_day.strftime('%d %b %Y')})",
+            "peakLabel": f"Peak: {max_pct}%",
+            "days": trend_days,
+        },
+        "roomDistribution": room_distribution,
+        "recentActivities": recent_activities,
+    }
+
+
+@router.get("/hotels")
+def list_hotels(
+    search: str = Query(default=""),
+    status_filter: Literal["all", "active", "inactive"] = Query(default="all"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """List all properties with room categories and settings."""
+    stmt = select(Property).options(selectinload(Property.room_types)).order_by(Property.id.asc())
+    if status_filter == "active":
+        stmt = stmt.where(Property.is_active.is_(True))
+    elif status_filter == "inactive":
+        stmt = stmt.where(Property.is_active.is_(False))
+
+    props = list(db.scalars(stmt))
+    q = search.strip().lower()
+    if q:
+        props = [
+            p
+            for p in props
+            if q in p.name.lower()
+            or q in p.city.lower()
+            or q in (p.external_hotel_id or "").lower()
+        ]
+
+    total = len(props)
+    start = (page - 1) * page_size
+    paged = props[start : start + page_size]
+
+    prop_ids = [p.id for p in paged]
+    settings_map: dict[int, HotelSetting] = {}
+    if prop_ids:
+        for hs in db.scalars(select(HotelSetting).where(HotelSetting.property_id.in_(prop_ids))):
+            settings_map[hs.property_id] = hs
+
+    hotels = []
+    for p in paged:
+        hs = settings_map.get(p.id)
+        hotels.append(
+            {
+                "hotel_id": p.id,
+                "external_hotel_id": p.external_hotel_id,
+                "name": p.name,
+                "city": p.city,
+                "user_initial": p.user_initial,
+                "is_active": bool(p.is_active),
+                "created_at": p.created_at.isoformat() if p.created_at else "",
+                "settings": {
+                    "state": hs.state if hs else "",
+                    "country_code": hs.country_code if hs else "IN",
+                    "currency": hs.currency if hs else "INR",
+                    "timezone": hs.timezone if hs else "Asia/Kolkata",
+                    "phone": hs.phone if hs else "",
+                    "email": hs.email if hs else "",
+                },
+                "rooms": [
+                    {
+                        "id": rt.id,
+                        "code": rt.code or rt.room_type_code or f"RT-{rt.id}",
+                        "name": rt.name,
+                        "total_rooms": rt.total_rooms if rt.total_rooms is not None else (rt.total_inventory or 0),
+                        "sort_order": rt.sort_order or 0,
+                    }
+                    for rt in sorted(p.room_types, key=lambda r: (r.sort_order or 0, r.id))
+                ],
+            }
+        )
+
+    return {"total": total, "page": page, "page_size": page_size, "hotels": hotels}
+
+
+@router.get("/hotels/{property_id}")
+def get_hotel_details(
+    property_id: int,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return full property details, settings, room types, and rate plans for a single hotel."""
+    prop = db.scalar(
+        select(Property)
+        .where(Property.id == property_id)
+        .options(selectinload(Property.room_types).selectinload(RoomType.rate_plans))
+    )
+    if prop is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Hotel not found.")
+
+    hs = db.scalar(select(HotelSetting).where(HotelSetting.property_id == prop.id))
+    today = date.today()
+    rt_ids = [rt.id for rt in prop.room_types]
+    inv_map: dict[int, int] = {}
+    if rt_ids:
+        for inv in db.scalars(
+            select(DailyInventory).where(
+                DailyInventory.room_type_id.in_(rt_ids),
+                DailyInventory.stay_date == today,
+            )
+        ):
+            inv_map[inv.room_type_id] = inv.available_rooms
+
+    rooms_out = []
+    for rt in sorted(prop.room_types, key=lambda r: (r.sort_order or 0, r.id)):
+        rt_total = rt.total_rooms if rt.total_rooms is not None else (rt.total_inventory or 0)
+        avail = max(0, min(rt_total, inv_map.get(rt.id, rt_total)))
+        rooms_out.append(
+            {
+                "id": rt.id,
+                "code": rt.code or rt.room_type_code or f"RT-{rt.id}",
+                "name": rt.name,
+                "total_rooms": rt_total,
+                "available_today": avail,
+                "rate_plans": [
+                    {
+                        "id": rp.id,
+                        "code": rp.code or rp.rate_plan_code or f"RP-{rp.id}",
+                        "label": rp.label or rp.name or rp.meal_plan or f"Plan #{rp.id}",
+                        "meal_plan": rp.meal_plan or "",
+                        "base_rate": rp.base_rate if rp.base_rate is not None else int(rt.rack_rate or 0),
+                    }
+                    for rp in sorted(rt.rate_plans, key=lambda p: (p.sort_order or 0, p.id))
+                ],
+            }
+        )
+
+    return {
+        "hotel_id": prop.id,
+        "property_code": prop.property_code,
+        "external_hotel_id": prop.external_hotel_id,
+        "name": prop.name,
+        "city": prop.city,
+        "user_initial": prop.user_initial or (prop.name[0].upper() if prop.name else "H"),
+        "is_active": bool(prop.is_active),
+        "created_at": prop.created_at.isoformat() if prop.created_at else "",
+        "settings": {
+            "address": (hs.address if hs and hs.address else prop.address_line1) or "",
+            "state": (hs.state if hs and hs.state else prop.state) or "",
+            "country_code": hs.country_code if hs else "IN",
+            "pin_code": (hs.pin_code if hs and hs.pin_code else prop.postal_code) or "",
+            "currency": hs.currency if hs else "INR",
+            "timezone": hs.timezone if hs else "Asia/Kolkata",
+            "phone": hs.phone if hs else "",
+            "email": hs.email if hs else "",
+            "website": hs.website if hs else "",
+        },
+        "rooms": rooms_out,
+    }
+
+
+@router.patch("/hotels/{property_id}/status")
+def update_hotel_status(
+    property_id: int,
+    payload: HotelStatusUpdateRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Activate or deactivate a property."""
+    prop = db.scalar(select(Property).where(Property.id == property_id))
+    if prop is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Property not found.")
+    prop.is_active = payload.is_active
+    db.commit()
+    return {"hotel_id": prop.id, "is_active": bool(prop.is_active)}
+
+
+@router.get("/rooms")
+def list_rooms_and_rate_plans(
+    search: str = Query(default=""),
+    property_id: int | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """List room types and rate plans across properties with today's availability."""
+    today = date.today()
+    stmt = (
+        select(RoomType)
+        .options(selectinload(RoomType.property), selectinload(RoomType.rate_plans))
+        .order_by(RoomType.property_id.asc(), RoomType.sort_order.asc(), RoomType.id.asc())
+    )
+    if property_id is not None:
+        stmt = stmt.where(RoomType.property_id == property_id)
+
+    rows = list(db.scalars(stmt))
+    q = search.strip().lower()
+    if q:
+        rows = [
+            rt
+            for rt in rows
+            if q in rt.name.lower()
+            or q in rt.code.lower()
+            or (rt.property and q in rt.property.name.lower())
+        ]
+
+    total = len(rows)
+    start = (page - 1) * page_size
+    paged = rows[start : start + page_size]
+
+    rt_ids = [rt.id for rt in paged]
+    inv_map: dict[int, int] = {}
+    if rt_ids:
+        for inv in db.scalars(
+            select(DailyInventory).where(
+                DailyInventory.room_type_id.in_(rt_ids),
+                DailyInventory.stay_date == today,
+            )
+        ):
+            inv_map[inv.room_type_id] = inv.available_rooms
+
+    items = []
+    for rt in paged:
+        rt_total = rt.total_rooms if rt.total_rooms is not None else (rt.total_inventory or 0)
+        avail = max(0, min(rt_total, inv_map.get(rt.id, rt_total)))
+        items.append(
+            {
+                "id": rt.id,
+                "property_id": rt.property_id,
+                "property_name": rt.property.name if rt.property else f"Property #{rt.property_id}",
+                "code": rt.code or rt.room_type_code or f"RT-{rt.id}",
+                "name": rt.name,
+                "total_rooms": rt_total,
+                "available_today": avail,
+                "rate_plans": [
+                    {
+                        "id": rp.id,
+                        "code": rp.code or rp.rate_plan_code or f"RP-{rp.id}",
+                        "label": rp.label or rp.name or rp.meal_plan or f"Plan #{rp.id}",
+                        "base_rate": rp.base_rate if rp.base_rate is not None else int(rt.rack_rate or 0),
+                        "is_bold": bool(rp.is_bold),
+                    }
+                    for rp in sorted(rt.rate_plans, key=lambda p: (p.sort_order or 0, p.id))
+                ],
+            }
+        )
+
+    return {"total": total, "page": page, "page_size": page_size, "room_types": items}
+
+
+@router.get("/bookings")
+def list_all_bookings(
+    search: str = Query(default=""),
+    property_id: int | None = Query(default=None),
+    status_filter: str = Query(default="all"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """List bookings across all properties from bookings and reservations tables."""
+    items = _collect_all_bookings(db)
+
+    if property_id is not None:
+        items = [b for b in items if b["property_id"] == property_id]
+    if status_filter != "all":
+        items = [b for b in items if b["state"] == status_filter]
+
+    q = search.strip().lower()
+    if q:
+        items = [
+            b
+            for b in items
+            if q in b["booking_id"].lower()
+            or q in b["customer_name"].lower()
+            or q in b["channel"].lower()
+            or q in b["property_name"].lower()
+        ]
+
+    total = len(items)
+    start = (page - 1) * page_size
+    paged = items[start : start + page_size]
+
+    return {"total": total, "page": page, "page_size": page_size, "bookings": paged}
+
+
+@router.patch("/bookings/{booking_id}/status")
+def update_booking_status(
+    booking_id: str,
+    payload: SuperAdminBookingStatusRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Update booking status in bookings or reservations table."""
+    orm_booking = db.scalar(select(Booking).where(Booking.booking_id == booking_id))
+    if orm_booking is not None:
+        orm_booking.state = "noshow" if payload.state == "no_show" else payload.state
+        db.commit()
+        return {"booking_id": orm_booking.booking_id, "state": orm_booking.state}
+
+    res_row = db.execute(
+        text("SELECT reservation_id FROM reservations WHERE booking_reference = :ref"),
+        {"ref": booking_id},
+    ).first()
+    if res_row is not None:
+        db.execute(
+            text("UPDATE reservations SET booking_status = :st WHERE booking_reference = :ref"),
+            {"st": payload.state, "ref": booking_id},
+        )
+        db.commit()
+        return {"booking_id": booking_id, "state": payload.state}
+
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found.")
+
+
+@router.get("/logs")
+def list_audit_logs(
+    search: str = Query(default=""),
+    property_id: int | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """List rate publish audit logs across properties."""
+    stmt = select(RatePublishLog).order_by(RatePublishLog.published_at.desc(), RatePublishLog.id.desc())
+    if property_id is not None:
+        stmt = stmt.where(RatePublishLog.property_id == property_id)
+    rows = list(db.scalars(stmt))
+
+    prop_map = {p.id: p.name for p in db.scalars(select(Property))}
+    logs = [
+        {
+            "id": row.id,
+            "property_id": row.property_id,
+            "property_name": prop_map.get(row.property_id, f"Property #{row.property_id}"),
+            "module": "Update Rates",
+            "moduleVariant": "blue",
+            "updated_count": row.updated_count,
+            "summary": f"Published {row.updated_count} rate update(s)",
+            "published_at": row.published_at.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        for row in rows
+    ]
+
+    q = search.strip().lower()
+    if q:
+        logs = [
+            l
+            for l in logs
+            if q in l["summary"].lower() or q in l["property_name"].lower() or q in l["module"].lower()
+        ]
+
+    total = len(logs)
+    start = (page - 1) * page_size
+    paged = logs[start : start + page_size]
+
+    return {"total": total, "page": page, "page_size": page_size, "logs": paged}

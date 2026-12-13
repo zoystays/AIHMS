@@ -1,0 +1,22 @@
+# Environment secrets
+.env
+.env.*
+!.env.example
+!.env.sandbox.example
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Node
+node_modules/
+dist/
+
+# IDE and system
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

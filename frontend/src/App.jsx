@@ -1,0 +1,105 @@
+import { lazy, Suspense } from 'react';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { AuthProvider } from './context/AuthContext';
+import ProtectedRoute from './components/common/ProtectedRoute';
+import HotelProtectedRoute from './components/common/HotelProtectedRoute';
+import AdminLayout from './components/layout/AdminLayout';
+import HotelLayout from './components/hotel/HotelLayout';
+import LoginPage from './pages/LoginPage';
+import HotelLoginPage from './pages/hotel/HotelLoginPage';
+
+const DashboardPage = lazy(() => import('./pages/DashboardPage'));
+const HotelsPage = lazy(() => import('./pages/HotelsPage'));
+const HotelDetailsPage = lazy(() => import('./pages/HotelDetailsPage'));
+const OnboardPropertyPage = lazy(() => import('./pages/OnboardPropertyPage'));
+const RoomsPage = lazy(() => import('./pages/RoomsPage'));
+const UpdateRatesPage = lazy(() => import('./pages/UpdateRatesPage'));
+const UpdateRoomsPage = lazy(() => import('./pages/UpdateRoomsPage'));
+const BookingsPage = lazy(() => import('./pages/BookingsPage'));
+const UsersPage = lazy(() => import('./pages/UsersPage'));
+const LogsPage = lazy(() => import('./pages/LogsPage'));
+const SettingsPage = lazy(() => import('./pages/SettingsPage'));
+
+const HotelDashboardOverview = lazy(() =>
+  import('./pages/hotel/HotelPortalPages').then((m) => ({ default: m.HotelDashboardOverview }))
+);
+const HotelMyPropertyPage = lazy(() =>
+  import('./pages/hotel/HotelPortalPages').then((m) => ({ default: m.HotelMyPropertyPage }))
+);
+const HotelRoomsPage = lazy(() =>
+  import('./pages/hotel/HotelPortalPages').then((m) => ({ default: m.HotelRoomsPage }))
+);
+const HotelRatesPage = lazy(() =>
+  import('./pages/hotel/HotelPortalPages').then((m) => ({ default: m.HotelRatesPage }))
+);
+const HotelReservationsPage = lazy(() =>
+  import('./pages/hotel/HotelPortalPages').then((m) => ({ default: m.HotelReservationsPage }))
+);
+const HotelGuestsPage = lazy(() =>
+  import('./pages/hotel/HotelPortalPages').then((m) => ({ default: m.HotelGuestsPage }))
+);
+const HotelReportsPage = lazy(() =>
+  import('./pages/hotel/HotelPortalPages').then((m) => ({ default: m.HotelReportsPage }))
+);
+const HotelProfilePage = lazy(() =>
+  import('./pages/hotel/HotelPortalPages').then((m) => ({ default: m.HotelProfilePage }))
+);
+
+function RouteLoader() {
+  return (
+    <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-xs text-slate-500">
+      Loading page...
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <BrowserRouter>
+        <Suspense fallback={<RouteLoader />}>
+          <Routes>
+            {/* Super Admin Routes */}
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/" element={<Navigate to="/login" replace />} />
+
+            <Route element={<ProtectedRoute />}>
+              <Route path="/admin" element={<AdminLayout />}>
+                <Route index element={<Navigate to="/admin/dashboard" replace />} />
+                <Route path="dashboard" element={<DashboardPage />} />
+                <Route path="hotels" element={<HotelsPage />} />
+                <Route path="hotels/onboard-property" element={<OnboardPropertyPage />} />
+                <Route path="hotels/:hotelId" element={<HotelDetailsPage />} />
+                <Route path="rooms" element={<RoomsPage />} />
+                <Route path="update-rates" element={<UpdateRatesPage />} />
+                <Route path="update-rooms" element={<UpdateRoomsPage />} />
+                <Route path="bookings" element={<BookingsPage />} />
+                <Route path="users" element={<UsersPage />} />
+                <Route path="logs" element={<LogsPage />} />
+                <Route path="settings" element={<SettingsPage />} />
+              </Route>
+            </Route>
+
+            {/* Separate Hotel Owner Routes */}
+            <Route path="/hotel/login" element={<HotelLoginPage />} />
+            <Route element={<HotelProtectedRoute />}>
+              <Route path="/hotel" element={<HotelLayout />}>
+                <Route index element={<Navigate to="/hotel/dashboard" replace />} />
+                <Route path="dashboard" element={<HotelDashboardOverview />} />
+                <Route path="property" element={<HotelMyPropertyPage />} />
+                <Route path="rooms" element={<HotelRoomsPage />} />
+                <Route path="rates" element={<HotelRatesPage />} />
+                <Route path="reservations" element={<HotelReservationsPage />} />
+                <Route path="guests" element={<HotelGuestsPage />} />
+                <Route path="reports" element={<HotelReportsPage />} />
+                <Route path="profile" element={<HotelProfilePage />} />
+              </Route>
+            </Route>
+
+            <Route path="*" element={<Navigate to="/login" replace />} />
+          </Routes>
+        </Suspense>
+      </BrowserRouter>
+    </AuthProvider>
+  );
+}

@@ -1,0 +1,485 @@
+"""Strictly property-scoped APIs for Hotel Owner Dashboard."""
+
+from datetime import date, timedelta
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session, selectinload
+
+from app.database import get_db
+from app.models import (
+    Booking,
+    DailyInventory,
+    HotelSetting,
+    Property,
+    RatePlan,
+    RoomType,
+    User,
+)
+from app.security import require_roles
+
+router = APIRouter(prefix="/api/hotel-admin", tags=["Hotel Owner Admin"])
+
+
+def _resolve_owner_property(
+    property_id: int | None = Query(default=None),
+    user: User = Depends(require_roles("hotel_owner")),
+    db: Session = Depends(get_db),
+) -> tuple[User, Property]:
+    """Resolve the authenticated hotel_owner's assigned property strictly from backend DB."""
+    prop = None
+    if user.property_id is not None:
+        prop = db.scalar(select(Property).where(Property.id == user.property_id))
+    if prop is None:
+        prop = db.scalar(select(Property).where(Property.owner_id == user.id))
+    if prop is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No property is assigned to this Hotel Owner account.",
+        )
+    if property_id is not None and property_id != prop.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied for requested property.",
+        )
+    return user, prop
+
+
+class OwnerProfileUpdateRequest(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=120)
+    phone_number: str = Field(default="", max_length=40)
+
+
+class OwnerBookingStatusRequest(BaseModel):
+    state: Literal["confirmed", "cancelled", "no_show", "checked_in", "checked_out"]
+
+
+def _collect_property_bookings(db: Session, prop: Property) -> list[dict[str, Any]]:
+    """Collect bookings and reservations strictly for a single property."""
+    orm_rows = list(
+        db.scalars(
+            select(Booking)
+            .where(Booking.property_id == prop.id)
+            .options(selectinload(Booking.room_type))
+            .order_by(Booking.booked_on.desc(), Booking.id.desc())
+        )
+    )
+    items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for b in orm_rows:
+        seen.add(b.booking_id)
+        items.append(
+            {
+                "id": f"bk-{b.id}",
+                "booking_id": b.booking_id,
+                "property_id": prop.id,
+                "property_name": prop.name,
+                "channel": b.channel,
+                "customer_name": b.customer_name,
+                "customer_email": b.customer_email,
+                "customer_phone": b.customer_phone,
+                "room_name": b.room_type.name if b.room_type else "",
+                "checkin_date": b.checkin_date.isoformat(),
+                "checkout_date": b.checkout_date.isoformat(),
+                "num_room_nights": b.num_room_nights,
+                "pax": b.pax,
+                "amount_after_tax": float(b.amount_after_tax),
+                "commission": float(b.commission),
+                "net_after_tax": float(b.net_after_tax),
+                "payment_status": b.payment_status,
+                "state": b.state,
+            }
+        )
+
+    res_rows = db.execute(
+        text(
+            """
+            SELECT
+                r.reservation_id, r.booking_reference, r.property_id,
+                COALESCE(c.name, 'Direct') AS channel,
+                r.guest_name, r.guest_email, r.guest_phone,
+                r.check_in_date, r.check_out_date, r.nights,
+                r.total_adults, r.total_children,
+                r.gross_total_amount, r.ota_commission_amount, r.net_property_revenue,
+                r.payment_status, r.booking_status
+            FROM reservations r
+            LEFT JOIN ota_channels c ON c.channel_id = r.channel_id
+            WHERE r.property_id = :pid
+            ORDER BY r.created_at DESC
+            """
+        ),
+        {"pid": prop.id},
+    ).mappings().all()
+
+    for r in res_rows:
+        if r["booking_reference"] in seen:
+            continue
+        items.append(
+            {
+                "id": f"res-{r['reservation_id']}",
+                "booking_id": r["booking_reference"],
+                "property_id": prop.id,
+                "property_name": prop.name,
+                "channel": r["channel"],
+                "customer_name": r["guest_name"],
+                "customer_email": r["guest_email"] or "",
+                "customer_phone": r["guest_phone"] or "",
+                "room_name": "Assigned Room",
+                "checkin_date": r["check_in_date"].isoformat() if r["check_in_date"] else "",
+                "checkout_date": r["check_out_date"].isoformat() if r["check_out_date"] else "",
+                "num_room_nights": int(r["nights"] or 1),
+                "pax": int((r["total_adults"] or 1) + (r["total_children"] or 0)),
+                "amount_after_tax": float(r["gross_total_amount"] or 0),
+                "commission": float(r["ota_commission_amount"] or 0),
+                "net_after_tax": float(r["net_property_revenue"] or 0),
+                "payment_status": r["payment_status"] or "pending",
+                "state": r["booking_status"] or "confirmed",
+            }
+        )
+
+    return items
+
+
+@router.get("/dashboard")
+def owner_dashboard(
+    property_id: int | None = Query(default=None),
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return dashboard KPIs strictly for the authenticated owner's property."""
+    _user, prop = ctx
+    if property_id is not None and property_id != prop.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied for requested property.",
+        )
+
+    today = date.today()
+    room_types = list(
+        db.scalars(
+            select(RoomType)
+            .where(RoomType.property_id == prop.id)
+            .options(selectinload(RoomType.rate_plans))
+            .order_by(RoomType.sort_order.asc(), RoomType.id.asc())
+        )
+    )
+    rt_ids = [rt.id for rt in room_types]
+    end_day = today + timedelta(days=6)
+    inv_map: dict[tuple[int, date], int] = {}
+    if rt_ids:
+        for inv in db.scalars(
+            select(DailyInventory).where(
+                DailyInventory.room_type_id.in_(rt_ids),
+                DailyInventory.stay_date >= today,
+                DailyInventory.stay_date <= end_day,
+            )
+        ):
+            inv_map[(inv.room_type_id, inv.stay_date)] = inv.available_rooms
+
+    total_rooms = sum(
+        rt.total_rooms if rt.total_rooms is not None else (rt.total_inventory or 0)
+        for rt in room_types
+    )
+    available_today = sum(
+        max(
+            0,
+            min(
+                rt.total_rooms if rt.total_rooms is not None else (rt.total_inventory or 0),
+                inv_map.get(
+                    (rt.id, today),
+                    rt.total_rooms if rt.total_rooms is not None else (rt.total_inventory or 0),
+                ),
+            ),
+        )
+        for rt in room_types
+    )
+    occupied_today = max(0, total_rooms - available_today)
+    occupancy_pct = round((occupied_today / total_rooms) * 100, 1) if total_rooms > 0 else 0.0
+
+    bookings = _collect_property_bookings(db, prop)
+    total_revenue = sum(b["amount_after_tax"] for b in bookings if b["state"] != "cancelled")
+
+    return {
+        "property": {"id": prop.id, "name": prop.name, "city": prop.city},
+        "summary": {
+            "total_rooms": total_rooms,
+            "available_today": available_today,
+            "occupied_today": occupied_today,
+            "occupancy_pct": occupancy_pct,
+            "total_bookings": len(bookings),
+            "total_revenue": total_revenue,
+            "room_categories": len(room_types),
+        },
+        "recent_bookings": bookings[:5],
+    }
+
+
+@router.get("/property")
+def owner_property_details(
+    property_id: int | None = Query(default=None),
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return assigned property details and settings."""
+    _user, prop = ctx
+    if property_id is not None and property_id != prop.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied for requested property.",
+        )
+    hs = db.scalar(select(HotelSetting).where(HotelSetting.property_id == prop.id))
+    return {
+        "hotel_id": prop.id,
+        "property_code": prop.property_code,
+        "name": prop.name,
+        "city": prop.city,
+        "is_active": bool(prop.is_active),
+        "settings": {
+            "address": (hs.address if hs and hs.address else prop.address_line1) or "",
+            "state": (hs.state if hs and hs.state else prop.state) or "",
+            "country_code": hs.country_code if hs else "IN",
+            "pin_code": (hs.pin_code if hs and hs.pin_code else prop.postal_code) or "",
+            "currency": hs.currency if hs else "INR",
+            "timezone": hs.timezone if hs else "Asia/Kolkata",
+            "phone": hs.phone if hs else "",
+            "email": hs.email if hs else "",
+            "website": hs.website if hs else "",
+        },
+    }
+
+
+@router.get("/rooms")
+def owner_rooms(
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return room categories and today's availability for the owner's property only."""
+    _user, prop = ctx
+    today = date.today()
+    room_types = list(
+        db.scalars(
+            select(RoomType)
+            .where(RoomType.property_id == prop.id)
+            .order_by(RoomType.sort_order.asc(), RoomType.id.asc())
+        )
+    )
+    rt_ids = [rt.id for rt in room_types]
+    inv_map: dict[int, int] = {}
+    if rt_ids:
+        for inv in db.scalars(
+            select(DailyInventory).where(
+                DailyInventory.room_type_id.in_(rt_ids),
+                DailyInventory.stay_date == today,
+            )
+        ):
+            inv_map[inv.room_type_id] = inv.available_rooms
+
+    items = []
+    for rt in room_types:
+        rt_total = rt.total_rooms if rt.total_rooms is not None else (rt.total_inventory or 0)
+        avail = max(0, min(rt_total, inv_map.get(rt.id, rt_total)))
+        items.append(
+            {
+                "id": rt.id,
+                "code": rt.code or rt.room_type_code or f"RT-{rt.id}",
+                "name": rt.name,
+                "total_rooms": rt_total,
+                "available_today": avail,
+            }
+        )
+    return {"property_id": prop.id, "property_name": prop.name, "rooms": items}
+
+
+@router.get("/rates")
+def owner_rates(
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return rate plans for the owner's property only."""
+    _user, prop = ctx
+    room_types = list(
+        db.scalars(
+            select(RoomType)
+            .where(RoomType.property_id == prop.id)
+            .options(selectinload(RoomType.rate_plans))
+            .order_by(RoomType.sort_order.asc(), RoomType.id.asc())
+        )
+    )
+    plans = []
+    for rt in room_types:
+        for rp in sorted(rt.rate_plans, key=lambda p: (p.sort_order or 0, p.id)):
+            plans.append(
+                {
+                    "id": rp.id,
+                    "room_name": rt.name,
+                    "room_code": rt.code or rt.room_type_code or f"RT-{rt.id}",
+                    "code": rp.code or rp.rate_plan_code or f"RP-{rp.id}",
+                    "label": rp.label or rp.name or rp.meal_plan or f"Plan #{rp.id}",
+                    "meal_plan": rp.meal_plan or "",
+                    "base_rate": rp.base_rate if rp.base_rate is not None else int(rt.rack_rate or 0),
+                }
+            )
+    return {"property_id": prop.id, "property_name": prop.name, "rates": plans}
+
+
+@router.get("/bookings")
+def owner_bookings(
+    search: str = Query(default=""),
+    status_filter: str = Query(default="all"),
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return reservations strictly for the owner's assigned property."""
+    _user, prop = ctx
+    items = _collect_property_bookings(db, prop)
+    if status_filter != "all":
+        items = [b for b in items if b["state"] == status_filter]
+    q = search.strip().lower()
+    if q:
+        items = [
+            b
+            for b in items
+            if q in b["booking_id"].lower()
+            or q in b["customer_name"].lower()
+            or q in b["channel"].lower()
+        ]
+    return {"property_id": prop.id, "property_name": prop.name, "total": len(items), "bookings": items}
+
+
+@router.patch("/bookings/{booking_id}/status")
+def owner_update_booking_status(
+    booking_id: str,
+    payload: OwnerBookingStatusRequest,
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Update booking status only if the booking belongs to the owner's property."""
+    _user, prop = ctx
+    orm_booking = db.scalar(select(Booking).where(Booking.booking_id == booking_id))
+    if orm_booking is not None:
+        if orm_booking.property_id != prop.id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+        orm_booking.state = "noshow" if payload.state == "no_show" else payload.state
+        db.commit()
+        return {"booking_id": orm_booking.booking_id, "state": orm_booking.state}
+
+    res_row = db.execute(
+        text("SELECT reservation_id, property_id FROM reservations WHERE booking_reference = :ref"),
+        {"ref": booking_id},
+    ).mappings().first()
+    if res_row is not None:
+        if int(res_row["property_id"]) != prop.id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+        db.execute(
+            text("UPDATE reservations SET booking_status = :st WHERE booking_reference = :ref AND property_id = :pid"),
+            {"st": payload.state, "ref": booking_id, "pid": prop.id},
+        )
+        db.commit()
+        return {"booking_id": booking_id, "state": payload.state}
+
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found.")
+
+
+@router.get("/guests")
+def owner_guests(
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return unique guests derived strictly from the owner's property bookings."""
+    _user, prop = ctx
+    bookings = _collect_property_bookings(db, prop)
+    guest_map: dict[str, dict[str, Any]] = {}
+    for b in bookings:
+        key = (b["customer_email"] or b["customer_phone"] or b["customer_name"]).lower()
+        if key not in guest_map:
+            guest_map[key] = {
+                "name": b["customer_name"],
+                "email": b["customer_email"],
+                "phone": b["customer_phone"],
+                "stays": 0,
+                "total_spent": 0.0,
+                "last_checkin": b["checkin_date"],
+            }
+        guest_map[key]["stays"] += 1
+        if b["state"] != "cancelled":
+            guest_map[key]["total_spent"] += b["amount_after_tax"]
+    return {"property_id": prop.id, "guests": list(guest_map.values())}
+
+
+@router.get("/reports")
+def owner_reports(
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return revenue and channel analytics strictly for the owner's property."""
+    _user, prop = ctx
+    bookings = _collect_property_bookings(db, prop)
+    active_bookings = [b for b in bookings if b["state"] != "cancelled"]
+    total_revenue = sum(b["amount_after_tax"] for b in active_bookings)
+    total_commission = sum(b["commission"] for b in active_bookings)
+    net_revenue = sum(b["net_after_tax"] for b in active_bookings)
+    total_nights = sum(b["num_room_nights"] for b in active_bookings)
+    adr = round(total_revenue / total_nights, 2) if total_nights > 0 else 0.0
+
+    channels: dict[str, dict[str, Any]] = {}
+    for b in active_bookings:
+        ch = b["channel"] or "Direct"
+        if ch not in channels:
+            channels[ch] = {"channel": ch, "bookings": 0, "revenue": 0.0}
+        channels[ch]["bookings"] += 1
+        channels[ch]["revenue"] += b["amount_after_tax"]
+
+    return {
+        "property_id": prop.id,
+        "property_name": prop.name,
+        "summary": {
+            "total_bookings": len(active_bookings),
+            "total_revenue": total_revenue,
+            "total_commission": total_commission,
+            "net_revenue": net_revenue,
+            "adr": adr,
+        },
+        "channels": list(channels.values()),
+    }
+
+
+@router.get("/profile")
+def owner_get_profile(
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+) -> dict[str, Any]:
+    """Return authenticated owner profile (never includes password_hash)."""
+    user, prop = ctx
+    return {
+        "id": user.id,
+        "full_name": user.full_name,
+        "email": user.email,
+        "phone_number": user.phone_number or "",
+        "role": user.role,
+        "property_id": prop.id,
+        "property_name": prop.name,
+    }
+
+
+@router.put("/profile")
+def owner_update_profile(
+    payload: OwnerProfileUpdateRequest,
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Allow owner to update only their own name and phone (never role or property_id)."""
+    user, prop = ctx
+    user.full_name = payload.full_name.strip()
+    user.phone_number = payload.phone_number.strip()
+    db.commit()
+    return {
+        "message": "Profile updated successfully.",
+        "id": user.id,
+        "full_name": user.full_name,
+        "email": user.email,
+        "phone_number": user.phone_number,
+        "role": user.role,
+        "property_id": prop.id,
+        "property_name": prop.name,
+    }
