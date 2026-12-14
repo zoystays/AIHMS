@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useOutletContext, useSearchParams } from 'react-router-dom';
-import { IndianRupee, Building2, Calendar, CheckCircle2, AlertTriangle, Save } from 'lucide-react';
+import { useOutletContext } from 'react-router-dom';
+import { IndianRupee, Calendar, CheckCircle2, AlertTriangle, Save } from 'lucide-react';
 import { adminApi } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 
 function todayIso() {
   const d = new Date();
@@ -13,10 +14,8 @@ function todayIso() {
 
 export default function UpdateRatesPage() {
   const { searchQuery = '' } = useOutletContext() || {};
-  const [searchParams, setSearchParams] = useSearchParams();
-  const urlPropId = searchParams.get('property_id') || '';
-  const [hotels, setHotels] = useState([]);
-  const [propertyId, setPropertyId] = useState(urlPropId);
+  const { hotelAccess, user } = useAuth();
+  const activePropertyId = hotelAccess?.property_id ?? user?.property_id ?? null;
   const [startDate, setStartDate] = useState(todayIso);
   const [grid, setGrid] = useState(null);
   const [edits, setEdits] = useState({});
@@ -26,47 +25,12 @@ export default function UpdateRatesPage() {
   const [publishResult, setPublishResult] = useState(null);
   const requestSeqRef = useRef(0);
 
-  useEffect(() => {
-    let cancelled = false;
-    adminApi
-      .getHotels({ page: 1, pageSize: 100 })
-      .then((res) => {
-        if (cancelled) return;
-        const list = res?.hotels || [];
-        setHotels(list);
-        if (list.length > 0) {
-          const validUrlId =
-            urlPropId && list.some((h) => String(h.hotel_id) === urlPropId)
-              ? urlPropId
-              : '';
-          const resolvedId = validUrlId || String(list[0].hotel_id);
-          setPropertyId(resolvedId);
-          if (resolvedId !== urlPropId) {
-            setSearchParams({ property_id: resolvedId }, { replace: true });
-          }
-        } else {
-          setLoading(false);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(err?.message || 'Failed to load properties.');
-          setLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [urlPropId, setSearchParams]);
-
-  const loadRates = useCallback(async (propId, dateStr) => {
-    if (!propId) return;
+  const loadRates = useCallback(async (dateStr) => {
     const reqId = ++requestSeqRef.current;
     setLoading(true);
     setError('');
     try {
       const data = await adminApi.getRatesGrid({
-        propertyId: propId,
         startDate: dateStr,
         days: 7,
       });
@@ -85,10 +49,8 @@ export default function UpdateRatesPage() {
   }, []);
 
   useEffect(() => {
-    if (propertyId) {
-      loadRates(propertyId, startDate);
-    }
-  }, [propertyId, startDate, loadRates]);
+    loadRates(startDate);
+  }, [startDate, activePropertyId, loadRates]);
 
   const flatPlans = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -171,14 +133,13 @@ export default function UpdateRatesPage() {
     setPublishing(true);
     try {
       const res = await adminApi.publishRates({
-        propertyId,
         updates,
       });
       setPublishResult({
         message: res?.message || 'Rates published.',
         aiosell: res?.aiosell_sync || null,
       });
-      await loadRates(propertyId, startDate);
+      await loadRates(startDate);
     } catch (err) {
       setError(err?.message || 'Failed to publish rates.');
     } finally {
@@ -198,34 +159,13 @@ export default function UpdateRatesPage() {
         <div>
           <h1 className="text-[22px] font-bold text-slate-900 tracking-tight">Update Rates</h1>
           <p className="text-[12.5px] text-slate-500 mt-0.5">
-            Daily rate management and Aiosell channel publishing across registered properties
+            {grid?.property?.name || hotelAccess?.property_name
+              ? `${grid?.property?.name || hotelAccess?.property_name} · Daily rate management and Aiosell channel publishing`
+              : 'Daily rate management and Aiosell channel publishing'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {hotels.length > 0 && (
-            <div className="relative">
-              <Building2 className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <select
-                value={propertyId}
-                onChange={(e) => {
-                  const nextId = e.target.value;
-                  setPublishResult(null);
-                  setPropertyId(nextId);
-                  setSearchParams({ property_id: nextId }, { replace: true });
-                }}
-                aria-label="Select property for rates"
-                className="pl-8 pr-7 py-2 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 focus:outline-none focus:border-[#0E63C6] cursor-pointer"
-              >
-                {hotels.map((h) => (
-                  <option key={h.hotel_id} value={h.hotel_id}>
-                    {h.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
           <div className="relative">
             <Calendar className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input

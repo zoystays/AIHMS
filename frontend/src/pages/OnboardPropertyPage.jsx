@@ -1,7 +1,18 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Eye, EyeOff, Plus, Trash2 } from 'lucide-react';
-import { adminApi } from '../services/api';
+import { Link } from 'react-router-dom';
+import { CheckCircle2, Copy, Check, Eye, EyeOff, Plus, Trash2 } from 'lucide-react';
+import { publicOnboardingApi } from '../services/api';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
+
+const HOTEL_CATEGORIES = [
+  'Hotel',
+  'Resort',
+  'Villa',
+  'Homestay',
+  'Guest House',
+  'Apartment',
+  'Boutique Hotel',
+];
 
 const COUNTRIES = [
   { code: 'IN', label: 'India - (IN)' },
@@ -46,14 +57,16 @@ const createEmptyRoom = () => ({
 });
 
 export default function OnboardPropertyPage() {
-  const navigate = useNavigate();
-  const [existingHotels, setExistingHotels] = useState([]);
+  const [completed, setCompleted] = useState(null);
+  const [copiedFinalUrl, setCopiedFinalUrl] = useState(false);
+  const [slugPreview, setSlugPreview] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
   const [property, setProperty] = useState({
-    select_property: '',
     hotel_name: '',
+    category: 'Hotel',
+    slug: '',
     country_code: 'IN',
     address: '',
     city: '',
@@ -65,6 +78,8 @@ export default function OnboardPropertyPage() {
     pin_code: '',
     website: '',
   });
+
+  const debouncedHotelName = useDebouncedValue(property.hotel_name, 300);
 
   const [rooms, setRooms] = useState([createEmptyRoom()]);
   const [owner, setOwner] = useState({
@@ -78,11 +93,24 @@ export default function OnboardPropertyPage() {
   const [showOwnerConfirm, setShowOwnerConfirm] = useState(false);
 
   useEffect(() => {
-    adminApi
-      .getHotels({ page: 1, pageSize: 100 })
-      .then((res) => setExistingHotels(res?.hotels || []))
+    const trimmed = debouncedHotelName.trim();
+    if (!trimmed) {
+      setSlugPreview('');
+      return;
+    }
+    let cancelled = false;
+    publicOnboardingApi
+      .previewSlug(trimmed)
+      .then((res) => {
+        if (!cancelled && res?.slug) {
+          setSlugPreview(res.slug);
+        }
+      })
       .catch(() => {});
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [debouncedHotelName]);
 
   const updateField = (key, value) => {
     setProperty((prev) => ({ ...prev, [key]: value }));
@@ -104,6 +132,7 @@ export default function OnboardPropertyPage() {
 
   const validateForm = () => {
     if (!property.hotel_name.trim()) return 'Hotel Name is required.';
+    if (!property.category.trim()) return 'Hotel Category is required.';
     if (!property.city.trim()) return 'City is required.';
 
     if (property.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(property.email.trim())) {
@@ -190,8 +219,9 @@ export default function OnboardPropertyPage() {
     setError('');
     try {
       const payload = {
-        select_property: property.select_property,
         hotel_name: property.hotel_name.trim(),
+        category: property.category,
+        slug: property.slug.trim(),
         country_code: property.country_code,
         address: property.address.trim(),
         city: property.city.trim(),
@@ -221,13 +251,8 @@ export default function OnboardPropertyPage() {
         },
       };
 
-      const res = await adminApi.onboardProperty(payload);
-      navigate('/admin/hotels', {
-        state: {
-          successMessage:
-            res?.message || `Property "${payload.hotel_name}" onboarded successfully.`,
-        },
-      });
+      const res = await publicOnboardingApi.submit(payload);
+      setCompleted(res);
     } catch (err) {
       setError(err?.message || 'Failed to onboard property.');
     } finally {
@@ -239,27 +264,64 @@ export default function OnboardPropertyPage() {
     'w-full h-10 px-3 text-[13px] bg-white border border-slate-300 rounded-md text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0E63C6]/20 focus:border-[#0E63C6] transition-colors';
   const labelCls = 'text-[13px] font-semibold text-slate-700 sm:w-44 shrink-0 pt-2 sm:pt-0';
 
+  if (completed) {
+    const finalHotelUrl = `${window.location.origin}/hotel/${completed.slug}`;
+    return (
+      <div className="min-h-screen bg-[#F7F9FC] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white rounded-xl border border-slate-200 p-7 text-center space-y-4">
+          <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto" />
+          <h1 className="text-lg font-bold text-slate-900">Onboarding Completed</h1>
+          <p className="text-xs text-slate-600">
+            Your property ({completed.category || property.category}) has been onboarded.
+            Your permanent hotel URL is:
+          </p>
+          <div className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-mono text-slate-800">
+            <span className="truncate">{finalHotelUrl}</span>
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(finalHotelUrl).catch(() => {});
+                setCopiedFinalUrl(true);
+                setTimeout(() => setCopiedFinalUrl(false), 2500);
+              }}
+              className="inline-flex items-center gap-1 text-[#0E63C6] font-semibold shrink-0 cursor-pointer"
+            >
+              {copiedFinalUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copiedFinalUrl ? 'Copied' : 'Copy'}</span>
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            <Link
+              to={`/hotel/${completed.slug}`}
+              className="inline-flex items-center justify-center px-4 py-2 rounded-lg border border-slate-200 text-slate-700 text-xs font-semibold"
+            >
+              Open Hotel Page
+            </Link>
+            <Link
+              to="/hotel/login"
+              className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-[#0E63C6] text-white text-xs font-semibold"
+            >
+              Sign In to Hotel Portal
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
+    <div className="min-h-screen bg-[#F7F9FC] py-8 px-4 sm:px-6">
     <div className="space-y-5 max-w-[1440px] mx-auto">
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-[22px] font-bold text-slate-900 tracking-tight">
-            Onboard Property
+            Hotel Onboarding
           </h1>
           <p className="text-[12.5px] text-slate-500 mt-0.5">
-            Register a new hotel property and its room categories in AIHMS
+            Register your hotel property, rooms, and owner account on AIHMS
           </p>
         </div>
-
-        <button
-          type="button"
-          onClick={() => navigate('/admin/hotels')}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-[13px] font-semibold text-slate-700 shadow-2xs cursor-pointer self-start sm:self-auto"
-        >
-          <ArrowLeft className="w-4 h-4 text-slate-500" />
-          <span>Back to Hotels</span>
-        </button>
       </div>
 
       {error && (
@@ -277,20 +339,41 @@ export default function OnboardPropertyPage() {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-10 gap-y-4">
             {/* Left Column */}
             <div className="space-y-4">
+
               <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3">
-                <label className={labelCls}>Select Your Property :</label>
+                <label className={labelCls}>
+                  Hotel Category <span className="text-red-500">*</span> :
+                </label>
                 <select
-                  value={property.select_property}
-                  onChange={(e) => updateField('select_property', e.target.value)}
+                  required
+                  value={property.category}
+                  onChange={(e) => updateField('category', e.target.value)}
                   className={inputCls}
                 >
-                  <option value="">-- New Property --</option>
-                  {existingHotels.map((h) => (
-                    <option key={h.hotel_id} value={h.name}>
-                      {h.name} ({h.city})
+                  {HOTEL_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
                     </option>
                   ))}
                 </select>
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3">
+                <label className={labelCls}>Hotel URL Slug :</label>
+                <div className="flex-1">
+                  <input
+                    type="text"
+                    value={property.slug}
+                    onChange={(e) => updateField('slug', e.target.value)}
+                    placeholder={slugPreview || 'Auto-generated from hotel name (e.g. abc-villa)'}
+                    className={`${inputCls} font-mono`}
+                  />
+                  {(property.slug.trim() || slugPreview) && (
+                    <div className="text-[11px] text-slate-500 mt-1 font-mono">
+                      Public URL: /hotel/{property.slug.trim() || slugPreview}
+                    </div>
+                  )}
+                </div>
               </div>
 
               <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3">
@@ -699,6 +782,7 @@ export default function OnboardPropertyPage() {
           </button>
         </div>
       </form>
+    </div>
     </div>
   );
 }

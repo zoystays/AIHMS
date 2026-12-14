@@ -11,12 +11,18 @@ function isAuthorizedHotelOwner(user) {
   return Boolean(user && user.role === 'hotel_owner' && user.account_status === 'active');
 }
 
+function isAuthorizedHotelAdmin(user) {
+  return Boolean(user && user.role === 'hotel_admin' && user.account_status === 'active');
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
+  const [hotelAccess, setHotelAccess] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
 
   const clearSession = useCallback(() => {
     setUser(null);
+    setHotelAccess(null);
   }, []);
 
   useEffect(() => {
@@ -32,18 +38,25 @@ export function AuthProvider({ children }) {
         const res = await adminApi.fetchCurrentUser();
         const currentUser = res?.user || null;
         if (!cancelled) {
-          if (isAuthorizedSuperAdmin(currentUser) || isAuthorizedHotelOwner(currentUser)) {
+          if (
+            isAuthorizedSuperAdmin(currentUser) ||
+            isAuthorizedHotelOwner(currentUser) ||
+            isAuthorizedHotelAdmin(currentUser)
+          ) {
             setUser(currentUser);
+            setHotelAccess(res?.hotel_access || null);
           } else {
             if (currentUser) {
               await adminApi.logout().catch(() => {});
             }
             setUser(null);
+            setHotelAccess(null);
           }
         }
       } catch {
         if (!cancelled) {
           setUser(null);
+          setHotelAccess(null);
         }
       } finally {
         if (!cancelled) {
@@ -65,12 +78,14 @@ export function AuthProvider({ children }) {
     if (!isAuthorizedSuperAdmin(authenticatedUser)) {
       await adminApi.logout().catch(() => {});
       setUser(null);
+      setHotelAccess(null);
       throw new Error(
         'Access denied. Only an active Super Admin account is authorized to access this portal.'
       );
     }
 
     setUser(authenticatedUser);
+    setHotelAccess(result?.hotel_access || null);
     return authenticatedUser;
   };
 
@@ -81,11 +96,27 @@ export function AuthProvider({ children }) {
     if (!isAuthorizedHotelOwner(authenticatedUser)) {
       await adminApi.logout().catch(() => {});
       setUser(null);
+      setHotelAccess(null);
       throw new Error('Access denied. Only Hotel Owner accounts can sign in here.');
     }
 
     setUser(authenticatedUser);
+    setHotelAccess(null);
     return authenticatedUser;
+  };
+
+  const enterHotelAccess = async (propertyId) => {
+    const res = await adminApi.enterHotelAccess(propertyId);
+    setHotelAccess(res?.hotel_access || null);
+    return res;
+  };
+
+  const exitHotelAccess = async () => {
+    try {
+      await adminApi.exitHotelAccess();
+    } finally {
+      setHotelAccess(null);
+    }
   };
 
   const logout = async () => {
@@ -93,18 +124,31 @@ export function AuthProvider({ children }) {
       await adminApi.logout();
     } finally {
       setUser(null);
+      setHotelAccess(null);
     }
   };
+
+  const isSuperAdmin = isAuthorizedSuperAdmin(user);
+  const isHotelOwner = isAuthorizedHotelOwner(user);
+  const isHotelAdmin = isAuthorizedHotelAdmin(user);
+  const isSuperAdminHotelMode = Boolean(isSuperAdmin && hotelAccess?.is_super_admin_hotel_mode);
+  const canAccessHotelPortal = Boolean(isHotelOwner || isHotelAdmin || isSuperAdminHotelMode);
 
   return (
     <AuthContext.Provider
       value={{
         user,
+        hotelAccess,
         authLoading,
-        isAuthenticated: isAuthorizedSuperAdmin(user),
-        isHotelOwner: isAuthorizedHotelOwner(user),
+        isAuthenticated: isSuperAdmin,
+        isHotelOwner,
+        isHotelAdmin,
+        isSuperAdminHotelMode,
+        canAccessHotelPortal,
         login,
         loginHotelOwner,
+        enterHotelAccess,
+        exitHotelAccess,
         logout,
       }}
     >

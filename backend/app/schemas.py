@@ -526,7 +526,8 @@ class OnboardPropertyRequest(BaseModel):
     google_map_share_link: str = Field(default="", max_length=255)
     google_review_link: str = Field(default="", max_length=255)
     google_pos: str = Field(default="", max_length=100)
-    category: str = Field(default="", max_length=60)
+    category: NonEmptyStr80
+    slug: str = Field(default="", max_length=80)
     rooms: list[OnboardRoomIn] = Field(..., min_length=1, max_length=50)
     owner: OnboardOwnerIn | None = None
 
@@ -536,6 +537,9 @@ class OnboardPropertyResponse(BaseModel):
 
     message: str
     property_id: int
+    slug: str = ""
+    category: str = ""
+    onboarding_url: str = ""
     rooms_created: int
     physical_rooms_created: int = 0
     owner_id: int | None = None
@@ -601,11 +605,21 @@ class LoginRequest(BaseModel):
     remember_me: bool = False
 
 
+class HotelAccessContextOut(BaseModel):
+    """Backend-validated hotel access context for Super Admin Hotel Access Mode."""
+
+    is_super_admin_hotel_mode: bool = True
+    property_id: int
+    property_name: str
+    city: str = ""
+
+
 class AuthSessionResponse(BaseModel):
     """Authenticated session response carrying user profile & permissions."""
 
     message: str
     user: AuthUserOut
+    hotel_access: HotelAccessContextOut | None = None
 
 
 class AuthMessageResponse(BaseModel):

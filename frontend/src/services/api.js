@@ -150,15 +150,6 @@ export const adminApi = {
     return res;
   },
 
-  async onboardProperty(payload) {
-    const res = await request('/settings/onboard-property', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    invalidateApiCache('/super-admin/');
-    return res;
-  },
-
   async getRoomTypes({ search = '', propertyId = '', page = 1, pageSize = 20 } = {}) {
     const params = new URLSearchParams({
       search,
@@ -283,6 +274,51 @@ export const adminApi = {
     });
     invalidateApiCache('/settings');
     return res;
+  },
+
+  async enterHotelAccess(propertyId) {
+    const res = await request(`/super-admin/hotels/${encodeURIComponent(propertyId)}/access`, {
+      method: 'POST',
+    });
+    invalidateApiCache('/hotel-admin/');
+    invalidateApiCache('/rooms/');
+    invalidateApiCache('/rates');
+    return res;
+  },
+
+  async exitHotelAccess() {
+    const res = await request('/super-admin/hotel-access/exit', {
+      method: 'POST',
+    });
+    invalidateApiCache('/hotel-admin/');
+    invalidateApiCache('/rooms/');
+    invalidateApiCache('/rates');
+    return res;
+  },
+
+  async getHotelAccessLogs({ page = 1, pageSize = 20 } = {}) {
+    const params = new URLSearchParams({
+      page: String(page),
+      page_size: String(pageSize),
+    });
+    return request(`/super-admin/hotel-access-logs?${params.toString()}`);
+  },
+};
+
+export const publicOnboardingApi = {
+  async submit(payload) {
+    return request('/public/onboarding', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async previewSlug(hotelName) {
+    return request(`/public/onboarding/slug-preview?hotel_name=${encodeURIComponent(hotelName)}`);
+  },
+
+  async getHotelBySlug(slug) {
+    return request(`/public/onboarding/hotel/${encodeURIComponent(slug)}`);
   },
 };
 

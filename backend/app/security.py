@@ -18,9 +18,10 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
-from app.models import AuthSession, User
+from app.models import AuthSession, Property, User
 
 SESSION_COOKIE_NAME = "aihms_session"
+HOTEL_ACCESS_COOKIE_NAME = "aihms_hotel_access"
 
 ALL_PERMISSIONS = (
     "update_rates",
@@ -249,19 +250,140 @@ def decode_and_validate_session(token: str, db: Session) -> tuple[User, AuthSess
     return user, session_row
 
 
-def get_current_user(
+def get_current_session(
     request: Request,
     db: Session = Depends(get_db),
-) -> User:
-    """FastAPI dependency returning the authenticated active User or 401/403."""
+) -> tuple[User, AuthSession]:
+    """FastAPI dependency returning (authenticated active User, AuthSession) or 401/403."""
     token = extract_token_from_request(request)
     if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required.",
         )
-    user, _ = decode_and_validate_session(token, db)
-    return user
+    return decode_and_validate_session(token, db)
+
+
+def get_current_user(
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+) -> User:
+    """FastAPI dependency returning the authenticated active User or 401/403."""
+    return session_ctx[0]
+
+
+def cookie_security_params(request: Request) -> tuple[bool, str]:
+    """Resolve cookie Secure and SameSite flags for both local HTTP and production HTTPS."""
+    forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    origin = request.headers.get("origin", "").strip().lower()
+    is_https = (
+        request.url.scheme == "https"
+        or forwarded_proto == "https"
+        or origin.startswith("https://")
+    )
+    if is_https:
+        samesite = settings.cookie_samesite or "none"
+        return True, samesite
+    return False, "lax"
+
+
+def create_hotel_access_token(
+    user: User,
+    session_row: AuthSession,
+    property_id: int,
+) -> tuple[str, int]:
+    """Issue a signed JWT for Super Admin Hotel Access Mode bound to the active AuthSession."""
+    now_utc = datetime.now(timezone.utc)
+    sess_exp = session_row.expires_at.replace(tzinfo=timezone.utc)
+    max_age = max(60, int((sess_exp - now_utc).total_seconds()))
+    payload = {
+        "sub": str(user.id),
+        "jti": session_row.jti,
+        "active_property_id": int(property_id),
+        "purpose": "super_admin_hotel_access",
+        "iat": int(now_utc.timestamp()),
+        "exp": int(sess_exp.timestamp()),
+    }
+    token = jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+    return token, max_age
+
+
+def get_active_hotel_access_property_id(
+    request: Request,
+    user: User,
+    session_row: AuthSession,
+) -> int | None:
+    """Decode and verify the signed HttpOnly hotel access cookie against the current AuthSession."""
+    if user.role != "super_admin":
+        return None
+    raw_token = request.cookies.get(HOTEL_ACCESS_COOKIE_NAME)
+    if not raw_token:
+        return None
+    try:
+        payload = jwt.decode(
+            raw_token,
+            settings.jwt_secret_key,
+            algorithms=[settings.jwt_algorithm],
+        )
+    except InvalidTokenError:
+        return None
+
+    if payload.get("purpose") != "super_admin_hotel_access":
+        return None
+    if str(payload.get("sub", "")) != str(user.id):
+        return None
+    token_jti = str(payload.get("jti", ""))
+    if not token_jti or not secrets.compare_digest(token_jti, session_row.jti):
+        return None
+
+    prop_id = payload.get("active_property_id")
+    if isinstance(prop_id, int) and prop_id > 0:
+        return prop_id
+    return None
+
+
+def resolve_hotel_context(
+    db: Session,
+    user: User,
+    session_row: AuthSession,
+    requested_property_id: int | None = None,
+    active_property_id: int | None = None,
+) -> Property:
+    """Resolve the single authorized Property for Hotel Admin or Super Admin Hotel Access Mode."""
+    if user.role == "super_admin":
+        if active_property_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Super Admin must enter a hotel's access mode to perform this action.",
+            )
+        prop = db.scalar(select(Property).where(Property.id == active_property_id))
+        if prop is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Selected hotel no longer exists.",
+            )
+        if requested_property_id is not None and requested_property_id != prop.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied for requested property.",
+            )
+        return prop
+
+    prop = None
+    if user.property_id is not None:
+        prop = db.scalar(select(Property).where(Property.id == user.property_id))
+    if prop is None and user.role == "hotel_owner":
+        prop = db.scalar(select(Property).where(Property.owner_id == user.id))
+    if prop is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No property is assigned to this account.",
+        )
+    if requested_property_id is not None and requested_property_id != prop.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied for requested property.",
+        )
+    return prop
 
 
 def require_roles(*roles: str) -> Callable[[User], User]:

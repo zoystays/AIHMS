@@ -10,13 +10,16 @@ import {
   BarChart3,
   UserCog,
   LogOut,
+  ArrowLeft,
   Menu,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
 const HOTEL_NAV = [
-  { label: 'Dashboard Overview', to: '/hotel/dashboard', icon: LayoutGrid },
+  { label: 'Dashboard', to: '/hotel/dashboard', icon: LayoutGrid },
+  { label: 'Update Rooms', to: '/hotel/update-rooms', icon: BedDouble },
+  { label: 'Update Rates', to: '/hotel/update-rates', icon: IndianRupee },
   { label: 'My Property', to: '/hotel/property', icon: Building2 },
   { label: 'Rooms', to: '/hotel/rooms', icon: BedDouble },
   { label: 'Rates', to: '/hotel/rates', icon: IndianRupee },
@@ -27,13 +30,24 @@ const HOTEL_NAV = [
 ];
 
 export default function HotelLayout() {
-  const { user, logout } = useAuth();
+  const { user, hotelAccess, isSuperAdminHotelMode, exitHotelAccess, logout } = useAuth();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [exiting, setExiting] = useState(false);
 
   const handleLogout = async () => {
     await logout();
-    navigate('/hotel/login', { replace: true });
+    navigate(isSuperAdminHotelMode ? '/login' : '/hotel/login', { replace: true });
+  };
+
+  const handleBackToSuperAdmin = async () => {
+    setExiting(true);
+    try {
+      await exitHotelAccess();
+      navigate('/admin/hotels', { replace: true });
+    } finally {
+      setExiting(false);
+    }
   };
 
   const navClass = ({ isActive }) =>
@@ -94,7 +108,18 @@ export default function HotelLayout() {
           })}
         </nav>
 
-        <div className="p-3.5 border-t border-white/10">
+        <div className="p-3.5 border-t border-white/10 space-y-2">
+          {isSuperAdminHotelMode && (
+            <button
+              type="button"
+              disabled={exiting}
+              onClick={handleBackToSuperAdmin}
+              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#0E63C6] hover:bg-[#0B53A8] disabled:opacity-60 text-white text-[13px] font-semibold transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>{exiting ? 'Returning...' : 'Back to Super Admin'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleLogout}
@@ -108,26 +133,45 @@ export default function HotelLayout() {
 
       <div className="flex-1 flex flex-col min-w-0">
         <header className="sticky top-0 z-30 h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => setSidebarOpen((p) => !p)}
-            className="lg:hidden w-9 h-9 rounded-lg border border-slate-200 flex items-center justify-center text-slate-600 cursor-pointer"
-            aria-label="Toggle menu"
-          >
-            <Menu className="w-4 h-4" />
-          </button>
-          <div className="text-xs font-semibold text-slate-500">
-            Assigned Property #{user?.property_id || '—'}
-          </div>
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-full bg-[#0F2138] text-white text-xs font-bold flex items-center justify-center">
-              {(user?.full_name || 'O').charAt(0).toUpperCase()}
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen((p) => !p)}
+              className="lg:hidden w-9 h-9 rounded-lg border border-slate-200 flex items-center justify-center text-slate-600 cursor-pointer shrink-0"
+              aria-label="Toggle menu"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+            <div className="text-xs font-semibold text-slate-500 truncate">
+              {isSuperAdminHotelMode
+                ? `${hotelAccess?.property_name || 'Hotel'} (Property #${hotelAccess?.property_id})`
+                : `Assigned Property #${user?.property_id || '—'}`}
             </div>
-            <div className="hidden sm:block text-left leading-tight">
-              <div className="text-[12.5px] font-semibold text-slate-900">
-                {user?.full_name || 'Hotel Owner'}
+          </div>
+          <div className="flex items-center gap-3 shrink-0">
+            {isSuperAdminHotelMode && (
+              <button
+                type="button"
+                disabled={exiting}
+                onClick={handleBackToSuperAdmin}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0E63C6] hover:bg-[#0B53A8] disabled:opacity-60 text-white text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back to Super Admin</span>
+              </button>
+            )}
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-full bg-[#0F2138] text-white text-xs font-bold flex items-center justify-center">
+                {(user?.full_name || 'O').charAt(0).toUpperCase()}
               </div>
-              <div className="text-[11px] text-slate-500">Hotel Owner</div>
+              <div className="hidden sm:block text-left leading-tight">
+                <div className="text-[12.5px] font-semibold text-slate-900">
+                  {user?.full_name || 'Hotel Admin'}
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  {isSuperAdminHotelMode ? 'Super Admin Access Mode' : 'Hotel Admin'}
+                </div>
+              </div>
             </div>
           </div>
         </header>

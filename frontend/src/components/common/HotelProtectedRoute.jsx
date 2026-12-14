@@ -2,7 +2,7 @@ import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 
 export default function HotelProtectedRoute() {
-  const { isHotelOwner, authLoading, user } = useAuth();
+  const { canAccessHotelPortal, isAuthenticated, isSuperAdminHotelMode, authLoading } = useAuth();
   const location = useLocation();
 
   if (authLoading) {
@@ -12,13 +12,16 @@ export default function HotelProtectedRoute() {
           <div className="w-9 h-9 mx-auto rounded-lg bg-[#0E63C6] text-white font-bold flex items-center justify-center animate-pulse">
             A
           </div>
-          <p className="text-xs font-medium text-slate-500">Verifying Hotel Owner session...</p>
+          <p className="text-xs font-medium text-slate-500">Verifying Hotel Admin session...</p>
         </div>
       </div>
     );
   }
 
-  if (!isHotelOwner || user?.role !== 'hotel_owner') {
+  if (!canAccessHotelPortal) {
+    if (isAuthenticated && !isSuperAdminHotelMode) {
+      return <Navigate to="/admin/hotels" replace />;
+    }
     return <Navigate to="/hotel/login" replace state={{ from: location }} />;
   }
 

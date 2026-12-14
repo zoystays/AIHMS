@@ -4,7 +4,6 @@ import {
   Building2,
   CalendarCheck,
   BedDouble,
-  IndianRupee,
   Layers,
   History,
   Users,
@@ -31,8 +30,6 @@ const PRIMARY_NAV = [
 ];
 
 const CHANNEL_MANAGER_NAV = [
-  { label: 'Update Rates', to: '/admin/update-rates', icon: IndianRupee },
-  { label: 'Update Rooms', to: '/admin/update-rooms', icon: BedDouble },
   { label: 'Live Bookings', to: '/admin/bookings', icon: Layers },
   { label: 'Logs', to: '/admin/logs', icon: History },
 ];

@@ -1,3 +1,4 @@
+
 """Aiosell Channel Manager API v2 client using HTTP Basic Authentication."""
 
 import base64
@@ -19,20 +20,33 @@ logger = logging.getLogger("aiosell")
 
 
 def check_sandbox_property_guard(property_id: int) -> dict[str, Any] | None:
-    """Block outbound Aiosell writes in Sandbox mode for any property other than AIOSELL_SANDBOX_ONLY_PROPERTY_ID."""
-    allowed = os.environ.get("AIOSELL_SANDBOX_ONLY_PROPERTY_ID", "").strip()
-    if allowed and str(property_id) != allowed:
+    """Allow outbound Aiosell writes only for explicitly permitted properties."""
+    allowed_raw = os.environ.get(
+        "AIOSELL_ALLOWED_PROPERTY_IDS", "108,101"
+    ).strip()
+
+    allowed_ids = {
+        int(value.strip())
+        for value in allowed_raw.split(",")
+        if value.strip().isdigit()
+    }
+
+    if property_id not in allowed_ids:
         logger.warning(
             "Sandbox guard blocked outbound Aiosell push for property_id=%s (allowed=%s)",
             property_id,
-            allowed,
+            sorted(allowed_ids),
         )
         return {
             "pushed": False,
             "skipped": True,
             "blocked_by_sandbox_guard": True,
-            "message": f"Sandbox guard: outbound Aiosell sync blocked for property {property_id} (only {allowed} permitted).",
+            "message": (
+                f"Sandbox guard: outbound Aiosell sync blocked for "
+                f"property {property_id} (not in allowed list)."
+            ),
         }
+
     return None
 
 

@@ -7,9 +7,14 @@ USE aihms_db;
 CREATE TABLE IF NOT EXISTS properties (
   id INT AUTO_INCREMENT PRIMARY KEY,
   name VARCHAR(120) NOT NULL,
+  slug VARCHAR(180) NOT NULL DEFAULT '',
+  property_type VARCHAR(40) NOT NULL DEFAULT 'hotel',
+  category VARCHAR(60) NOT NULL DEFAULT 'Hotel',
+  onboarding_status VARCHAR(20) NOT NULL DEFAULT 'completed',
   city VARCHAR(80) NOT NULL,
   user_initial VARCHAR(2) NOT NULL DEFAULT 'H',
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE INDEX uq_properties_slug (slug)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS room_types (
@@ -244,3 +249,19 @@ CREATE TABLE IF NOT EXISTS password_reset_tokens (
   CONSTRAINT fk_password_reset_user
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS onboarding_invitations (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  token_hash VARCHAR(128) NOT NULL,
+  created_by_user_id BIGINT UNSIGNED NOT NULL,
+  property_id BIGINT UNSIGNED NULL,
+  status VARCHAR(20) NOT NULL DEFAULT 'pending',
+  expires_at DATETIME NOT NULL,
+  used_at DATETIME NULL,
+  revoked_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT uq_onboarding_invitations_token_hash UNIQUE (token_hash),
+  INDEX idx_onboarding_invitations_status (status),
+  INDEX idx_onboarding_invitations_user (created_by_user_id),
+  INDEX idx_onboarding_invitations_property (property_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

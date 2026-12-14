@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate, useOutletContext } from 'react-router-dom';
-import { Building2, Plus, MapPin, BedDouble } from 'lucide-react';
+import { Building2, MapPin, BedDouble, LogIn } from 'lucide-react';
 import { adminApi } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import StatusBadge from '../components/common/StatusBadge';
 
@@ -10,12 +11,14 @@ export default function HotelsPage() {
   const debouncedSearch = useDebouncedValue(searchQuery, 250);
   const navigate = useNavigate();
   const location = useLocation();
+  const { enterHotelAccess } = useAuth();
 
   const [hotels, setHotels] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState('all');
   const [loading, setLoading] = useState(true);
+  const [enteringHotelId, setEnteringHotelId] = useState(null);
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState(
     location.state?.successMessage || ''
@@ -63,6 +66,19 @@ export default function HotelsPage() {
     }
   };
 
+  const handleHotelLogin = async (hotel) => {
+    setError('');
+    setEnteringHotelId(hotel.hotel_id);
+    try {
+      await enterHotelAccess(hotel.hotel_id);
+      navigate('/hotel/dashboard');
+    } catch (err) {
+      setError(err?.message || 'Failed to open Hotel Admin dashboard.');
+    } finally {
+      setEnteringHotelId(null);
+    }
+  };
+
   return (
     <div className="space-y-5 max-w-[1440px] mx-auto">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -93,15 +109,6 @@ export default function HotelsPage() {
               {tab}
             </button>
           ))}
-
-          <button
-            type="button"
-            onClick={() => navigate('/admin/hotels/onboard-property')}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0E63C6] hover:bg-[#0B53A8] text-white text-[13px] font-semibold shadow-xs cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Onboard Property</span>
-          </button>
         </div>
       </div>
 
@@ -129,18 +136,19 @@ export default function HotelsPage() {
                 <th className="py-3 px-4">Total Units</th>
                 <th className="py-3 px-4">Currency / TZ</th>
                 <th className="py-3 px-4">Status</th>
+                <th className="py-3 px-4">Login</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-[13px]">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-sm text-slate-500">
+                  <td colSpan={8} className="py-10 text-center text-sm text-slate-500">
                     Loading properties...
                   </td>
                 </tr>
               ) : hotels.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-sm text-slate-500">
+                  <td colSpan={8} className="py-10 text-center text-sm text-slate-500">
                     <Building2 className="w-6 h-6 mx-auto text-slate-300 mb-2" />
                     No properties match your filter.
                   </td>
@@ -166,8 +174,10 @@ export default function HotelsPage() {
                             <div className="font-semibold text-[#1D63C6] hover:underline">
                               {hotel.name}
                             </div>
-                            <div className="text-[11.5px] text-slate-500">
-                              {hotel.settings?.email || `Property #${hotel.hotel_id}`}
+                            <div className="text-[11.5px] text-slate-500 flex flex-wrap items-center gap-1.5">
+                              <span>{hotel.category || 'Hotel'}</span>
+                              <span>·</span>
+                              <span>{hotel.settings?.email || `Property #${hotel.hotel_id}`}</span>
                             </div>
                           </div>
                         </div>
@@ -209,6 +219,21 @@ export default function HotelsPage() {
                             label={hotel.is_active ? 'Active' : 'Inactive'}
                             variant={hotel.is_active ? 'green' : 'gray'}
                           />
+                        </button>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <button
+                          type="button"
+                          disabled={enteringHotelId === hotel.hotel_id}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleHotelLogin(hotel);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0E63C6] hover:bg-[#0B53A8] disabled:opacity-60 text-white text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+                          title={`Login to ${hotel.name} Hotel Admin Dashboard`}
+                        >
+                          <LogIn className="w-3.5 h-3.5" />
+                          <span>{enteringHotelId === hotel.hotel_id ? 'Opening...' : 'Login'}</span>
                         </button>
                       </td>
                     </tr>

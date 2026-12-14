@@ -8,6 +8,8 @@ import HotelLayout from './components/hotel/HotelLayout';
 import LoginPage from './pages/LoginPage';
 import HotelLoginPage from './pages/hotel/HotelLoginPage';
 
+const PublicHotelPage = lazy(() => import('./pages/PublicHotelPage'));
+
 const DashboardPage = lazy(() => import('./pages/DashboardPage'));
 const HotelsPage = lazy(() => import('./pages/HotelsPage'));
 const HotelDetailsPage = lazy(() => import('./pages/HotelDetailsPage'));
@@ -68,11 +70,8 @@ export default function App() {
                 <Route index element={<Navigate to="/admin/dashboard" replace />} />
                 <Route path="dashboard" element={<DashboardPage />} />
                 <Route path="hotels" element={<HotelsPage />} />
-                <Route path="hotels/onboard-property" element={<OnboardPropertyPage />} />
                 <Route path="hotels/:hotelId" element={<HotelDetailsPage />} />
                 <Route path="rooms" element={<RoomsPage />} />
-                <Route path="update-rates" element={<UpdateRatesPage />} />
-                <Route path="update-rooms" element={<UpdateRoomsPage />} />
                 <Route path="bookings" element={<BookingsPage />} />
                 <Route path="users" element={<UsersPage />} />
                 <Route path="logs" element={<LogsPage />} />
@@ -80,12 +79,16 @@ export default function App() {
               </Route>
             </Route>
 
-            {/* Separate Hotel Owner Routes */}
+            {/* Separate Hotel Admin / Hotel Owner Routes */}
             <Route path="/hotel/login" element={<HotelLoginPage />} />
+            <Route path="/hotel/onboard" element={<OnboardPropertyPage />} />
+            <Route path="/hotel/:slug" element={<PublicHotelPage />} />
             <Route element={<HotelProtectedRoute />}>
               <Route path="/hotel" element={<HotelLayout />}>
                 <Route index element={<Navigate to="/hotel/dashboard" replace />} />
                 <Route path="dashboard" element={<HotelDashboardOverview />} />
+                <Route path="update-rooms" element={<UpdateRoomsPage />} />
+                <Route path="update-rates" element={<UpdateRatesPage />} />
                 <Route path="property" element={<HotelMyPropertyPage />} />
                 <Route path="rooms" element={<HotelRoomsPage />} />
                 <Route path="rates" element={<HotelRatesPage />} />

@@ -1,15 +1,21 @@
 """Super Admin multi-property APIs backed by the shared AIHMS MySQL database."""
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
+import json
+from logging.handlers import RotatingFileHandler
+import logging
+from pathlib import Path
+from threading import Lock
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, selectinload
 
 from app.database import get_db
 from app.models import (
+    AuthSession,
     Booking,
     DailyInventory,
     HotelSetting,
@@ -18,7 +24,57 @@ from app.models import (
     RoomType,
     User,
 )
-from app.security import require_roles
+from app.security import (
+    HOTEL_ACCESS_COOKIE_NAME,
+    cookie_security_params,
+    create_hotel_access_token,
+    get_active_hotel_access_property_id,
+    get_current_session,
+    require_roles,
+)
+
+_AUDIT_LOG_PATH = Path(__file__).resolve().parents[2] / "logs" / "super_admin_hotel_access.log"
+_AUDIT_LOG_LOCK = Lock()
+_AUDIT_LOGGER = logging.getLogger("aihms.super_admin_hotel_access")
+if not _AUDIT_LOGGER.handlers:
+    _AUDIT_LOGGER.setLevel(logging.INFO)
+    _AUDIT_LOGGER.propagate = False
+
+
+def _record_hotel_access_audit(
+    user: User,
+    property_id: int,
+    property_name: str,
+    action: str,
+    ip_address: str,
+) -> None:
+    """Append a structured JSON audit record to a rotating log file without touching the DB."""
+    entry = {
+        "accessed_at": datetime.now(timezone.utc).isoformat(),
+        "super_admin_user_id": user.id,
+        "super_admin_name": user.full_name,
+        "super_admin_email": user.email,
+        "property_id": property_id,
+        "property_name": property_name,
+        "action": action,
+        "ip_address": ip_address[:64],
+    }
+    try:
+        with _AUDIT_LOG_LOCK:
+            _AUDIT_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+            if not _AUDIT_LOGGER.handlers:
+                handler = RotatingFileHandler(
+                    _AUDIT_LOG_PATH,
+                    maxBytes=2 * 1024 * 1024,
+                    backupCount=5,
+                    encoding="utf-8",
+                )
+                handler.setFormatter(logging.Formatter("%(message)s"))
+                _AUDIT_LOGGER.addHandler(handler)
+            _AUDIT_LOGGER.info(json.dumps(entry, ensure_ascii=False))
+    except OSError:
+        # Never block login/exit if log directory is read-only
+        pass
 
 router = APIRouter(
     prefix="/api/super-admin",
@@ -366,6 +422,9 @@ def list_hotels(
                 "hotel_id": p.id,
                 "external_hotel_id": p.external_hotel_id,
                 "name": p.name,
+                "slug": p.slug,
+                "category": getattr(p, "category", "") or "Hotel",
+                "onboarding_status": getattr(p, "onboarding_status", "") or "completed",
                 "city": p.city,
                 "user_initial": p.user_initial,
                 "is_active": bool(p.is_active),
@@ -450,6 +509,9 @@ def get_hotel_details(
         "property_code": prop.property_code,
         "external_hotel_id": prop.external_hotel_id,
         "name": prop.name,
+        "slug": prop.slug,
+        "category": getattr(prop, "category", "") or "Hotel",
+        "onboarding_status": getattr(prop, "onboarding_status", "") or "completed",
         "city": prop.city,
         "user_initial": prop.user_initial or (prop.name[0].upper() if prop.name else "H"),
         "is_active": bool(prop.is_active),
@@ -662,3 +724,131 @@ def list_audit_logs(
     paged = logs[start : start + page_size]
 
     return {"total": total, "page": page, "page_size": page_size, "logs": paged}
+
+
+@router.post("/hotels/{property_id}/access")
+def enter_hotel_access_mode(
+    property_id: int,
+    request: Request,
+    response: Response,
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Activate backend-validated Super Admin Hotel Access Mode via signed HttpOnly cookie."""
+    user, session_row = session_ctx
+    if user.role != "super_admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only Super Admin can enter Hotel Access Mode.",
+        )
+
+    prop = db.scalar(select(Property).where(Property.id == property_id))
+    if prop is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Hotel not found.")
+
+    token, max_age = create_hotel_access_token(user, session_row, prop.id)
+    secure, samesite = cookie_security_params(request)
+    response.set_cookie(
+        key=HOTEL_ACCESS_COOKIE_NAME,
+        value=token,
+        max_age=max_age,
+        httponly=True,
+        samesite=samesite,  # type: ignore[arg-type]
+        secure=secure,
+        path="/",
+    )
+    response.headers["Cache-Control"] = "no-store"
+
+    client_ip = request.client.host if request.client else ""
+    _record_hotel_access_audit(
+        user=user,
+        property_id=prop.id,
+        property_name=prop.name,
+        action="enter",
+        ip_address=client_ip,
+    )
+
+    return {
+        "message": f"Entered Hotel Admin access mode for {prop.name}.",
+        "hotel_access": {
+            "is_super_admin_hotel_mode": True,
+            "property_id": prop.id,
+            "property_name": prop.name,
+            "city": prop.city or "",
+        },
+    }
+
+
+@router.post("/hotel-access/exit")
+def exit_hotel_access_mode(
+    request: Request,
+    response: Response,
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Exit Super Admin Hotel Access Mode by clearing the signed HttpOnly cookie."""
+    user, session_row = session_ctx
+    if user.role != "super_admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only Super Admin can exit Hotel Access Mode.",
+        )
+
+    prev_prop_id = get_active_hotel_access_property_id(request, user, session_row)
+    if prev_prop_id is not None:
+        prop = db.scalar(select(Property).where(Property.id == prev_prop_id))
+        client_ip = request.client.host if request.client else ""
+        _record_hotel_access_audit(
+            user=user,
+            property_id=prev_prop_id,
+            property_name=prop.name if prop else f"Property #{prev_prop_id}",
+            action="exit",
+            ip_address=client_ip,
+        )
+
+    secure, samesite = cookie_security_params(request)
+    response.delete_cookie(
+        key=HOTEL_ACCESS_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        samesite=samesite,  # type: ignore[arg-type]
+        secure=secure,
+    )
+    response.headers["Cache-Control"] = "no-store"
+
+    return {"message": "Returned to Super Admin mode.", "hotel_access": None}
+
+
+@router.get("/hotel-access-logs")
+def list_hotel_access_logs(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+) -> dict[str, Any]:
+    """List Super Admin hotel access mode audit logs from the rotating audit log file."""
+    entries: list[dict[str, Any]] = []
+    if _AUDIT_LOG_PATH.exists():
+        try:
+            with _AUDIT_LOG_LOCK:
+                lines = _AUDIT_LOG_PATH.read_text(encoding="utf-8").splitlines()
+            for idx, line in enumerate(reversed(lines), start=1):
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    parsed = json.loads(line)
+                    parsed["id"] = idx
+                    entries.append(parsed)
+                except json.JSONDecodeError:
+                    continue
+        except OSError:
+            entries = []
+
+    total = len(entries)
+    start = (page - 1) * page_size
+    paged = entries[start : start + page_size]
+    return {
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "logs": paged,
+    }

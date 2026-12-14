@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useOutletContext, useSearchParams } from 'react-router-dom';
-import { BedDouble, Building2, Calendar, CheckCircle2, AlertTriangle, Save } from 'lucide-react';
+import { useOutletContext } from 'react-router-dom';
+import { BedDouble, Calendar, CheckCircle2, AlertTriangle, Save } from 'lucide-react';
 import { adminApi } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 
 function todayIso() {
   const d = new Date();
@@ -13,10 +14,8 @@ function todayIso() {
 
 export default function UpdateRoomsPage() {
   const { searchQuery = '' } = useOutletContext() || {};
-  const [searchParams, setSearchParams] = useSearchParams();
-  const urlPropId = searchParams.get('property_id') || '';
-  const [hotels, setHotels] = useState([]);
-  const [propertyId, setPropertyId] = useState(urlPropId);
+  const { hotelAccess, user } = useAuth();
+  const activePropertyId = hotelAccess?.property_id ?? user?.property_id ?? null;
   const [startDate, setStartDate] = useState(todayIso);
   const [grid, setGrid] = useState(null);
   const [edits, setEdits] = useState({});
@@ -26,47 +25,12 @@ export default function UpdateRoomsPage() {
   const [saveResult, setSaveResult] = useState(null);
   const requestSeqRef = useRef(0);
 
-  useEffect(() => {
-    let cancelled = false;
-    adminApi
-      .getHotels({ page: 1, pageSize: 100 })
-      .then((res) => {
-        if (cancelled) return;
-        const list = res?.hotels || [];
-        setHotels(list);
-        if (list.length > 0) {
-          const validUrlId =
-            urlPropId && list.some((h) => String(h.hotel_id) === urlPropId)
-              ? urlPropId
-              : '';
-          const resolvedId = validUrlId || String(list[0].hotel_id);
-          setPropertyId(resolvedId);
-          if (resolvedId !== urlPropId) {
-            setSearchParams({ property_id: resolvedId }, { replace: true });
-          }
-        } else {
-          setLoading(false);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(err?.message || 'Failed to load properties.');
-          setLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [urlPropId, setSearchParams]);
-
-  const loadInventory = useCallback(async (propId, dateStr) => {
-    if (!propId) return;
+  const loadInventory = useCallback(async (dateStr) => {
     const reqId = ++requestSeqRef.current;
     setLoading(true);
     setError('');
     try {
       const data = await adminApi.getRoomsInventory({
-        propertyId: propId,
         startDate: dateStr,
         days: 7,
       });
@@ -85,10 +49,8 @@ export default function UpdateRoomsPage() {
   }, []);
 
   useEffect(() => {
-    if (propertyId) {
-      loadInventory(propertyId, startDate);
-    }
-  }, [propertyId, startDate, loadInventory]);
+    loadInventory(startDate);
+  }, [startDate, activePropertyId, loadInventory]);
 
   const filteredRooms = useMemo(() => {
     const rooms = grid?.room_types || [];
@@ -151,14 +113,13 @@ export default function UpdateRoomsPage() {
     setSaving(true);
     try {
       const res = await adminApi.saveRoomsInventory({
-        propertyId,
         updates,
       });
       setSaveResult({
         message: res?.message || 'Availability updated.',
         aiosell: res?.aiosell_sync || null,
       });
-      await loadInventory(propertyId, startDate);
+      await loadInventory(startDate);
     } catch (err) {
       setError(err?.message || 'Failed to update room inventory.');
     } finally {
@@ -178,34 +139,13 @@ export default function UpdateRoomsPage() {
         <div>
           <h1 className="text-[22px] font-bold text-slate-900 tracking-tight">Update Rooms</h1>
           <p className="text-[12.5px] text-slate-500 mt-0.5">
-            Daily room availability management and channel sync across properties
+            {hotelAccess?.property_name
+              ? `${hotelAccess.property_name} · Daily room availability management and channel sync`
+              : 'Daily room availability management and channel sync'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {hotels.length > 0 && (
-            <div className="relative">
-              <Building2 className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <select
-                value={propertyId}
-                onChange={(e) => {
-                  const nextId = e.target.value;
-                  setSaveResult(null);
-                  setPropertyId(nextId);
-                  setSearchParams({ property_id: nextId }, { replace: true });
-                }}
-                aria-label="Select property for room inventory"
-                className="pl-8 pr-7 py-2 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 focus:outline-none focus:border-[#0E63C6] cursor-pointer"
-              >
-                {hotels.map((h) => (
-                  <option key={h.hotel_id} value={h.hotel_id}>
-                    {h.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
           <div className="relative">
             <Calendar className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input

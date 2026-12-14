@@ -18,6 +18,7 @@ from app.routers.bulk import router as bulk_router
 from app.routers.hotels import router as hotels_router
 from app.routers.hotel_admin import router as hotel_admin_router
 from app.routers.logs import router as logs_router
+from app.routers.public_onboarding import router as public_onboarding_router
 from app.routers.rates import router as rates_router
 from app.routers.rooms import router as rooms_router
 from app.routers.settings import router as settings_router
@@ -39,8 +40,8 @@ async def _tentative_expiration_loop() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Start the application safely."""
-    if os.getenv("APP_ENV", "development").lower() != "production":
+    """Start the application safely without automatic schema/seed writes unless opted in."""
+    if os.getenv("AUTO_INIT_DB", "false").strip().lower() == "true":
         init_and_seed()
 
     with SessionLocal() as db:
@@ -80,6 +81,7 @@ app.include_router(webhooks_router)
 app.include_router(hotels_router)
 app.include_router(hotel_admin_router)
 app.include_router(super_admin_router)
+app.include_router(public_onboarding_router)
 
 
 @app.get("/", tags=["Health"])

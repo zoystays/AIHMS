@@ -1,6 +1,4 @@
 import { useEffect, useState } from 'react';
-import { BedDouble, IndianRupee } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
 import { adminApi } from '../services/api';
 import KpiCard from '../components/dashboard/KpiCard';
 import OccupancyDonutCard from '../components/dashboard/OccupancyDonutCard';
@@ -9,7 +7,6 @@ import RoomDistributionCard from '../components/dashboard/RoomDistributionCard';
 import RecentActivitiesCard from '../components/dashboard/RecentActivitiesCard';
 
 export default function DashboardPage() {
-  const navigate = useNavigate();
   const [dashboard, setDashboard] = useState(null);
   const [hotels, setHotels] = useState([]);
   const [selectedPropertyId, setSelectedPropertyId] = useState('');
@@ -75,36 +72,6 @@ export default function DashboardPage() {
               ))}
             </select>
           )}
-
-          <button
-            type="button"
-            onClick={() =>
-              navigate(
-                selectedPropertyId
-                  ? `/admin/update-rooms?property_id=${encodeURIComponent(selectedPropertyId)}`
-                  : '/admin/update-rooms'
-              )
-            }
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-[13px] font-semibold text-slate-700 shadow-2xs transition-colors cursor-pointer"
-          >
-            <BedDouble className="w-4 h-4 text-slate-500" />
-            <span>Update Rooms</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              navigate(
-                selectedPropertyId
-                  ? `/admin/update-rates?property_id=${encodeURIComponent(selectedPropertyId)}`
-                  : '/admin/update-rates'
-              )
-            }
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0E63C6] hover:bg-[#0B53A8] text-[13px] font-semibold text-white shadow-xs transition-colors cursor-pointer"
-          >
-            <IndianRupee className="w-4 h-4" />
-            <span>Update Rates</span>
-          </button>
         </div>
       </div>
 

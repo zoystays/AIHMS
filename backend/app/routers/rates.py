@@ -1,7 +1,7 @@
 """API endpoints for property info, Update Rates grid, publishing rates, and Calendar View."""
 
 from datetime import date, datetime, timedelta, timezone
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.exc import SQLAlchemyError
@@ -9,9 +9,17 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.database import get_db
 from app.routers.bookings import expire_tentative_bookings
-from app.security import get_current_user, require_permission
+from app.security import (
+    get_active_hotel_access_property_id,
+    get_current_session,
+    get_current_user,
+    get_effective_permissions,
+    require_permission,
+    resolve_hotel_context,
+)
 from app.services.aiosell import check_sandbox_property_guard, push_dated_rates_updates
 from app.models import (
+    AuthSession,
     DailyInventory,
     DailyRate,
     Property,
@@ -120,15 +128,25 @@ def _resolve_property_for_user(
 
 @router.get("/rates", response_model=RatesGridResponse)
 def get_rates_grid(
+    request: Request,
     start_date: date = Query(default_factory=date.today),
     days: int = Query(default=14, ge=1, le=60),
     property_id: int | None = Query(default=None, ge=1),
-    _user: User = Depends(require_permission("update_rates")),
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
     db: Session = Depends(get_db),
 ) -> RatesGridResponse:
     """Fetch room types, rate plans, daily availability, and daily rates for a date window."""
+    _user, session_row = session_ctx
+    if "update_rates" not in get_effective_permissions(_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to access this resource.",
+        )
     expire_tentative_bookings(db)
-    prop = _resolve_property_for_user(db, _user, property_id)
+    active_prop_id = get_active_hotel_access_property_id(request, _user, session_row)
+    prop = resolve_hotel_context(
+        db, _user, session_row, property_id, active_property_id=active_prop_id
+    )
     end_date = start_date + timedelta(days=days - 1)
     dates = [start_date + timedelta(days=i) for i in range(days)]
 
@@ -231,16 +249,21 @@ def get_rates_grid(
 @router.put("/rates/publish", response_model=PublishRatesResponse)
 def publish_rates(
     payload: PublishRatesRequest,
-    _user: User = Depends(require_permission("update_rates")),
+    request: Request,
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
     db: Session = Depends(get_db),
 ) -> PublishRatesResponse:
     """Validate and upsert edited daily rates into MySQL."""
-    if _user.role == "hotel_owner":
+    _user, session_row = session_ctx
+    if "update_rates" not in get_effective_permissions(_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Hotel Owners have view-only access to rate publishing.",
+            detail="You do not have permission to access this resource.",
         )
-    prop = _resolve_property_for_user(db, _user, payload.property_id)
+    active_prop_id = get_active_hotel_access_property_id(request, _user, session_row)
+    prop = resolve_hotel_context(
+        db, _user, session_row, payload.property_id, active_property_id=active_prop_id
+    )
 
     plan_rows = list(
         db.scalars(

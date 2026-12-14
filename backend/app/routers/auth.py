@@ -21,6 +21,7 @@ from app.schemas import (
     AuthSessionResponse,
     AuthUserOut,
     ForgotPasswordRequest,
+    HotelAccessContextOut,
     LoginRequest,
     RegisterRequest,
     ResetPasswordRequest,
@@ -28,13 +29,17 @@ from app.schemas import (
 )
 from app.security import (
     ALL_PERMISSIONS,
+    HOTEL_ACCESS_COOKIE_NAME,
     ROLE_DEFAULT_PERMISSIONS,
     SESSION_COOKIE_NAME,
     check_login_rate_limit,
     clear_login_attempts,
+    cookie_security_params,
     create_access_session,
     decode_and_validate_session,
     extract_token_from_request,
+    get_active_hotel_access_property_id,
+    get_current_session,
     get_current_user,
     get_effective_permissions,
     hash_password,
@@ -293,14 +298,39 @@ def login(
 
 @router.get("/me", response_model=AuthSessionResponse)
 def get_me(
+    request: Request,
     response: Response,
-    user: User = Depends(get_current_user),
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+    db: Session = Depends(get_db),
 ) -> AuthSessionResponse:
-    """Return currently authenticated user profile and permissions."""
+    """Return currently authenticated user profile, permissions, and active hotel access context."""
+    user, session_row = session_ctx
+    hotel_access: HotelAccessContextOut | None = None
+    active_prop_id = get_active_hotel_access_property_id(request, user, session_row)
+    if user.role == "super_admin" and active_prop_id is not None:
+        prop = db.scalar(select(Property).where(Property.id == active_prop_id))
+        if prop is not None:
+            hotel_access = HotelAccessContextOut(
+                is_super_admin_hotel_mode=True,
+                property_id=prop.id,
+                property_name=prop.name,
+                city=prop.city or "",
+            )
+        else:
+            secure, samesite = cookie_security_params(request)
+            response.delete_cookie(
+                key=HOTEL_ACCESS_COOKIE_NAME,
+                path="/",
+                httponly=True,
+                samesite=samesite,  # type: ignore[arg-type]
+                secure=secure,
+            )
+
     response.headers["Cache-Control"] = "no-store"
     return AuthSessionResponse(
         message="Authenticated",
         user=_serialize_user(user),
+        hotel_access=hotel_access,
     )
 
 
@@ -381,6 +411,13 @@ def logout(
     secure, samesite = _cookie_security_params(request)
     response.delete_cookie(
         key=SESSION_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        samesite=samesite,  # type: ignore[arg-type]
+        secure=secure,
+    )
+    response.delete_cookie(
+        key=HOTEL_ACCESS_COOKIE_NAME,
         path="/",
         httponly=True,
         samesite=samesite,  # type: ignore[arg-type]

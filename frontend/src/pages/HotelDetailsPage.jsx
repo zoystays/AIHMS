@@ -117,6 +117,18 @@ export default function HotelDetailsPage() {
               </h2>
               <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3 text-[13px]">
                 <div>
+                  <dt className="text-[11.5px] text-slate-500 font-medium">Category</dt>
+                  <dd className="mt-0.5 font-semibold text-slate-900">
+                    {hotel.category || 'Hotel'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[11.5px] text-slate-500 font-medium">Onboarding Slug</dt>
+                  <dd className="mt-0.5 font-mono text-xs text-slate-700">
+                    {hotel.slug ? `/hotel/${hotel.slug}` : '—'}
+                  </dd>
+                </div>
+                <div>
                   <dt className="text-[11.5px] text-slate-500 font-medium">Location</dt>
                   <dd className="mt-0.5 font-medium text-slate-900 flex items-center gap-1.5">
                     <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />

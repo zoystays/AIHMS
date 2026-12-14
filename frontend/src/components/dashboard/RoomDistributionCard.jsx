@@ -1,5 +1,3 @@
-import { Link } from 'react-router-dom';
-
 const BAR_COLORS = {
   green: 'bg-[#16A34A]',
   blue: 'bg-[#1D63C6]',
@@ -16,12 +14,6 @@ export default function RoomDistributionCard({ items }) {
             Active categories &amp; base CP tariffs
           </p>
         </div>
-        <Link
-          to="/admin/update-rates"
-          className="text-[12px] font-semibold text-[#1D63C6] hover:underline shrink-0"
-        >
-          Manage Rates
-        </Link>
       </div>
 
       <div className="space-y-3">

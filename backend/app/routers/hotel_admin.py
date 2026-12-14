@@ -3,13 +3,14 @@
 from datetime import date, timedelta
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session, selectinload
 
 from app.database import get_db
 from app.models import (
+    AuthSession,
     Booking,
     DailyInventory,
     HotelSetting,
@@ -18,32 +19,30 @@ from app.models import (
     RoomType,
     User,
 )
-from app.security import require_roles
+from app.security import (
+    get_active_hotel_access_property_id,
+    get_current_session,
+    resolve_hotel_context,
+)
 
 router = APIRouter(prefix="/api/hotel-admin", tags=["Hotel Owner Admin"])
 
 
 def _resolve_owner_property(
+    request: Request,
     property_id: int | None = Query(default=None),
-    user: User = Depends(require_roles("hotel_owner")),
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
     db: Session = Depends(get_db),
 ) -> tuple[User, Property]:
-    """Resolve the authenticated hotel_owner's assigned property strictly from backend DB."""
-    prop = None
-    if user.property_id is not None:
-        prop = db.scalar(select(Property).where(Property.id == user.property_id))
-    if prop is None:
-        prop = db.scalar(select(Property).where(Property.owner_id == user.id))
-    if prop is None:
+    """Resolve the authorized property for Hotel Owner/Admin or Super Admin Hotel Access Mode."""
+    user, session_row = session_ctx
+    if user.role not in ("hotel_owner", "hotel_admin", "super_admin"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="No property is assigned to this Hotel Owner account.",
+            detail="You do not have permission to access Hotel Admin resources.",
         )
-    if property_id is not None and property_id != prop.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access denied for requested property.",
-        )
+    active_prop_id = get_active_hotel_access_property_id(request, user, session_row)
+    prop = resolve_hotel_context(db, user, session_row, property_id, active_property_id=active_prop_id)
     return user, prop
 
 

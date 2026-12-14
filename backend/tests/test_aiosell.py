@@ -619,9 +619,16 @@ class TestAiosellIntegration(unittest.TestCase):
             self.assertEqual(rates[2], {"roomCode": "executive", "rate": 1800.0, "rateplanCode": "legacy-s-ep"})
 
     def test_sandbox_property_guard_blocks_other_properties(self):
-        with patch.dict("os.environ", {"AIOSELL_SANDBOX_ONLY_PROPERTY_ID": "108"}):
+        with patch.dict(
+            "os.environ",
+            {"AIOSELL_ALLOWED_PROPERTY_IDS": "101,108"},
+            clear=True,
+        ):
+            self.assertIsNone(aiosell.check_sandbox_property_guard(101))
             self.assertIsNone(aiosell.check_sandbox_property_guard(108))
-            blocked = aiosell.check_sandbox_property_guard(101)
+
+            blocked = aiosell.check_sandbox_property_guard(107)
+
             self.assertIsNotNone(blocked)
             self.assertFalse(blocked["pushed"])
             self.assertTrue(blocked["skipped"])
