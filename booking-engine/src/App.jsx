@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect, useCallback } from "react";
 import Header from "./components/Header";
 import HeroGallery from "./components/HeroGallery";
 import SearchBar from "./components/SearchBar";
@@ -7,7 +7,13 @@ import AddonsSection from "./components/AddonsSection";
 import BookingSummary from "./components/BookingSummary";
 import GuestAndPayment from "./components/GuestAndPayment";
 import ConfirmationScreen from "./components/ConfirmationScreen";
-import { HOTEL_INFO, ROOMS, PROMO_CODES } from "./data/hotelData";
+import { HOTEL_INFO, PROMO_CODES } from "./data/hotelData";
+import {
+  fetchPublicHotels,
+  searchAvailability,
+  createPublicBooking,
+  fetchBookingConfirmation,
+} from "./api/bookingEngineApi";
 
 function computeNights(checkIn, checkOut) {
   const start = new Date(checkIn);
@@ -18,6 +24,14 @@ function computeNights(checkIn, checkOut) {
 
 export default function App() {
   const [currentStep, setCurrentStep] = useState(1);
+  const [hotels, setHotels] = useState([]);
+  const [selectedHotelId, setSelectedHotelId] = useState(null);
+  const [loadingHotels, setLoadingHotels] = useState(true);
+  const [loadingRooms, setLoadingRooms] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [apiError, setApiError] = useState("");
+
+  const [availableRooms, setAvailableRooms] = useState([]);
   const [checkIn, setCheckIn] = useState("2026-12-15");
   const [checkOut, setCheckOut] = useState("2026-12-16");
   const [guests, setGuests] = useState({ adults: 2, children: 0, rooms: 1 });
@@ -32,11 +46,89 @@ export default function App() {
     phone: "",
     specialRequests: "",
   });
-  const [paymentMethod, setPaymentMethod] = useState("card");
+  const [paymentMethod, setPaymentMethod] = useState("hotel");
   const [bookingRef, setBookingRef] = useState("");
+  const [confirmedBooking, setConfirmedBooking] = useState(null);
 
   const nights = useMemo(() => computeNights(checkIn, checkOut), [checkIn, checkOut]);
   const totalGuests = guests.adults + guests.children;
+
+  // 1. Load active hotels from AIHMS backend
+  useEffect(() => {
+    let active = true;
+    setLoadingHotels(true);
+    setApiError("");
+    fetchPublicHotels()
+      .then((data) => {
+        if (!active) return;
+        setHotels(data);
+        if (data.length > 0) {
+          setSelectedHotelId(data[0].id);
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setApiError(err.message || "Unable to load hotels from server.");
+      })
+      .finally(() => {
+        if (active) setLoadingHotels(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // 2. Fetch live availability & rates when hotel or dates change
+  const loadAvailability = useCallback(async () => {
+    if (!selectedHotelId) return;
+    setLoadingRooms(true);
+    setApiError("");
+    try {
+      const data = await searchAvailability({
+        propertyId: selectedHotelId,
+        checkIn,
+        checkOut,
+        adults: guests.adults,
+        children: guests.children,
+      });
+      // Map backend AvailableRoomOut to RoomCard shape
+      const mapped = data.map((r) => ({
+        id: r.room_type_id,
+        name: r.name,
+        description: `Available for ${r.nights} night(s) at ${HOTEL_INFO.name}.`,
+        size: "Standard",
+        bedType: "King / Twin",
+        maxAdults: guests.adults,
+        maxChildren: guests.children,
+        availableCount: r.available_rooms,
+        image:
+          "https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&w=800&q=80",
+        amenities: ["Free Wi-Fi", "Air Conditioning", "24/7 Concierge"],
+        ratePlans: r.rate_plans.map((rp) => ({
+          id: rp.rate_plan_id,
+          name: rp.name,
+          perks: [`Meal Plan: ${rp.meal_plan}`],
+          pricePerNight: Number(rp.avg_nightly_rate),
+          originalPrice: Math.round(Number(rp.avg_nightly_rate) * 1.15),
+        })),
+      }));
+      setAvailableRooms(mapped);
+    } catch (err) {
+      setApiError(err.message || "Failed to check room availability.");
+      setAvailableRooms([]);
+    } finally {
+      setLoadingRooms(false);
+    }
+  }, [selectedHotelId, checkIn, checkOut, guests.adults, guests.children]);
+
+  useEffect(() => {
+    loadAvailability();
+  }, [loadAvailability]);
+
+  const selectedHotel = useMemo(
+    () => hotels.find((h) => h.id === selectedHotelId) || null,
+    [hotels, selectedHotelId]
+  );
 
   const handleDatesChange = (nextIn, nextOut) => {
     setCheckIn(nextIn);
@@ -47,6 +139,7 @@ export default function App() {
     } else {
       setCheckOut(nextOut);
     }
+    setSelectedRooms({});
   };
 
   const handleUpdateRoomQty = (room, plan, delta) => {
@@ -119,11 +212,39 @@ export default function App() {
     return { subtotal, discount, taxes, total };
   }, [selectedRooms, selectedAddons, nights, totalGuests, promoCode]);
 
-  const handleConfirmBooking = () => {
-    const ref = `AG-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
-    setBookingRef(ref);
-    setCurrentStep(4);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+  const handleConfirmBooking = async () => {
+    const firstSelected = Object.values(selectedRooms)[0];
+    if (!firstSelected || !selectedHotelId) return;
+
+    setSubmitting(true);
+    setApiError("");
+    try {
+      const created = await createPublicBooking({
+        property_id: selectedHotelId,
+        room_type_id: firstSelected.room.id,
+        rate_plan_id: firstSelected.plan.id,
+        check_in: checkIn,
+        check_out: checkOut,
+        num_rooms: firstSelected.qty,
+        adults: guests.adults,
+        children: guests.children,
+        customer_name: `${guestInfo.firstName} ${guestInfo.lastName}`.trim(),
+        customer_email: guestInfo.email.trim(),
+        customer_phone: guestInfo.phone.trim(),
+        payment_mode: paymentMethod === "hotel" ? "Postpaid" : "Online",
+        special_requests: guestInfo.specialRequests || null,
+      });
+
+      const confirmed = await fetchBookingConfirmation(created.confirmation_token);
+      setConfirmedBooking(confirmed);
+      setBookingRef(confirmed.confirmation_token);
+      setCurrentStep(4);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (err) {
+      setApiError(err.message || "Failed to complete booking. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleNewBooking = () => {
@@ -131,7 +252,10 @@ export default function App() {
     setSelectedAddons({});
     setPromoCode(null);
     setPromoError("");
+    setConfirmedBooking(null);
+    setBookingRef("");
     setCurrentStep(1);
+    loadAvailability();
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -140,12 +264,30 @@ export default function App() {
       <Header currentStep={currentStep} onStepClick={setCurrentStep} />
 
       <main className="container" style={{ flex: 1 }}>
+        {apiError && (
+          <div
+            role="alert"
+            style={{
+              marginTop: 16,
+              padding: "12px 16px",
+              borderRadius: 10,
+              background: "#fee2e2",
+              color: "#991b1b",
+              border: "1px solid #fecaca",
+              fontSize: "0.9rem",
+              fontWeight: 500,
+            }}
+          >
+            {apiError}
+          </div>
+        )}
+
         {currentStep === 4 ? (
           <ConfirmationScreen
             bookingRef={bookingRef}
-            checkIn={checkIn}
-            checkOut={checkOut}
-            nights={nights}
+            checkIn={confirmedBooking?.check_in || checkIn}
+            checkOut={confirmedBooking?.check_out || checkOut}
+            nights={confirmedBooking?.nights || nights}
             guests={guests}
             selectedRooms={selectedRooms}
             selectedAddons={selectedAddons}
@@ -158,7 +300,48 @@ export default function App() {
           <>
             {currentStep === 1 && (
               <>
+                {hotels.length > 1 && (
+                  <div
+                    className="card"
+                    style={{
+                      marginTop: 18,
+                      padding: "12px 16px",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: 12,
+                    }}
+                  >
+                    <span style={{ fontWeight: 600, fontSize: "0.9rem" }}>
+                      Select Property ({hotels.length} available)
+                    </span>
+                    <select
+                      className="field-input"
+                      style={{ maxWidth: 320, height: 38 }}
+                      value={selectedHotelId || ""}
+                      onChange={(e) => {
+                        setSelectedHotelId(Number(e.target.value));
+                        setSelectedRooms({});
+                      }}
+                    >
+                      {hotels.map((h) => (
+                        <option key={h.id} value={h.id}>
+                          {h.name} — {h.city}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
                 <HeroGallery />
+                {selectedHotel && (
+                  <div style={{ fontSize: "0.86rem", color: "var(--text-muted)", marginTop: 6 }}>
+                    Showing live availability for <strong>{selectedHotel.name}</strong> (
+                    {selectedHotel.city}, {selectedHotel.state})
+                  </div>
+                )}
+
                 <SearchBar
                   checkIn={checkIn}
                   checkOut={checkOut}
@@ -166,10 +349,7 @@ export default function App() {
                   guests={guests}
                   onChangeDates={handleDatesChange}
                   onChangeGuests={setGuests}
-                  onSearch={() => {
-                    const el = document.getElementById("rooms-section");
-                    el?.scrollIntoView({ behavior: "smooth" });
-                  }}
+                  onSearch={loadAvailability}
                 />
               </>
             )}
@@ -179,14 +359,24 @@ export default function App() {
                 {currentStep === 1 && (
                   <section id="rooms-section">
                     <h2 className="section-heading">Available Rooms &amp; Suites</h2>
-                    {ROOMS.map((room) => (
-                      <RoomCard
-                        key={room.id}
-                        room={room}
-                        selectedRooms={selectedRooms}
-                        onUpdateRoomQty={handleUpdateRoomQty}
-                      />
-                    ))}
+                    {loadingHotels || loadingRooms ? (
+                      <div className="card" style={{ padding: 24, textAlign: "center" }}>
+                        Loading live room availability...
+                      </div>
+                    ) : availableRooms.length === 0 ? (
+                      <div className="card" style={{ padding: 24, textAlign: "center" }}>
+                        No rooms available for the selected dates. Please try different dates.
+                      </div>
+                    ) : (
+                      availableRooms.map((room) => (
+                        <RoomCard
+                          key={room.id}
+                          room={room}
+                          selectedRooms={selectedRooms}
+                          onUpdateRoomQty={handleUpdateRoomQty}
+                        />
+                      ))
+                    )}
                   </section>
                 )}
 
@@ -208,6 +398,7 @@ export default function App() {
                     totalAmount={pricing.total}
                     onBack={() => setCurrentStep(2)}
                     onConfirm={handleConfirmBooking}
+                    submitting={submitting}
                   />
                 )}
               </div>
@@ -250,7 +441,10 @@ export default function App() {
           }}
         >
           <div>
-            <strong>{HOTEL_INFO.name}</strong> &middot; {HOTEL_INFO.address}
+            <strong>{selectedHotel?.name || HOTEL_INFO.name}</strong> &middot;{" "}
+            {selectedHotel
+              ? `${selectedHotel.address_line1}, ${selectedHotel.city}`
+              : HOTEL_INFO.address}
           </div>
           <div>
             Reservations: {HOTEL_INFO.phone} &middot; {HOTEL_INFO.email}

@@ -3,6 +3,7 @@
 
 import os
 import asyncio
+import logging
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, status
@@ -14,6 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.config import settings
 from app.database import SessionLocal, check_db_connection
 from app.routers.auth import router as auth_router
+from app.routers.booking_engine import router as booking_engine_router
 from app.routers.bookings import expire_tentative_bookings, router as bookings_router
 from app.routers.bulk import router as bulk_router
 from app.routers.hotels import router as hotels_router
@@ -52,7 +54,14 @@ async def lifespan(_app: FastAPI):
         init_and_seed()
 
     with SessionLocal() as db:
-        expire_tentative_bookings(db)
+        try:
+            expire_tentative_bookings(db)
+        except SQLAlchemyError as exc:
+            logging.getLogger(__name__).warning(
+                "Initial tentative booking cleanup skipped (database unavailable); "
+                "background loop will retry: %s",
+                exc,
+            )
 
     worker = asyncio.create_task(_tentative_expiration_loop())
     try:
@@ -97,6 +106,7 @@ app.include_router(platform_portal_router)
 app.include_router(hotel_staff_auth_router)
 app.include_router(hotel_staff_management_router)
 app.include_router(hotel_staff_portal_router)
+app.include_router(booking_engine_router)
 
 
 @app.get("/", tags=["Health"])
