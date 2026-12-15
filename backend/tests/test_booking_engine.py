@@ -144,3 +144,15 @@ def test_lifespan_resilient_when_db_unavailable(monkeypatch):
         res = c.get("/")
         assert res.status_code == 200
         assert res.json()["status"] == "ok"
+
+
+def test_get_hotel_by_slug_and_not_found():
+    _seed_property()
+
+    res_ok = client.get("/api/booking-engine/hotels/by-slug/aihms-grand-resort")
+    assert res_ok.status_code == 200
+    assert res_ok.json()["id"] >= 1
+    assert res_ok.json()["slug"] == "aihms-grand-resort"
+
+    res_404 = client.get("/api/booking-engine/hotels/by-slug/unknown-hotel-slug")
+    assert res_404.status_code == 404

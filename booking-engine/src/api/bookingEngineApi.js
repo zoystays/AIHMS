@@ -21,6 +21,10 @@ export function fetchHotelDetails(propertyId) {
   return request(`/api/booking-engine/hotels/${propertyId}`);
 }
 
+export function fetchHotelBySlug(slug) {
+  return request(`/api/booking-engine/hotels/by-slug/${encodeURIComponent(slug)}`);
+}
+
 export function searchAvailability({ propertyId, checkIn, checkOut, adults, children }) {
   const params = new URLSearchParams({
     property_id: String(propertyId),

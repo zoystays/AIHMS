@@ -165,6 +165,19 @@ def list_public_hotels(db: Session = Depends(get_db)):
     ]
 
 
+@router.get("/hotels/by-slug/{slug}", response_model=PublicHotelDetailOut)
+def get_public_hotel_by_slug(slug: str, db: Session = Depends(get_db)):
+    """Fetch public hotel details, room types, and rate plans by property slug."""
+    prop = (
+        db.query(Property)
+        .filter(Property.slug == slug, Property.is_active.is_(True))
+        .first()
+    )
+    if not prop:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Hotel not found")
+    return get_public_hotel_details(prop.id, db)
+
+
 @router.get("/hotels/{property_id}", response_model=PublicHotelDetailOut)
 def get_public_hotel_details(property_id: int, db: Session = Depends(get_db)):
     """Fetch public hotel details, room types, and rate plans."""

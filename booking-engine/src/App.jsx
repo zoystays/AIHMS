@@ -10,6 +10,7 @@ import ConfirmationScreen from "./components/ConfirmationScreen";
 import { HOTEL_INFO, PROMO_CODES } from "./data/hotelData";
 import {
   fetchPublicHotels,
+  fetchHotelBySlug,
   searchAvailability,
   createPublicBooking,
   fetchBookingConfirmation,
@@ -22,7 +23,14 @@ function computeNights(checkIn, checkOut) {
   return diff > 0 ? diff : 1;
 }
 
+function getSlugFromUrl() {
+  const path = window.location.pathname.replace(/^\/+|\/+$/g, "");
+  return path || null;
+}
+
 export default function App() {
+  const [urlSlug] = useState(() => getSlugFromUrl());
+  const [hotelNotFound, setHotelNotFound] = useState(false);
   const [currentStep, setCurrentStep] = useState(1);
   const [hotels, setHotels] = useState([]);
   const [selectedHotelId, setSelectedHotelId] = useState(null);
@@ -53,30 +61,53 @@ export default function App() {
   const nights = useMemo(() => computeNights(checkIn, checkOut), [checkIn, checkOut]);
   const totalGuests = guests.adults + guests.children;
 
-  // 1. Load active hotels from AIHMS backend
+  // 1. Load hotel by URL slug (if present) or list active hotels
   useEffect(() => {
     let active = true;
     setLoadingHotels(true);
+    setHotelNotFound(false);
     setApiError("");
-    fetchPublicHotels()
-      .then((data) => {
-        if (!active) return;
-        setHotels(data);
-        if (data.length > 0) {
-          setSelectedHotelId(data[0].id);
-        }
-      })
-      .catch((err) => {
-        if (!active) return;
-        setApiError(err.message || "Unable to load hotels from server.");
-      })
-      .finally(() => {
-        if (active) setLoadingHotels(false);
-      });
+
+    if (urlSlug) {
+      fetchHotelBySlug(urlSlug)
+        .then((hotel) => {
+          if (!active) return;
+          setHotels([hotel]);
+          setSelectedHotelId(hotel.id);
+        })
+        .catch((err) => {
+          if (!active) return;
+          if ((err.message || "").toLowerCase().includes("not found")) {
+            setHotelNotFound(true);
+          } else {
+            setApiError(err.message || "Unable to load hotel from server.");
+          }
+        })
+        .finally(() => {
+          if (active) setLoadingHotels(false);
+        });
+    } else {
+      fetchPublicHotels()
+        .then((data) => {
+          if (!active) return;
+          setHotels(data);
+          if (data.length > 0) {
+            setSelectedHotelId(data[0].id);
+          }
+        })
+        .catch((err) => {
+          if (!active) return;
+          setApiError(err.message || "Unable to load hotels from server.");
+        })
+        .finally(() => {
+          if (active) setLoadingHotels(false);
+        });
+    }
+
     return () => {
       active = false;
     };
-  }, []);
+  }, [urlSlug]);
 
   // 2. Fetch live availability & rates when hotel or dates change
   const loadAvailability = useCallback(async () => {
@@ -282,7 +313,25 @@ export default function App() {
           </div>
         )}
 
-        {currentStep === 4 ? (
+        {hotelNotFound ? (
+          <div className="card" style={{ maxWidth: 560, margin: "48px auto", padding: 32, textAlign: "center" }}>
+            <h1 style={{ margin: "0 0 8px", fontFamily: "var(--font-display)", fontSize: "2rem" }}>
+              Hotel Not Found
+            </h1>
+            <p style={{ margin: "0 0 20px", color: "var(--text-muted)" }}>
+              We could not find an active property matching <strong>/{urlSlug}</strong>.
+            </p>
+            <button
+              type="button"
+              className="btn btn-gold"
+              onClick={() => {
+                window.location.href = "/";
+              }}
+            >
+              Browse Available Hotels
+            </button>
+          </div>
+        ) : currentStep === 4 ? (
           <ConfirmationScreen
             bookingRef={bookingRef}
             checkIn={confirmedBooking?.check_in || checkIn}
