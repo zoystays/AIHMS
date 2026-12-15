@@ -53,16 +53,6 @@ async def lifespan(_app: FastAPI):
     if os.getenv("AUTO_INIT_DB", "false").strip().lower() == "true":
         init_and_seed()
 
-    with SessionLocal() as db:
-        try:
-            expire_tentative_bookings(db)
-        except SQLAlchemyError as exc:
-            logging.getLogger(__name__).warning(
-                "Initial tentative booking cleanup skipped (database unavailable); "
-                "background loop will retry: %s",
-                exc,
-            )
-
     worker = asyncio.create_task(_tentative_expiration_loop())
     try:
         yield
