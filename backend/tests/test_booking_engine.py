@@ -1,0 +1,158 @@
+import os
+
+os.environ.setdefault("DB_USER", "test_user")
+os.environ.setdefault("DB_PASSWORD", "test_pass")
+os.environ.setdefault("JWT_SECRET_KEY", "test_secret_key_for_pytest_only_32_chars_min")
+
+from decimal import Decimal
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.database import Base, get_db
+from app.main import app
+from app.models import Property, RatePlan, RoomType
+
+SQLALCHEMY_DATABASE_URL = "sqlite://"
+engine = create_engine(
+    SQLALCHEMY_DATABASE_URL,
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+)
+TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+
+def override_get_db():
+    db = TestingSessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+app.dependency_overrides[get_db] = override_get_db
+Base.metadata.create_all(bind=engine)
+client = TestClient(app)
+
+
+def _seed_property():
+    db = TestingSessionLocal()
+    prop = Property(
+        name="AIHMS Grand Resort",
+        slug="aihms-grand-resort",
+        city="Mumbai",
+        state="MH",
+        postal_code="400001",
+        total_rooms=10,
+        is_active=True,
+    )
+    db.add(prop)
+    db.flush()
+
+    room = RoomType(
+        property_id=prop.id,
+        code="DLX",
+        name="Deluxe King",
+        total_rooms=2,
+        total_inventory=2,
+        rack_rate=Decimal("5000.00"),
+    )
+    db.add(room)
+    db.flush()
+
+    plan = RatePlan(
+        property_id=prop.id,
+        room_type_id=room.id,
+        code="RO",
+        name="Room Only",
+        meal_plan="EP",
+        base_rate=5000,
+    )
+    db.add(plan)
+    db.commit()
+    ids = (prop.id, room.id, plan.id)
+    db.close()
+    return ids
+
+
+def test_public_booking_engine_flow():
+    prop_id, room_id, plan_id = _seed_property()
+
+    # 1. List hotels
+    res_hotels = client.get("/api/booking-engine/hotels")
+    assert res_hotels.status_code == 200
+    assert any(h["id"] == prop_id for h in res_hotels.json())
+
+    # 2. Hotel details
+    res_detail = client.get(f"/api/booking-engine/hotels/{prop_id}")
+    assert res_detail.status_code == 200
+    assert len(res_detail.json()["room_types"]) == 1
+
+    # 3. Availability search
+    res_avail = client.get(
+        f"/api/booking-engine/availability?property_id={prop_id}&check_in=2026-12-20&check_out=2026-12-22&adults=2&children=0"
+    )
+    assert res_avail.status_code == 200
+    assert res_avail.json()[0]["available_rooms"] == 2
+    assert Decimal(res_avail.json()[0]["rate_plans"][0]["total_room_price"]) == Decimal("10000.00")
+
+    # 4. Create booking for 2 rooms
+    payload = {
+        "property_id": prop_id,
+        "room_type_id": room_id,
+        "rate_plan_id": plan_id,
+        "check_in": "2026-12-20",
+        "check_out": "2026-12-22",
+        "num_rooms": 2,
+        "adults": 2,
+        "children": 0,
+        "customer_name": "Aarav Sharma",
+        "customer_email": "aarav@example.com",
+        "customer_phone": "+919876543210",
+        "payment_mode": "Postpaid",
+    }
+    res_book = client.post("/api/booking-engine/bookings", json=payload)
+    assert res_book.status_code == 201
+    book_data = res_book.json()
+    assert book_data["confirmation_token"].startswith("BE-")
+    assert book_data["payment_status"] == "unpaid"
+
+    # 5. Overbooking attempt returns 409
+    res_overbook = client.post(
+        "/api/booking-engine/bookings",
+        json={**payload, "num_rooms": 1},
+    )
+    assert res_overbook.status_code == 409
+
+    # 6. Fetch confirmation by unguessable token
+    res_conf = client.get(f"/api/booking-engine/bookings/{book_data['confirmation_token']}")
+    assert res_conf.status_code == 200
+    assert res_conf.json()["customer_email"] == "aarav@example.com"
+
+
+def test_lifespan_resilient_when_db_unavailable(monkeypatch):
+    from sqlalchemy.exc import OperationalError
+    import app.main as main_mod
+
+    def _raise_db_err(_db):
+        raise OperationalError("SELECT 1", {}, Exception("Connection timed out"))
+
+    monkeypatch.setattr(main_mod, "expire_tentative_bookings", _raise_db_err)
+
+    with TestClient(app) as c:
+        res = c.get("/")
+        assert res.status_code == 200
+        assert res.json()["status"] == "ok"
+
+
+def test_get_hotel_by_slug_and_not_found():
+    _seed_property()
+
+    res_ok = client.get("/api/booking-engine/hotels/by-slug/aihms-grand-resort")
+    assert res_ok.status_code == 200
+    assert res_ok.json()["id"] >= 1
+    assert res_ok.json()["slug"] == "aihms-grand-resort"
+
+    res_404 = client.get("/api/booking-engine/hotels/by-slug/unknown-hotel-slug")
+    assert res_404.status_code == 404
