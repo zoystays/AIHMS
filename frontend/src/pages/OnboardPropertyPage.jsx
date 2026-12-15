@@ -16,19 +16,20 @@ const HOTEL_CATEGORIES = [
 
 const COUNTRIES = [
   { code: 'IN', label: 'India - (IN)' },
-  { code: 'US', label: 'United States - (US)' },
-  { code: 'GB', label: 'United Kingdom - (GB)' },
-  { code: 'AE', label: 'United Arab Emirates - (AE)' },
-  { code: 'SG', label: 'Singapore - (SG)' },
 ];
 
 const CURRENCIES = [
   { code: 'INR', label: 'INR - Indian Rupee (₹)' },
-  { code: 'USD', label: 'USD - US Dollar ($)' },
-  { code: 'EUR', label: 'EUR - Euro (€)' },
-  { code: 'GBP', label: 'GBP - British Pound (£)' },
-  { code: 'AED', label: 'AED - UAE Dirham' },
 ];
+
+function formatSlugFromName(name) {
+  return (name || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+}
 
 const TIMEZONES = [
   'Asia/Kolkata',
@@ -112,7 +113,12 @@ export default function OnboardPropertyPage() {
     };
   }, [debouncedHotelName]);
 
+  const effectiveSlug = slugPreview || formatSlugFromName(property.hotel_name);
+
   const updateField = (key, value) => {
+    if (key === 'hotel_name') {
+      setSlugPreview(formatSlugFromName(value));
+    }
     setProperty((prev) => ({ ...prev, [key]: value }));
   };
 
@@ -221,12 +227,12 @@ export default function OnboardPropertyPage() {
       const payload = {
         hotel_name: property.hotel_name.trim(),
         category: property.category,
-        slug: property.slug.trim(),
-        country_code: property.country_code,
+        slug: effectiveSlug.trim(),
+        country_code: 'IN',
         address: property.address.trim(),
         city: property.city.trim(),
         state: property.state.trim(),
-        currency: property.currency,
+        currency: 'INR',
         timezone: property.timezone,
         mobile: property.mobile.trim(),
         email: property.email.trim(),
@@ -363,14 +369,15 @@ export default function OnboardPropertyPage() {
                 <div className="flex-1">
                   <input
                     type="text"
-                    value={property.slug}
-                    onChange={(e) => updateField('slug', e.target.value)}
-                    placeholder={slugPreview || 'Auto-generated from hotel name (e.g. abc-villa)'}
-                    className={`${inputCls} font-mono`}
+                    readOnly
+                    value={effectiveSlug}
+                    onPaste={(e) => e.preventDefault()}
+                    placeholder="Auto-generated from hotel name (e.g. cape-vista-seafront-resort)"
+                    className={`${inputCls} font-mono bg-slate-50 text-slate-600 cursor-not-allowed`}
                   />
-                  {(property.slug.trim() || slugPreview) && (
+                  {effectiveSlug && (
                     <div className="text-[11px] text-slate-500 mt-1 font-mono">
-                      Public URL: /hotel/{property.slug.trim() || slugPreview}
+                      Public URL: /hotel/{effectiveSlug}
                     </div>
                   )}
                 </div>
@@ -379,9 +386,10 @@ export default function OnboardPropertyPage() {
               <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3">
                 <label className={labelCls}>Country :</label>
                 <select
-                  value={property.country_code}
-                  onChange={(e) => updateField('country_code', e.target.value)}
-                  className={inputCls}
+                  value="IN"
+                  disabled
+                  aria-readonly="true"
+                  className={`${inputCls} bg-slate-50 text-slate-600 cursor-not-allowed`}
                 >
                   {COUNTRIES.map((c) => (
                     <option key={c.code} value={c.code}>
@@ -407,9 +415,10 @@ export default function OnboardPropertyPage() {
               <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3">
                 <label className={labelCls}>Currency :</label>
                 <select
-                  value={property.currency}
-                  onChange={(e) => updateField('currency', e.target.value)}
-                  className={inputCls}
+                  value="INR"
+                  disabled
+                  aria-readonly="true"
+                  className={`${inputCls} bg-slate-50 text-slate-600 cursor-not-allowed`}
                 >
                   {CURRENCIES.map((c) => (
                     <option key={c.code} value={c.code}>

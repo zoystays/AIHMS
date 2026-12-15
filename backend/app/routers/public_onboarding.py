@@ -47,6 +47,20 @@ def submit_public_onboarding(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Owner account details are required for hotel onboarding.",
         )
+    country = (payload.country_code or "IN").strip().upper()
+    if country != "IN":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Only India (IN) is supported for hotel onboarding.",
+        )
+    currency = (payload.currency or "INR").strip().upper()
+    if currency != "INR":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Only INR currency is supported for hotel onboarding.",
+        )
+    payload.country_code = "IN"
+    payload.currency = "INR"
     return complete_property_onboarding(
         db=db,
         payload=payload,

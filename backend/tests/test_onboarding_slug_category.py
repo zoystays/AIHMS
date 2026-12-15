@@ -132,6 +132,45 @@ class TestStandalonePublicOnboarding(unittest.TestCase):
             get_public_hotel_by_slug("missing-hotel", db=db)
         self.assertEqual(ctx.exception.status_code, 404)
 
+    def test_public_onboarding_enforces_india_and_inr_and_cape_vista_slug(self):
+        self.assertEqual(
+            generate_short_slug("Cape Vista Seafront Resort"),
+            "cape-vista-seafront-resort",
+        )
+        db = MagicMock()
+        owner_block = {
+            "full_name": "Owner One",
+            "email": "owner_in@example.com",
+            "phone_number": "9876543210",
+            "password": "Password123!",
+            "confirm_password": "Password123!",
+        }
+        bad_country = OnboardPropertyRequest(
+            hotel_name="Cape Vista Seafront Resort",
+            category="Resort",
+            city="Kanyakumari",
+            country_code="US",
+            currency="INR",
+            rooms=[{"name": "Deluxe", "num_rooms": 5, "max_guests": 2, "rate": 4000}],
+            owner=owner_block,
+        )
+        with self.assertRaises(HTTPException) as ctx_c:
+            submit_public_onboarding(bad_country, db=db)
+        self.assertEqual(ctx_c.exception.status_code, 422)
+
+        bad_currency = OnboardPropertyRequest(
+            hotel_name="Cape Vista Seafront Resort",
+            category="Resort",
+            city="Kanyakumari",
+            country_code="IN",
+            currency="USD",
+            rooms=[{"name": "Deluxe", "num_rooms": 5, "max_guests": 2, "rate": 4000}],
+            owner=owner_block,
+        )
+        with self.assertRaises(HTTPException) as ctx_cur:
+            submit_public_onboarding(bad_currency, db=db)
+        self.assertEqual(ctx_cur.exception.status_code, 422)
+
 
 if __name__ == "__main__":
     unittest.main()
