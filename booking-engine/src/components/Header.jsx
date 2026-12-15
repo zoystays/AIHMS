@@ -35,14 +35,16 @@ export default function Header({ currentStep, onStepClick, hotel }) {
         </div>
 
         <div className="header-right">
-          <div className="header-contact">
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <Phone size={14} color="var(--gold)" /> {HOTEL_INFO.phone}
-            </span>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <Mail size={14} color="var(--gold)" /> {HOTEL_INFO.email}
-            </span>
-          </div>
+          {!hotel && (
+            <div className="header-contact">
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <Phone size={14} color="var(--gold)" /> {HOTEL_INFO.phone}
+              </span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <Mail size={14} color="var(--gold)" /> {HOTEL_INFO.email}
+              </span>
+            </div>
+          )}
 
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <select

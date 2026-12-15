@@ -65,7 +65,10 @@ export default function HeroGallery({ hotel }) {
       </div>
 
       <p style={{ margin: "14px 0 0", color: "var(--text-muted)", fontSize: "0.94rem" }}>
-        {HOTEL_INFO.description}
+        {hotel?.description ||
+          (hotel
+            ? `Welcome to ${hotelName}, located at ${hotelAddress}. Book directly for best available rates and instant confirmation.`
+            : HOTEL_INFO.description)}
       </p>
 
       <div className="highlights-bar">

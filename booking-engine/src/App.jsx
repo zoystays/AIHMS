@@ -9,7 +9,6 @@ import GuestAndPayment from "./components/GuestAndPayment";
 import ConfirmationScreen from "./components/ConfirmationScreen";
 import { HOTEL_INFO, PROMO_CODES } from "./data/hotelData";
 import {
-  fetchPublicHotels,
   fetchHotelBySlug,
   searchAvailability,
   createPublicBooking,
@@ -29,8 +28,14 @@ function getSlugFromUrl() {
 }
 
 export default function App() {
-  const [urlSlug] = useState(() => getSlugFromUrl());
+  const [urlSlug, setUrlSlug] = useState(() => getSlugFromUrl());
   const [hotelNotFound, setHotelNotFound] = useState(false);
+
+  useEffect(() => {
+    const onPopState = () => setUrlSlug(getSlugFromUrl());
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
   const [currentStep, setCurrentStep] = useState(1);
   const [hotels, setHotels] = useState([]);
   const [selectedHotelId, setSelectedHotelId] = useState(null);
@@ -61,48 +66,35 @@ export default function App() {
   const nights = useMemo(() => computeNights(checkIn, checkOut), [checkIn, checkOut]);
   const totalGuests = guests.adults + guests.children;
 
-  // 1. Load hotel by URL slug (if present) or list active hotels
+  // 1. Load hotel by URL slug (only when slug is present)
   useEffect(() => {
+    if (!urlSlug) {
+      setLoadingHotels(false);
+      return;
+    }
+
     let active = true;
     setLoadingHotels(true);
     setHotelNotFound(false);
     setApiError("");
 
-    if (urlSlug) {
-      fetchHotelBySlug(urlSlug)
-        .then((hotel) => {
-          if (!active) return;
-          setHotels([hotel]);
-          setSelectedHotelId(hotel.id);
-        })
-        .catch((err) => {
-          if (!active) return;
-          if ((err.message || "").toLowerCase().includes("not found")) {
-            setHotelNotFound(true);
-          } else {
-            setApiError(err.message || "Unable to load hotel from server.");
-          }
-        })
-        .finally(() => {
-          if (active) setLoadingHotels(false);
-        });
-    } else {
-      fetchPublicHotels()
-        .then((data) => {
-          if (!active) return;
-          setHotels(data);
-          if (data.length > 0) {
-            setSelectedHotelId(data[0].id);
-          }
-        })
-        .catch((err) => {
-          if (!active) return;
-          setApiError(err.message || "Unable to load hotels from server.");
-        })
-        .finally(() => {
-          if (active) setLoadingHotels(false);
-        });
-    }
+    fetchHotelBySlug(urlSlug)
+      .then((hotel) => {
+        if (!active) return;
+        setHotels([hotel]);
+        setSelectedHotelId(hotel.id);
+      })
+      .catch((err) => {
+        if (!active) return;
+        if ((err.message || "").toLowerCase().includes("not found")) {
+          setHotelNotFound(true);
+        } else {
+          setApiError(err.message || "Unable to load hotel from server.");
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingHotels(false);
+      });
 
     return () => {
       active = false;
@@ -126,7 +118,7 @@ export default function App() {
       const mapped = data.map((r) => ({
         id: r.room_type_id,
         name: r.name,
-        description: `Available for ${r.nights} night(s) at ${HOTEL_INFO.name}.`,
+        description: `Available for ${r.nights} night(s) at ${selectedHotel?.name || "this property"}.`,
         size: "Standard",
         bedType: "King / Twin",
         maxAdults: guests.adults,
@@ -289,6 +281,10 @@ export default function App() {
     loadAvailability();
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
+
+  if (!urlSlug) {
+    return null;
+  }
 
   return (
     <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
@@ -496,7 +492,9 @@ export default function App() {
               : HOTEL_INFO.address}
           </div>
           <div>
-            Reservations: {HOTEL_INFO.phone} &middot; {HOTEL_INFO.email}
+            {selectedHotel
+              ? `${selectedHotel.city}, ${selectedHotel.state}`
+              : `Reservations: ${HOTEL_INFO.phone} · ${HOTEL_INFO.email}`}
           </div>
         </div>
       </footer>
