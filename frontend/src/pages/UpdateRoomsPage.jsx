@@ -3,6 +3,7 @@ import { useOutletContext } from 'react-router-dom';
 import { BedDouble, Calendar, CheckCircle2, AlertTriangle, Save } from 'lucide-react';
 import { adminApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { TableSkeleton } from '../components/common/Skeleton';
 
 function todayIso() {
   const d = new Date();
@@ -221,8 +222,8 @@ export default function UpdateRoomsPage() {
             <tbody className="divide-y divide-slate-100 text-[13px]">
               {loading ? (
                 <tr>
-                  <td colSpan={2 + Math.max(dates.length, 1)} className="py-10 text-center text-sm text-slate-500">
-                    Loading room inventory...
+                  <td colSpan={2 + Math.max(dates.length, 1)} className="p-0">
+                    <TableSkeleton rows={5} cols={Math.min(8, 2 + Math.max(dates.length, 1))} />
                   </td>
                 </tr>
               ) : filteredRooms.length === 0 ? (

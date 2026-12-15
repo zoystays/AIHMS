@@ -171,9 +171,11 @@ def _query_filtered_bookings(
 
     today = date.today()
     if filter_by == "booking":
+        from_dt = datetime.combine(from_date, datetime.min.time())
+        to_dt_exclusive = datetime.combine(to_date + timedelta(days=1), datetime.min.time())
         stmt = stmt.where(
-            func.date(Booking.booked_on) >= from_date,
-            func.date(Booking.booked_on) <= to_date,
+            Booking.booked_on >= from_dt,
+            Booking.booked_on < to_dt_exclusive,
         )
     elif filter_by == "checkin":
         stmt = stmt.where(
@@ -322,6 +324,20 @@ def _adjust_inventory_for_stay(
 def expire_tentative_bookings(db: Session) -> int:
     """Expire overdue tentative block bookings and restore their inventory exactly once."""
     now_dt = datetime.now()
+    # Fast lock-free check before acquiring InnoDB FOR UPDATE row locks
+    has_overdue = db.scalar(
+        select(Booking.id)
+        .where(
+            Booking.is_tentative.is_(True),
+            Booking.state == "tentative",
+            Booking.tentative_expires_at.is_not(None),
+            Booking.tentative_expires_at <= now_dt,
+        )
+        .limit(1)
+    )
+    if has_overdue is None:
+        return 0
+
     expired_rows = list(
         db.scalars(
             select(Booking)
@@ -366,7 +382,6 @@ def list_live_bookings(
     """Return live bookings from MySQL filtered by date mode, date range, cancellation, and keyword."""
     expire_tentative_bookings(db)
     prop = _get_primary_property(db)
-    expire_tentative_bookings(db)
     today = date.today()
     effective_to = to_date or today
     effective_from = from_date or (effective_to - timedelta(days=7))

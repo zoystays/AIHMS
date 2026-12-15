@@ -1,5 +1,6 @@
 """SQLAlchemy database engine, session factory, and connection helpers."""
 
+import os
 from collections.abc import Generator
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
@@ -26,8 +27,10 @@ def build_database_url() -> URL:
 
 engine = create_engine(
     build_database_url(),
+    pool_size=int(os.getenv("DB_POOL_SIZE", "10")),
+    max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "10")),
     pool_pre_ping=True,
-    pool_recycle=3600,
+    pool_recycle=int(os.getenv("DB_POOL_RECYCLE", "280")),
     future=True,
     # connect_args={
     #     "ssl": {

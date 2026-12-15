@@ -1,4 +1,6 @@
+import { memo, useState } from 'react';
 import { NavLink } from 'react-router-dom';
+import { prefetchGet } from '../../services/api';
 import {
   LayoutGrid,
   Building2,
@@ -14,7 +16,6 @@ import {
   X,
   SlidersHorizontal,
 } from 'lucide-react';
-import { useState } from 'react';
 
 const ACTIVE_PROPERTY = {
   code: 'SA',
@@ -34,7 +35,39 @@ const CHANNEL_MANAGER_NAV = [
   { label: 'Logs', to: '/admin/logs', icon: History },
 ];
 
-export default function Sidebar({ isOpen, onClose, onPayNowClick }) {
+const ADMIN_PREFETCH_ROUTES = {
+  '/admin/dashboard': () => {
+    import('../../pages/DashboardPage');
+    prefetchGet('/super-admin/dashboard');
+  },
+  '/admin/hotels': () => {
+    import('../../pages/HotelsPage');
+    prefetchGet('/super-admin/hotels?search=&status_filter=all&page=1&page_size=20');
+  },
+  '/admin/bookings': () => {
+    import('../../pages/BookingsPage');
+    prefetchGet('/super-admin/bookings?status_filter=all&search=&page=1&page_size=20');
+  },
+  '/admin/rooms': () => {
+    import('../../pages/RoomsPage');
+  },
+  '/admin/logs': () => {
+    import('../../pages/LogsPage');
+  },
+  '/admin/users': () => {
+    import('../../pages/UsersPage');
+    prefetchGet('/auth/users');
+  },
+  '/admin/settings': () => {
+    import('../../pages/SettingsPage');
+  },
+};
+
+function prefetchAdminRoute(path) {
+  ADMIN_PREFETCH_ROUTES[path]?.();
+}
+
+const Sidebar = memo(function Sidebar({ isOpen, onClose, onPayNowClick }) {
   const [channelOpen, setChannelOpen] = useState(true);
   const [myAihmsOpen, setMyAihmsOpen] = useState(true);
 
@@ -110,6 +143,8 @@ export default function Sidebar({ isOpen, onClose, onPayNowClick }) {
                 key={item.label}
                 to={item.to}
                 onClick={onClose}
+                onMouseEnter={() => prefetchAdminRoute(item.to)}
+                onFocus={() => prefetchAdminRoute(item.to)}
                 className={navLinkClass}
               >
                 <Icon className="w-4 h-4 shrink-0" />
@@ -144,6 +179,8 @@ export default function Sidebar({ isOpen, onClose, onPayNowClick }) {
                     key={item.label}
                     to={item.to}
                     onClick={onClose}
+                    onMouseEnter={() => prefetchAdminRoute(item.to)}
+                    onFocus={() => prefetchAdminRoute(item.to)}
                     className={({ isActive }) =>
                       `flex items-center gap-3 px-3 py-2 rounded-lg text-[12.5px] font-medium transition-colors ${
                         isActive
@@ -179,11 +216,23 @@ export default function Sidebar({ isOpen, onClose, onPayNowClick }) {
 
           {myAihmsOpen && (
             <div className="space-y-1 pt-0.5">
-              <NavLink to="/admin/users" onClick={onClose} className={navLinkClass}>
+              <NavLink
+                to="/admin/users"
+                onClick={onClose}
+                onMouseEnter={() => prefetchAdminRoute('/admin/users')}
+                onFocus={() => prefetchAdminRoute('/admin/users')}
+                className={navLinkClass}
+              >
                 <Users className="w-4 h-4 shrink-0" />
                 <span>Users &amp; RBAC</span>
               </NavLink>
-              <NavLink to="/admin/settings" onClick={onClose} className={navLinkClass}>
+              <NavLink
+                to="/admin/settings"
+                onClick={onClose}
+                onMouseEnter={() => prefetchAdminRoute('/admin/settings')}
+                onFocus={() => prefetchAdminRoute('/admin/settings')}
+                className={navLinkClass}
+              >
                 <Settings className="w-4 h-4 shrink-0" />
                 <span>Settings</span>
               </NavLink>
@@ -205,4 +254,6 @@ export default function Sidebar({ isOpen, onClose, onPayNowClick }) {
       </aside>
     </>
   );
-}
+});
+
+export default Sidebar;

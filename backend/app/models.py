@@ -8,6 +8,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
@@ -214,6 +215,9 @@ class RatePublishLog(Base):
     """Audit log recorded whenever rates are published."""
 
     __tablename__ = "rate_publish_logs"
+    __table_args__ = (
+        Index("idx_rate_publish_logs_prop_time", "property_id", "published_at"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     property_id: Mapped[int] = mapped_column(ForeignKey("properties.property_id", ondelete="CASCADE"), nullable=False)
@@ -228,6 +232,13 @@ class Booking(Base):
     """Reservation record displayed and managed on the Live Bookings page."""
 
     __tablename__ = "bookings"
+    __table_args__ = (
+        Index("idx_bookings_tentative_expiry", "is_tentative", "state", "tentative_expires_at"),
+        Index("idx_bookings_prop_booked_on", "property_id", "booked_on"),
+        Index("idx_bookings_prop_state_booked", "property_id", "state", "booked_on"),
+        Index("idx_bookings_prop_checkin", "property_id", "checkin_date"),
+        Index("idx_bookings_prop_checkout", "property_id", "checkout_date"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     property_id: Mapped[int] = mapped_column(
@@ -390,6 +401,9 @@ class AuthSession(Base):
     """Server-side JWT session registry enabling immediate revocation on logout/reset."""
 
     __tablename__ = "auth_sessions"
+    __table_args__ = (
+        Index("idx_auth_sessions_user_revoked", "user_id", "revoked_at"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     jti: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)

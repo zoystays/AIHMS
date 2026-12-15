@@ -3,10 +3,12 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import ProtectedRoute from './components/common/ProtectedRoute';
 import HotelProtectedRoute from './components/common/HotelProtectedRoute';
-import AdminLayout from './components/layout/AdminLayout';
-import HotelLayout from './components/hotel/HotelLayout';
-import LoginPage from './pages/LoginPage';
-import HotelLoginPage from './pages/hotel/HotelLoginPage';
+import { PageContentSkeleton } from './components/common/Skeleton';
+
+const AdminLayout = lazy(() => import('./components/layout/AdminLayout'));
+const HotelLayout = lazy(() => import('./components/hotel/HotelLayout'));
+const LoginPage = lazy(() => import('./pages/LoginPage'));
+const HotelLoginPage = lazy(() => import('./pages/hotel/HotelLoginPage'));
 
 const PublicHotelPage = lazy(() => import('./pages/PublicHotelPage'));
 
@@ -49,8 +51,8 @@ const HotelProfilePage = lazy(() =>
 
 function RouteLoader() {
   return (
-    <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-xs text-slate-500">
-      Loading page...
+    <div className="p-6 max-w-6xl mx-auto">
+      <PageContentSkeleton />
     </div>
   );
 }

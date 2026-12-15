@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { adminApi, hotelOwnerApi, setUnauthorizedHandler } from '../services/api';
 
 const AuthContext = createContext(null);
@@ -71,7 +71,7 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
-  const login = async (email, password, rememberMe = false) => {
+  const login = useCallback(async (email, password, rememberMe = false) => {
     const result = await adminApi.login({ email, password, rememberMe });
     const authenticatedUser = result?.user || null;
 
@@ -87,9 +87,9 @@ export function AuthProvider({ children }) {
     setUser(authenticatedUser);
     setHotelAccess(result?.hotel_access || null);
     return authenticatedUser;
-  };
+  }, []);
 
-  const loginHotelOwner = async (email, password, rememberMe = false) => {
+  const loginHotelOwner = useCallback(async (email, password, rememberMe = false) => {
     const result = await hotelOwnerApi.login({ email, password, rememberMe });
     const authenticatedUser = result?.user || null;
 
@@ -103,30 +103,30 @@ export function AuthProvider({ children }) {
     setUser(authenticatedUser);
     setHotelAccess(null);
     return authenticatedUser;
-  };
+  }, []);
 
-  const enterHotelAccess = async (propertyId) => {
+  const enterHotelAccess = useCallback(async (propertyId) => {
     const res = await adminApi.enterHotelAccess(propertyId);
     setHotelAccess(res?.hotel_access || null);
     return res;
-  };
+  }, []);
 
-  const exitHotelAccess = async () => {
+  const exitHotelAccess = useCallback(async () => {
     try {
       await adminApi.exitHotelAccess();
     } finally {
       setHotelAccess(null);
     }
-  };
+  }, []);
 
-  const logout = async () => {
+  const logout = useCallback(async () => {
     try {
       await adminApi.logout();
     } finally {
       setUser(null);
       setHotelAccess(null);
     }
-  };
+  }, []);
 
   const isSuperAdmin = isAuthorizedSuperAdmin(user);
   const isHotelOwner = isAuthorizedHotelOwner(user);
@@ -134,24 +134,41 @@ export function AuthProvider({ children }) {
   const isSuperAdminHotelMode = Boolean(isSuperAdmin && hotelAccess?.is_super_admin_hotel_mode);
   const canAccessHotelPortal = Boolean(isHotelOwner || isHotelAdmin || isSuperAdminHotelMode);
 
+  const value = useMemo(
+    () => ({
+      user,
+      hotelAccess,
+      authLoading,
+      isAuthenticated: isSuperAdmin,
+      isHotelOwner,
+      isHotelAdmin,
+      isSuperAdminHotelMode,
+      canAccessHotelPortal,
+      login,
+      loginHotelOwner,
+      enterHotelAccess,
+      exitHotelAccess,
+      logout,
+    }),
+    [
+      user,
+      hotelAccess,
+      authLoading,
+      isSuperAdmin,
+      isHotelOwner,
+      isHotelAdmin,
+      isSuperAdminHotelMode,
+      canAccessHotelPortal,
+      login,
+      loginHotelOwner,
+      enterHotelAccess,
+      exitHotelAccess,
+      logout,
+    ]
+  );
+
   return (
-    <AuthContext.Provider
-      value={{
-        user,
-        hotelAccess,
-        authLoading,
-        isAuthenticated: isSuperAdmin,
-        isHotelOwner,
-        isHotelAdmin,
-        isSuperAdminHotelMode,
-        canAccessHotelPortal,
-        login,
-        loginHotelOwner,
-        enterHotelAccess,
-        exitHotelAccess,
-        logout,
-      }}
-    >
+    <AuthContext.Provider value={value}>
       {children}
     </AuthContext.Provider>
   );

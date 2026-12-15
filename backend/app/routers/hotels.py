@@ -266,12 +266,18 @@ def update_hotel(
                 )
 
         # Only delete removed rooms if they have zero bookings; never cascade-delete booked rooms
-        for code, rt in existing_by_code.items():
-            if code not in incoming_codes:
-                booking_cnt = db.scalar(
-                    select(func.count(Booking.id)).where(Booking.room_type_id == rt.id)
-                )
-                if (booking_cnt or 0) > 0:
+        removed_rooms = [(code, rt) for code, rt in existing_by_code.items() if code not in incoming_codes]
+        if removed_rooms:
+            removed_ids = [rt.id for _, rt in removed_rooms]
+            booked_counts = dict(
+                db.execute(
+                    select(Booking.room_type_id, func.count(Booking.id))
+                    .where(Booking.room_type_id.in_(removed_ids))
+                    .group_by(Booking.room_type_id)
+                ).all()
+            )
+            for code, rt in removed_rooms:
+                if (booked_counts.get(rt.id) or 0) > 0:
                     raise HTTPException(
                         status_code=status.HTTP_409_CONFLICT,
                         detail=f"Cannot remove room '{code}' because it has existing bookings.",

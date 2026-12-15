@@ -18,7 +18,11 @@ class Settings(BaseSettings):
     db_password: str = Field(..., alias="DB_PASSWORD")
     db_name: str = Field(default="aihms_db", alias="DB_NAME")
     cors_origins: str = Field(
-        default="http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174",
+        default=(
+            "http://localhost:5173,http://127.0.0.1:5173,"
+            "http://localhost:5174,http://127.0.0.1:5174,"
+            "https://extranet.aihms.co.in"
+        ),
         alias="CORS_ORIGINS",
     )
     jwt_secret_key: str = Field(..., alias="JWT_SECRET_KEY", min_length=32)
@@ -53,8 +57,16 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> list[str]:
-        """Return parsed list of allowed CORS origins."""
-        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+        """Return parsed list of allowed CORS origins (never wildcard, always includes production extranet)."""
+        origins: list[str] = []
+        for raw in self.cors_origins.split(","):
+            cleaned = raw.strip().rstrip("/")
+            if cleaned and cleaned != "*" and cleaned not in origins:
+                origins.append(cleaned)
+        prod_origin = "https://extranet.aihms.co.in"
+        if prod_origin not in origins:
+            origins.append(prod_origin)
+        return origins
 
     @property
     def effective_cookie_samesite(self) -> Literal["lax", "strict", "none"]:

@@ -1,14 +1,11 @@
 import { useEffect, useState } from 'react';
 import { hotelOwnerApi } from '../../services/api';
 import StatusBadge from '../../components/common/StatusBadge';
+import { PageContentSkeleton } from '../../components/common/Skeleton';
 
 function PageState({ loading, error, children }) {
   if (loading) {
-    return (
-      <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-xs text-slate-500">
-        Loading data...
-      </div>
-    );
+    return <PageContentSkeleton />;
   }
   if (error) {
     return (

@@ -10,7 +10,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.config import settings
 from app.database import get_db
@@ -143,7 +143,11 @@ def receive_aiosell_booking_webhook(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Property not configured.")
 
     stay_dates = _stay_dates(payload.checkin, payload.checkout)
-    existing = db.scalar(select(Booking).where(Booking.booking_id == payload.bookingId))
+    existing = db.scalar(
+        select(Booking)
+        .where(Booking.booking_id == payload.bookingId)
+        .options(selectinload(Booking.room_type))
+    )
 
     if payload.action == "cancel":
         if existing is None:

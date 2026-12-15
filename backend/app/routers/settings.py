@@ -346,6 +346,19 @@ def save_rateplans(
             existing_by_id[old_id].code = f"__tmp_{old_id}"
         db.flush()
 
+        config_by_plan_id = (
+            {
+                rc.rate_plan_id: rc
+                for rc in db.scalars(
+                    select(RatePlanConfig).where(
+                        RatePlanConfig.rate_plan_id.in_(list(existing_by_id.keys()))
+                    )
+                )
+            }
+            if existing_by_id
+            else {}
+        )
+
         for idx, row in enumerate(payload.rateplans):
             rt = rooms_by_code.get(row.room_id)
             if rt is None:
@@ -388,12 +401,11 @@ def save_rateplans(
 
             kept_ids.add(rp.id)
 
-            rc = db.scalar(
-                select(RatePlanConfig).where(RatePlanConfig.rate_plan_id == rp.id)
-            )
+            rc = config_by_plan_id.get(rp.id)
             if rc is None:
                 rc = RatePlanConfig(rate_plan_id=rp.id)
                 db.add(rc)
+                config_by_plan_id[rp.id] = rc
             rc.colour_code = row.colour_code.strip()
             rc.num_meals = row.num_meals
             rc.increment_amt = row.increment_amt

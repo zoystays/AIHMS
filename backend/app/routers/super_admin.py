@@ -10,7 +10,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel
-from sqlalchemy import func, select, text
+from sqlalchemy import case, func, select, text
 from sqlalchemy.orm import Session, selectinload
 
 from app.database import get_db
@@ -301,10 +301,39 @@ def get_dashboard(
             }
         )
 
-    all_bookings = _collect_all_bookings(db)
+    booking_agg_stmt = select(
+        func.count(Booking.id),
+        func.coalesce(
+            func.sum(
+                case((Booking.state != "cancelled", Booking.amount_after_tax), else_=0)
+            ),
+            0,
+        ),
+    )
     if property_id is not None:
-        all_bookings = [b for b in all_bookings if b["property_id"] == property_id]
-    total_revenue = sum(b["amount_after_tax"] for b in all_bookings if b["state"] != "cancelled")
+        booking_agg_stmt = booking_agg_stmt.where(Booking.property_id == property_id)
+    live_count, live_revenue = db.execute(booking_agg_stmt).one()
+    total_bookings = int(live_count or 0)
+    total_revenue = float(live_revenue or 0.0)
+
+    try:
+        legacy_sql = """
+            SELECT
+                COUNT(*) AS cnt,
+                COALESCE(SUM(CASE WHEN LOWER(COALESCE(booking_status, '')) <> 'cancelled' THEN COALESCE(gross_total_amount, 0) ELSE 0 END), 0) AS rev
+            FROM reservations
+        """
+        legacy_params: dict[str, int] = {}
+        if property_id is not None:
+            legacy_sql += " WHERE property_id = :property_id"
+            legacy_params["property_id"] = property_id
+        legacy_row = db.execute(text(legacy_sql), legacy_params).mappings().first()
+        if legacy_row:
+            total_bookings += int(legacy_row["cnt"] or 0)
+            total_revenue += float(legacy_row["rev"] or 0.0)
+    except SQLAlchemyError:
+        pass
+
     total_users = db.scalar(select(func.count(User.id))) or 0
 
     log_stmt = select(RatePublishLog).order_by(RatePublishLog.published_at.desc()).limit(5)
@@ -328,7 +357,7 @@ def get_dashboard(
         "summary": {
             "total_properties": len(props),
             "total_users": int(total_users),
-            "total_bookings": len(all_bookings),
+            "total_bookings": total_bookings,
             "total_revenue": total_revenue,
         },
         "kpis": [
@@ -343,7 +372,7 @@ def get_dashboard(
                 "id": "available-rooms",
                 "label": "Available Rooms",
                 "value": str(available_today),
-                "subtitle": f"{len(all_bookings)} total booking(s) recorded",
+                "subtitle": f"{total_bookings} total booking(s) recorded",
                 "variant": "green",
             },
             {

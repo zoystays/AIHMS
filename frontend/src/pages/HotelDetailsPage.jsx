@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { PageContentSkeleton } from '../components/common/Skeleton';
 import {
   ArrowLeft,
   Building2,
@@ -51,10 +52,13 @@ export default function HotelDetailsPage() {
     };
   }, [hotelId]);
 
-  const totalRooms = (hotel?.rooms || []).reduce((sum, r) => sum + (r.total_rooms || 0), 0);
-  const totalAvailable = (hotel?.rooms || []).reduce(
-    (sum, r) => sum + (r.available_today || 0),
-    0
+  const totalRooms = useMemo(
+    () => (hotel?.rooms || []).reduce((sum, r) => sum + (r.total_rooms || 0), 0),
+    [hotel]
+  );
+  const totalAvailable = useMemo(
+    () => (hotel?.rooms || []).reduce((sum, r) => sum + (r.available_today || 0), 0),
+    [hotel]
   );
 
   return (
@@ -92,9 +96,7 @@ export default function HotelDetailsPage() {
       </div>
 
       {loading ? (
-        <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-xs text-slate-500">
-          Loading hotel details...
-        </div>
+        <PageContentSkeleton />
       ) : notFound ? (
         <div className="bg-white rounded-xl border border-slate-200 p-10 text-center space-y-3">
           <Building2 className="w-8 h-8 mx-auto text-slate-300" />

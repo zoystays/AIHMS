@@ -224,11 +224,20 @@ def decode_and_validate_session(token: str, db: Session) -> tuple[User, AuthSess
             detail="Invalid authentication token.",
         )
 
-    session_row = db.scalar(select(AuthSession).where(AuthSession.jti == jti))
+    row = db.execute(
+        select(AuthSession, User)
+        .join(User, User.id == AuthSession.user_id)
+        .where(AuthSession.jti == jti)
+    ).first()
     now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session has expired or been logged out.",
+        )
+    session_row, user = row
     if (
-        session_row is None
-        or session_row.revoked_at is not None
+        session_row.revoked_at is not None
         or session_row.expires_at <= now_naive
     ):
         raise HTTPException(
@@ -236,11 +245,10 @@ def decode_and_validate_session(token: str, db: Session) -> tuple[User, AuthSess
             detail="Session has expired or been logged out.",
         )
 
-    user = db.scalar(select(User).where(User.id == int(sub)))
-    if user is None:
+    if str(user.id) != str(sub):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authenticated user no longer exists.",
+            detail="Invalid authentication token.",
         )
     if user.account_status != "active":
         raise HTTPException(

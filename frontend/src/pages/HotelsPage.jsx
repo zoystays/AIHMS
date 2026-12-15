@@ -5,6 +5,7 @@ import { adminApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import StatusBadge from '../components/common/StatusBadge';
+import { TableSkeleton } from '../components/common/Skeleton';
 
 export default function HotelsPage() {
   const { searchQuery = '' } = useOutletContext() || {};
@@ -42,6 +43,10 @@ export default function HotelsPage() {
       setLoading(false);
     }
   }, [debouncedSearch, statusFilter, page]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch, statusFilter]);
 
   useEffect(() => {
     loadHotels();
@@ -142,8 +147,8 @@ export default function HotelsPage() {
             <tbody className="divide-y divide-slate-100 text-[13px]">
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="py-10 text-center text-sm text-slate-500">
-                    Loading properties...
+                  <td colSpan={8} className="p-0">
+                    <TableSkeleton rows={6} cols={8} />
                   </td>
                 </tr>
               ) : hotels.length === 0 ? (
@@ -243,6 +248,31 @@ export default function HotelsPage() {
             </tbody>
           </table>
         </div>
+        {total > 20 && (
+          <div className="flex items-center justify-between px-4 py-3 border-t border-slate-100 text-xs text-slate-600">
+            <span>
+              Page {page} of {Math.max(1, Math.ceil(total / 20))} ({total} properties)
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="px-3 py-1 rounded-md border border-slate-200 disabled:opacity-40 hover:bg-slate-50 cursor-pointer"
+              >
+                Prev
+              </button>
+              <button
+                type="button"
+                disabled={page >= Math.ceil(total / 20)}
+                onClick={() => setPage((p) => p + 1)}
+                className="px-3 py-1 rounded-md border border-slate-200 disabled:opacity-40 hover:bg-slate-50 cursor-pointer"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

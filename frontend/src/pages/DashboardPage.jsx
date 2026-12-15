@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { adminApi } from '../services/api';
+import { DashboardSkeleton } from '../components/common/Skeleton';
 import KpiCard from '../components/dashboard/KpiCard';
 import OccupancyDonutCard from '../components/dashboard/OccupancyDonutCard';
 import WeeklyTrendCard from '../components/dashboard/WeeklyTrendCard';
@@ -82,9 +83,7 @@ export default function DashboardPage() {
       )}
 
       {loading ? (
-        <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-xs text-slate-500">
-          Loading real-time dashboard metrics...
-        </div>
+        <DashboardSkeleton />
       ) : dashboard ? (
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">

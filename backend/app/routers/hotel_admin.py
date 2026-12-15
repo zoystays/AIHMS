@@ -5,7 +5,8 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select, text
+from sqlalchemy import case, func, select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
 from app.database import get_db
@@ -197,8 +198,129 @@ def owner_dashboard(
     occupied_today = max(0, total_rooms - available_today)
     occupancy_pct = round((occupied_today / total_rooms) * 100, 1) if total_rooms > 0 else 0.0
 
-    bookings = _collect_property_bookings(db, prop)
-    total_revenue = sum(b["amount_after_tax"] for b in bookings if b["state"] != "cancelled")
+    live_count, live_revenue = db.execute(
+        select(
+            func.count(Booking.id),
+            func.coalesce(
+                func.sum(
+                    case((Booking.state != "cancelled", Booking.amount_after_tax), else_=0)
+                ),
+                0,
+            ),
+        ).where(Booking.property_id == prop.id)
+    ).one()
+    total_bookings = int(live_count or 0)
+    total_revenue = float(live_revenue or 0.0)
+
+    try:
+        legacy_row = db.execute(
+            text(
+                """
+                SELECT
+                    COUNT(*) AS cnt,
+                    COALESCE(SUM(CASE WHEN LOWER(COALESCE(booking_status, '')) <> 'cancelled' THEN COALESCE(gross_total_amount, 0) ELSE 0 END), 0) AS rev
+                FROM reservations
+                WHERE property_id = :property_id
+                """
+            ),
+            {"property_id": prop.id},
+        ).mappings().first()
+        if legacy_row:
+            total_bookings += int(legacy_row["cnt"] or 0)
+            total_revenue += float(legacy_row["rev"] or 0.0)
+    except SQLAlchemyError:
+        pass
+
+    recent_live = list(
+        db.scalars(
+            select(Booking)
+            .where(Booking.property_id == prop.id)
+            .options(selectinload(Booking.room_type))
+            .order_by(Booking.booked_on.desc(), Booking.id.desc())
+            .limit(5)
+        )
+    )
+    seen_booking_ids: set[str] = set()
+    recent_bookings: list[dict[str, Any]] = []
+    for b in recent_live:
+        seen_booking_ids.add(b.booking_id)
+        recent_bookings.append(
+            {
+                "id": f"bk-{b.id}",
+                "booking_id": b.booking_id,
+                "property_id": prop.id,
+                "property_name": prop.name,
+                "channel": b.channel,
+                "customer_name": b.customer_name,
+                "customer_email": b.customer_email,
+                "customer_phone": b.customer_phone,
+                "room_name": b.room_type.name if b.room_type else "",
+                "checkin_date": b.checkin_date.isoformat() if b.checkin_date else "",
+                "checkout_date": b.checkout_date.isoformat() if b.checkout_date else "",
+                "num_room_nights": b.num_room_nights,
+                "pax": b.pax,
+                "amount_after_tax": float(b.amount_after_tax or 0),
+                "commission": float(b.commission or 0),
+                "net_after_tax": float(b.net_after_tax or 0),
+                "payment_status": b.payment_status,
+                "state": b.state,
+            }
+        )
+
+    if len(recent_bookings) < 5:
+        try:
+            res_rows = db.execute(
+                text(
+                    """
+                    SELECT
+                        r.reservation_id, r.booking_reference, r.property_id,
+                        COALESCE(c.name, 'Direct') AS channel,
+                        r.guest_name, r.guest_email, r.guest_phone,
+                        r.check_in_date, r.check_out_date, r.nights,
+                        r.total_adults, r.total_children,
+                        r.gross_total_amount, r.ota_commission_amount, r.net_property_revenue,
+                        r.payment_status, r.booking_status
+                    FROM reservations r
+                    LEFT JOIN ota_channels c ON c.channel_id = r.channel_id
+                    WHERE r.property_id = :pid
+                    ORDER BY r.created_at DESC
+                    LIMIT :lim
+                    """
+                ),
+                {"pid": prop.id, "lim": 5},
+            ).mappings().all()
+            for r in res_rows:
+                ref = r["booking_reference"]
+                if ref in seen_booking_ids:
+                    continue
+                ci = r["check_in_date"]
+                co = r["check_out_date"]
+                recent_bookings.append(
+                    {
+                        "id": f"res-{r['reservation_id']}",
+                        "booking_id": ref or f"RES-{r['reservation_id']}",
+                        "property_id": prop.id,
+                        "property_name": prop.name,
+                        "channel": r["channel"] or "Direct",
+                        "customer_name": r["guest_name"] or "Guest",
+                        "customer_email": r["guest_email"] or "",
+                        "customer_phone": r["guest_phone"] or "",
+                        "room_name": "Assigned Room",
+                        "checkin_date": ci.isoformat() if hasattr(ci, "isoformat") else str(ci or "")[:10],
+                        "checkout_date": co.isoformat() if hasattr(co, "isoformat") else str(co or "")[:10],
+                        "num_room_nights": int(r["nights"] or 1),
+                        "pax": int((r["total_adults"] or 1) + (r["total_children"] or 0)),
+                        "amount_after_tax": float(r["gross_total_amount"] or 0),
+                        "commission": float(r["ota_commission_amount"] or 0),
+                        "net_after_tax": float(r["net_property_revenue"] or 0),
+                        "payment_status": r["payment_status"] or "pending",
+                        "state": r["booking_status"] or "confirmed",
+                    }
+                )
+                if len(recent_bookings) >= 5:
+                    break
+        except SQLAlchemyError:
+            pass
 
     return {
         "property": {"id": prop.id, "name": prop.name, "city": prop.city},
@@ -207,11 +329,11 @@ def owner_dashboard(
             "available_today": available_today,
             "occupied_today": occupied_today,
             "occupancy_pct": occupancy_pct,
-            "total_bookings": len(bookings),
+            "total_bookings": total_bookings,
             "total_revenue": total_revenue,
             "room_categories": len(room_types),
         },
-        "recent_bookings": bookings[:5],
+        "recent_bookings": recent_bookings[:5],
     }
 
 

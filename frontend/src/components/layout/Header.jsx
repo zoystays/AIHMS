@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { memo, useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Menu,
@@ -16,7 +16,7 @@ const ACTIVE_PROPERTY = {
   name: 'AIHMS SUPER ADMIN',
 };
 
-export default function Header({ onToggleSidebar, searchQuery, onSearchChange }) {
+const Header = memo(function Header({ onToggleSidebar, searchQuery, onSearchChange }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
 
@@ -192,4 +192,6 @@ export default function Header({ onToggleSidebar, searchQuery, onSearchChange })
       </div>
     </header>
   );
-}
+});
+
+export default Header;

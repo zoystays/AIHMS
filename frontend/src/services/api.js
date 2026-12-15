@@ -16,10 +16,25 @@ const SKIP_UNAUTH_PATHS = new Set([
   '/auth/logout',
 ]);
 
-// Short-lived in-memory GET cache & in-flight deduplication to avoid repeated remote DB round-trips on navigation
+// In-memory GET cache (fresh + stale-while-revalidate), bounded LRU, and in-flight deduplication
 const CACHE_TTL_MS = 30000;
+const STALE_TTL_MS = 180000;
+const MAX_CACHE_ENTRIES = 120;
+const DEFAULT_TIMEOUT_MS = 25000;
 const getCache = new Map();
 const inFlightRequests = new Map();
+
+function setCacheEntry(key, data) {
+  if (getCache.has(key)) {
+    getCache.delete(key);
+  } else if (getCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = getCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      getCache.delete(oldestKey);
+    }
+  }
+  getCache.set(key, { data, ts: Date.now() });
+}
 
 export function invalidateApiCache(prefix = '') {
   if (!prefix) {
@@ -33,21 +48,22 @@ export function invalidateApiCache(prefix = '') {
   }
 }
 
-async function request(endpoint, options = {}) {
-  const method = (options.method || 'GET').toUpperCase();
+async function fetchJson(endpoint, options = {}) {
+  const controller = new AbortController();
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const timeoutId = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
-  if (method === 'GET') {
-    const cached = getCache.get(endpoint);
-    if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
-      return cached.data;
-    }
-    const pending = inFlightRequests.get(endpoint);
-    if (pending) {
-      return pending;
+  const externalSignal = options.signal;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
     }
   }
 
-  const exec = (async () => {
+  try {
     const response = await fetch(`${API_BASE}${endpoint}`, {
       credentials: 'include',
       headers: {
@@ -55,6 +71,7 @@ async function request(endpoint, options = {}) {
         ...(options.headers || {}),
       },
       ...options,
+      signal: controller.signal,
     });
 
     let data = null;
@@ -81,22 +98,63 @@ async function request(endpoint, options = {}) {
       throw new Error(detail);
     }
 
-    if (method === 'GET' && !SKIP_UNAUTH_PATHS.has(endpoint)) {
-      getCache.set(endpoint, { data, ts: Date.now() });
-    }
     return data;
-  })();
+  } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId);
+    if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
+  }
+}
+
+function runDeduplicatedGet(endpoint, options = {}) {
+  const pending = inFlightRequests.get(endpoint);
+  if (pending) {
+    return pending;
+  }
+  const exec = fetchJson(endpoint, options)
+    .then((data) => {
+      if (!SKIP_UNAUTH_PATHS.has(endpoint)) {
+        setCacheEntry(endpoint, data);
+      }
+      return data;
+    })
+    .finally(() => {
+      inFlightRequests.delete(endpoint);
+    });
+  inFlightRequests.set(endpoint, exec);
+  return exec;
+}
+
+export function prefetchGet(endpoint) {
+  const cached = getCache.get(endpoint);
+  if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
+    return;
+  }
+  if (inFlightRequests.has(endpoint)) {
+    return;
+  }
+  runDeduplicatedGet(endpoint).catch(() => {});
+}
+
+async function request(endpoint, options = {}) {
+  const method = (options.method || 'GET').toUpperCase();
 
   if (method === 'GET') {
-    inFlightRequests.set(endpoint, exec);
-    try {
-      return await exec;
-    } finally {
-      inFlightRequests.delete(endpoint);
+    const cached = getCache.get(endpoint);
+    if (cached) {
+      const age = Date.now() - cached.ts;
+      if (age < CACHE_TTL_MS) {
+        return cached.data;
+      }
+      if (age < STALE_TTL_MS && !SKIP_UNAUTH_PATHS.has(endpoint)) {
+        // Stale-while-revalidate: return cached data immediately and refresh in background
+        runDeduplicatedGet(endpoint, options).catch(() => {});
+        return cached.data;
+      }
     }
+    return runDeduplicatedGet(endpoint, options);
   }
 
-  return exec;
+  return fetchJson(endpoint, options);
 }
 
 export const adminApi = {

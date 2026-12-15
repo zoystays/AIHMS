@@ -1,31 +1,39 @@
-import { useState } from 'react';
+import { Suspense, useCallback, useMemo, useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import Header from './Header';
 import Modal from '../common/Modal';
+import { PageContentSkeleton } from '../common/Skeleton';
 
 export default function AdminLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [billingModalOpen, setBillingModalOpen] = useState(false);
 
+  const handleCloseSidebar = useCallback(() => setSidebarOpen(false), []);
+  const handleToggleSidebar = useCallback(() => setSidebarOpen((prev) => !prev), []);
+  const handleOpenBilling = useCallback(() => setBillingModalOpen(true), []);
+  const outletContext = useMemo(() => ({ searchQuery }), [searchQuery]);
+
   return (
     <div className="min-h-screen flex bg-[#F7F9FC] text-slate-900">
       <Sidebar
         isOpen={sidebarOpen}
-        onClose={() => setSidebarOpen(false)}
-        onPayNowClick={() => setBillingModalOpen(true)}
+        onClose={handleCloseSidebar}
+        onPayNowClick={handleOpenBilling}
       />
 
       <div className="flex-1 flex flex-col min-w-0">
         <Header
-          onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
+          onToggleSidebar={handleToggleSidebar}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
         />
 
         <main className="flex-1 p-4 sm:p-6 overflow-x-hidden">
-          <Outlet context={{ searchQuery }} />
+          <Suspense fallback={<PageContentSkeleton />}>
+            <Outlet context={outletContext} />
+          </Suspense>
         </main>
       </div>
 

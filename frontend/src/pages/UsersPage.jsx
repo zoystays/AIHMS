@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { ShieldCheck, CheckCircle2 } from 'lucide-react';
 import { adminApi } from '../services/api';
 import StatusBadge from '../components/common/StatusBadge';
+import { TableSkeleton } from '../components/common/Skeleton';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 
 const ALL_PERMISSIONS = [
   { key: 'update_rates', label: 'Update Rates' },
@@ -14,6 +16,7 @@ const ALL_PERMISSIONS = [
 
 export default function UsersPage() {
   const { searchQuery = '' } = useOutletContext() || {};
+  const debouncedSearch = useDebouncedValue(searchQuery, 200);
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -36,16 +39,18 @@ export default function UsersPage() {
     loadUsers();
   }, [loadUsers]);
 
-  const filtered = users.filter((u) => {
-    const q = searchQuery.toLowerCase();
-    const matchesSearch =
-      (u.full_name || '').toLowerCase().includes(q) ||
-      (u.email || '').toLowerCase().includes(q) ||
-      (u.username || '').toLowerCase().includes(q) ||
-      (u.role || '').toLowerCase().includes(q);
-    const matchesRole = roleFilter === 'all' || u.role === roleFilter;
-    return matchesSearch && matchesRole;
-  });
+  const filtered = useMemo(() => {
+    const q = debouncedSearch.toLowerCase();
+    return users.filter((u) => {
+      const matchesSearch =
+        (u.full_name || '').toLowerCase().includes(q) ||
+        (u.email || '').toLowerCase().includes(q) ||
+        (u.username || '').toLowerCase().includes(q) ||
+        (u.role || '').toLowerCase().includes(q);
+      const matchesRole = roleFilter === 'all' || u.role === roleFilter;
+      return matchesSearch && matchesRole;
+    });
+  }, [users, debouncedSearch, roleFilter]);
 
   const toggleStatus = async (u) => {
     const nextStatus = u.account_status === 'active' ? 'pending' : 'active';
@@ -123,8 +128,8 @@ export default function UsersPage() {
             <tbody className="divide-y divide-slate-100 text-[13px]">
               {loading ? (
                 <tr>
-                  <td colSpan={5} className="py-10 text-center text-sm text-slate-500">
-                    Loading users...
+                  <td colSpan={5} className="p-0">
+                    <TableSkeleton rows={5} cols={5} />
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (

@@ -1,5 +1,7 @@
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { prefetchGet } from '../../services/api';
+import { PageContentSkeleton } from '../common/Skeleton';
 import {
   LayoutGrid,
   Building2,
@@ -28,6 +30,47 @@ const HOTEL_NAV = [
   { label: 'Reports', to: '/hotel/reports', icon: BarChart3 },
   { label: 'Profile / Settings', to: '/hotel/profile', icon: UserCog },
 ];
+
+const HOTEL_PREFETCH_ROUTES = {
+  '/hotel/dashboard': () => {
+    import('../../pages/hotel/HotelPortalPages');
+    prefetchGet('/hotel-admin/dashboard');
+  },
+  '/hotel/update-rooms': () => {
+    import('../../pages/UpdateRoomsPage');
+  },
+  '/hotel/update-rates': () => {
+    import('../../pages/UpdateRatesPage');
+  },
+  '/hotel/property': () => {
+    import('../../pages/hotel/HotelPortalPages');
+    prefetchGet('/hotel-admin/property');
+  },
+  '/hotel/rooms': () => {
+    import('../../pages/hotel/HotelPortalPages');
+    prefetchGet('/hotel-admin/rooms');
+  },
+  '/hotel/rates': () => {
+    import('../../pages/hotel/HotelPortalPages');
+    prefetchGet('/hotel-admin/rates');
+  },
+  '/hotel/reservations': () => {
+    import('../../pages/hotel/HotelPortalPages');
+    prefetchGet('/hotel-admin/bookings');
+  },
+  '/hotel/guests': () => {
+    import('../../pages/hotel/HotelPortalPages');
+    prefetchGet('/hotel-admin/guests');
+  },
+  '/hotel/reports': () => {
+    import('../../pages/hotel/HotelPortalPages');
+    prefetchGet('/hotel-admin/reports');
+  },
+  '/hotel/profile': () => {
+    import('../../pages/hotel/HotelPortalPages');
+    prefetchGet('/hotel-admin/profile');
+  },
+};
 
 export default function HotelLayout() {
   const { user, hotelAccess, isSuperAdminHotelMode, exitHotelAccess, logout } = useAuth();
@@ -99,6 +142,8 @@ export default function HotelLayout() {
                 key={item.to}
                 to={item.to}
                 onClick={() => setSidebarOpen(false)}
+                onMouseEnter={() => HOTEL_PREFETCH_ROUTES[item.to]?.()}
+                onFocus={() => HOTEL_PREFETCH_ROUTES[item.to]?.()}
                 className={navClass}
               >
                 <Icon className="w-4 h-4 shrink-0" />
@@ -177,7 +222,9 @@ export default function HotelLayout() {
         </header>
 
         <main className="flex-1 p-4 sm:p-6 overflow-x-hidden">
-          <Outlet />
+          <Suspense fallback={<PageContentSkeleton />}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>

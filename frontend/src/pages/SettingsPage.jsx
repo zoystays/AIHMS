@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Save } from 'lucide-react';
 import { adminApi } from '../services/api';
+import { CardsSkeleton } from '../components/common/Skeleton';
 
 export default function SettingsPage() {
   const [loading, setLoading] = useState(true);
@@ -53,16 +54,18 @@ export default function SettingsPage() {
     setError('');
     setSaved(false);
     try {
-      await adminApi.saveHotelSettings({
-        name: form.propertyName,
-        city: form.city,
-        state: form.state,
-        country_code: form.countryCode,
-        currency: form.currency,
-        timezone: form.timezone,
-      });
-      await adminApi.saveBookingsSettings(form.showOtaBreakup);
-      await adminApi.saveRateplanConfig(form.delinkBaseRate);
+      await Promise.all([
+        adminApi.saveHotelSettings({
+          name: form.propertyName,
+          city: form.city,
+          state: form.state,
+          country_code: form.countryCode,
+          currency: form.currency,
+          timezone: form.timezone,
+        }),
+        adminApi.saveBookingsSettings(form.showOtaBreakup),
+        adminApi.saveRateplanConfig(form.delinkBaseRate),
+      ]);
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
     } catch (err) {
@@ -94,9 +97,7 @@ export default function SettingsPage() {
       )}
 
       {loading ? (
-        <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-xs text-slate-500">
-          Loading settings...
-        </div>
+        <CardsSkeleton count={2} />
       ) : (
         <form
           onSubmit={handleSave}

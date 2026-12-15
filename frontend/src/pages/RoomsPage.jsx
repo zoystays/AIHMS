@@ -3,9 +3,12 @@ import { useOutletContext, useSearchParams } from 'react-router-dom';
 import { BedDouble, IndianRupee } from 'lucide-react';
 import { adminApi } from '../services/api';
 import StatusBadge from '../components/common/StatusBadge';
+import { CardsSkeleton } from '../components/common/Skeleton';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 
 export default function RoomsPage() {
   const { searchQuery = '' } = useOutletContext() || {};
+  const debouncedSearch = useDebouncedValue(searchQuery, 250);
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = searchParams.get('tab') === 'rates' ? 'rates' : 'inventory';
   const [roomTypes, setRoomTypes] = useState([]);
@@ -17,7 +20,7 @@ export default function RoomsPage() {
     setLoading(true);
     setError('');
     adminApi
-      .getRoomTypes({ search: searchQuery, page: 1, pageSize: 50 })
+      .getRoomTypes({ search: debouncedSearch, page: 1, pageSize: 50 })
       .then((res) => {
         if (!cancelled) setRoomTypes(res?.room_types || []);
       })
@@ -30,7 +33,7 @@ export default function RoomsPage() {
     return () => {
       cancelled = true;
     };
-  }, [searchQuery]);
+  }, [debouncedSearch]);
 
   return (
     <div className="space-y-5 max-w-[1440px] mx-auto">
@@ -79,9 +82,7 @@ export default function RoomsPage() {
       )}
 
       {loading ? (
-        <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-xs text-slate-500">
-          Loading room types and rate plans...
-        </div>
+        <CardsSkeleton count={4} />
       ) : roomTypes.length === 0 ? (
         <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">
           No room types found.
