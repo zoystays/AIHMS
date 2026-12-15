@@ -8,6 +8,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
@@ -460,3 +461,298 @@ class PasswordResetToken(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now()
     )
+
+
+# ---------------------------------------------------------------------------
+# SYSTEM A: Platform Sub-User Management (Super Admin only)
+# ---------------------------------------------------------------------------
+
+
+class PlatformPermission(Base):
+    """Catalog of granular module.action permissions for Platform Sub-Users."""
+
+    __tablename__ = "platform_permissions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    code: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
+    module: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    action: Mapped[str] = mapped_column(String(40), nullable=False)
+    label: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
+class PlatformRole(Base):
+    """Custom role created by Super Admin for Platform Sub-Users."""
+
+    __tablename__ = "platform_roles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    slug: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
+    description: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_by_user_id: Mapped[int] = mapped_column(
+        BIGINT(unsigned=True), ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    role_permissions: Mapped[list["PlatformRolePermission"]] = relationship(
+        back_populates="role", cascade="all, delete-orphan"
+    )
+    sub_users: Mapped[list["PlatformSubUser"]] = relationship(back_populates="role")
+
+
+class PlatformRolePermission(Base):
+    """Permission assignments for a PlatformRole."""
+
+    __tablename__ = "platform_role_permissions"
+    __table_args__ = (UniqueConstraint("role_id", "permission_id", name="uq_platform_role_perm"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    role_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("platform_roles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    permission_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("platform_permissions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+
+    role: Mapped["PlatformRole"] = relationship(back_populates="role_permissions")
+    permission: Mapped["PlatformPermission"] = relationship()
+
+
+class PlatformSubUser(Base):
+    """Internal company employee account managed exclusively by Super Admin."""
+
+    __tablename__ = "platform_sub_users"
+    __table_args__ = (
+        Index("idx_platform_sub_users_role_status", "role_id", "account_status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    role_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("platform_roles.id", ondelete="RESTRICT"), nullable=False
+    )
+    created_by_user_id: Mapped[int] = mapped_column(
+        BIGINT(unsigned=True), ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False
+    )
+    full_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    username: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
+    email: Mapped[str] = mapped_column(String(160), nullable=False, unique=True)
+    phone_number: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    account_status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending")
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    role: Mapped["PlatformRole"] = relationship(back_populates="sub_users")
+    user_permissions: Mapped[list["PlatformUserPermission"]] = relationship(
+        back_populates="sub_user", cascade="all, delete-orphan"
+    )
+
+
+class PlatformUserPermission(Base):
+    """Per-user permission grant/revoke override for a PlatformSubUser."""
+
+    __tablename__ = "platform_user_permissions"
+    __table_args__ = (UniqueConstraint("sub_user_id", "permission_id", name="uq_platform_user_perm"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    sub_user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("platform_sub_users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    permission_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("platform_permissions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    effect: Mapped[str] = mapped_column(String(10), nullable=False)  # 'grant' | 'revoke'
+
+    sub_user: Mapped["PlatformSubUser"] = relationship(back_populates="user_permissions")
+    permission: Mapped["PlatformPermission"] = relationship()
+
+
+class PlatformAuthSession(Base):
+    """Server-side JWT session registry for Platform Sub-Users."""
+
+    __tablename__ = "platform_auth_sessions"
+    __table_args__ = (Index("idx_platform_auth_sessions_user_revoked", "sub_user_id", "revoked_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    jti: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    sub_user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("platform_sub_users.id", ondelete="CASCADE"), nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
+
+
+# ---------------------------------------------------------------------------
+# SYSTEM B: Hotel Sub-User Management (Hotel Owner only, strictly scoped)
+# ---------------------------------------------------------------------------
+
+
+class HotelPermission(Base):
+    """Catalog of granular module.action permissions for Hotel Sub-Users."""
+
+    __tablename__ = "hotel_permissions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    code: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
+    module: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    action: Mapped[str] = mapped_column(String(40), nullable=False)
+    label: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
+class HotelRole(Base):
+    """Property-scoped custom role created by the respective Hotel Owner."""
+
+    __tablename__ = "hotel_roles"
+    __table_args__ = (UniqueConstraint("property_id", "slug", name="uq_hotel_roles_prop_slug"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    property_id: Mapped[int] = mapped_column(
+        BIGINT(unsigned=True), ForeignKey("properties.property_id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    slug: Mapped[str] = mapped_column(String(80), nullable=False)
+    description: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_by_user_id: Mapped[int] = mapped_column(
+        BIGINT(unsigned=True), ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    role_permissions: Mapped[list["HotelRolePermission"]] = relationship(
+        back_populates="role", cascade="all, delete-orphan"
+    )
+    sub_users: Mapped[list["HotelSubUser"]] = relationship(back_populates="role")
+
+
+class HotelRolePermission(Base):
+    """Permission assignments for a HotelRole."""
+
+    __tablename__ = "hotel_role_permissions"
+    __table_args__ = (UniqueConstraint("role_id", "permission_id", name="uq_hotel_role_perm"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    role_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("hotel_roles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    permission_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("hotel_permissions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+
+    role: Mapped["HotelRole"] = relationship(back_populates="role_permissions")
+    permission: Mapped["HotelPermission"] = relationship()
+
+
+class HotelSubUser(Base):
+    """Hotel employee account managed exclusively by the respective Hotel Owner."""
+
+    __tablename__ = "hotel_sub_users"
+    __table_args__ = (
+        UniqueConstraint("id", "property_id", name="uq_hotel_sub_users_id_prop"),
+        Index("idx_hotel_sub_users_prop_status", "property_id", "account_status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    property_id: Mapped[int] = mapped_column(
+        BIGINT(unsigned=True), ForeignKey("properties.property_id", ondelete="RESTRICT"), nullable=False
+    )
+    role_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("hotel_roles.id", ondelete="RESTRICT"), nullable=False
+    )
+    created_by_user_id: Mapped[int] = mapped_column(
+        BIGINT(unsigned=True), ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False
+    )
+    full_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    username: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
+    email: Mapped[str] = mapped_column(String(160), nullable=False, unique=True)
+    phone_number: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    account_status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending")
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    role: Mapped["HotelRole"] = relationship(back_populates="sub_users")
+    user_permissions: Mapped[list["HotelUserPermission"]] = relationship(
+        back_populates="sub_user", cascade="all, delete-orphan"
+    )
+
+
+class HotelUserPermission(Base):
+    """Per-user permission grant/revoke override for a HotelSubUser."""
+
+    __tablename__ = "hotel_user_permissions"
+    __table_args__ = (UniqueConstraint("sub_user_id", "permission_id", name="uq_hotel_user_perm"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    sub_user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("hotel_sub_users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    permission_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("hotel_permissions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    effect: Mapped[str] = mapped_column(String(10), nullable=False)  # 'grant' | 'revoke'
+
+    sub_user: Mapped["HotelSubUser"] = relationship(back_populates="user_permissions")
+    permission: Mapped["HotelPermission"] = relationship()
+
+
+class HotelAuthSession(Base):
+    """Server-side JWT session registry for Hotel Sub-Users with composite property FK."""
+
+    __tablename__ = "hotel_auth_sessions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["sub_user_id", "property_id"],
+            ["hotel_sub_users.id", "hotel_sub_users.property_id"],
+            name="fk_hotel_auth_sessions_user_prop",
+            ondelete="CASCADE",
+        ),
+        Index("idx_hotel_auth_sessions_user_revoked", "sub_user_id", "revoked_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    jti: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    sub_user_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    property_id: Mapped[int] = mapped_column(
+        BIGINT(unsigned=True), ForeignKey("properties.property_id", ondelete="RESTRICT"), nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
+
+
+class SubUserAuditLog(Base):
+    """Append-only audit log for Platform & Hotel Sub-User management and auth events."""
+
+    __tablename__ = "sub_user_audit_logs"
+    __table_args__ = (
+        Index("idx_sub_user_audit_scope_prop_time", "system_scope", "property_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    system_scope: Mapped[str] = mapped_column(String(20), nullable=False)  # 'platform' | 'hotel'
+    property_id: Mapped[int | None] = mapped_column(BIGINT(unsigned=True), nullable=True)
+    actor_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    actor_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    actor_identifier: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    action: Mapped[str] = mapped_column(String(80), nullable=False)
+    target_type: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    target_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    details_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    ip_address: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())

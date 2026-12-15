@@ -4,14 +4,12 @@ import { prefetchGet } from '../../services/api';
 import {
   LayoutGrid,
   Building2,
-  CalendarCheck,
   BedDouble,
   Layers,
   History,
   Users,
   Settings,
   HelpCircle,
-  ChevronRight,
   ChevronDown,
   X,
   SlidersHorizontal,
@@ -26,7 +24,6 @@ const ACTIVE_PROPERTY = {
 const PRIMARY_NAV = [
   { label: 'Dashboard', to: '/admin/dashboard', icon: LayoutGrid },
   { label: 'Hotels', to: '/admin/hotels', icon: Building2 },
-  { label: 'Reservations', to: '/admin/bookings', icon: CalendarCheck },
   { label: 'Rooms', to: '/admin/rooms', icon: BedDouble },
 ];
 
@@ -58,6 +55,9 @@ const ADMIN_PREFETCH_ROUTES = {
     import('../../pages/UsersPage');
     prefetchGet('/auth/users');
   },
+  '/admin/sub-users': () => {
+    import('../../pages/PlatformSubUsersPage');
+  },
   '/admin/settings': () => {
     import('../../pages/SettingsPage');
   },
@@ -69,7 +69,6 @@ function prefetchAdminRoute(path) {
 
 const Sidebar = memo(function Sidebar({ isOpen, onClose, onPayNowClick }) {
   const [channelOpen, setChannelOpen] = useState(true);
-  const [myAihmsOpen, setMyAihmsOpen] = useState(true);
 
   const navLinkClass = ({ isActive }) =>
     `flex items-center gap-3 px-3 py-2.5 rounded-lg text-[13px] font-medium transition-colors ${
@@ -155,7 +154,7 @@ const Sidebar = memo(function Sidebar({ isOpen, onClose, onPayNowClick }) {
 
           <div className="my-3 border-t border-white/10" />
 
-          {/* Channel Manager & RMS Section (Matching Reference UI) */}
+          {/* Channel Manager Section */}
           <button
             type="button"
             onClick={() => setChannelOpen((prev) => !prev)}
@@ -163,7 +162,7 @@ const Sidebar = memo(function Sidebar({ isOpen, onClose, onPayNowClick }) {
           >
             <span className="flex items-center gap-2">
               <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span>Channel Manager &amp; RMS</span>
+              <span>Channel Manager</span>
             </span>
             <ChevronDown
               className={`w-3.5 h-3.5 transition-transform ${channelOpen ? 'rotate-0' : '-rotate-90'}`}
@@ -197,47 +196,28 @@ const Sidebar = memo(function Sidebar({ isOpen, onClose, onPayNowClick }) {
             </div>
           )}
 
-          <div className="my-3 border-t border-white/10" />
-
-          {/* My AIHMS Section */}
-          <button
-            type="button"
-            onClick={() => setMyAihmsOpen((prev) => !prev)}
-            className="w-full flex items-center justify-between px-3 py-2 text-[12.5px] font-medium text-slate-300 hover:text-white transition-colors cursor-pointer"
-          >
-            <span className="flex items-center gap-2.5">
-              <Users className="w-4 h-4 text-slate-400" />
-              <span>My AIHMS</span>
-            </span>
-            <ChevronRight
-              className={`w-3.5 h-3.5 transition-transform ${myAihmsOpen ? 'rotate-90' : ''}`}
-            />
-          </button>
-
-          {myAihmsOpen && (
-            <div className="space-y-1 pt-0.5">
-              <NavLink
-                to="/admin/users"
-                onClick={onClose}
-                onMouseEnter={() => prefetchAdminRoute('/admin/users')}
-                onFocus={() => prefetchAdminRoute('/admin/users')}
-                className={navLinkClass}
-              >
-                <Users className="w-4 h-4 shrink-0" />
-                <span>Users &amp; RBAC</span>
-              </NavLink>
-              <NavLink
-                to="/admin/settings"
-                onClick={onClose}
-                onMouseEnter={() => prefetchAdminRoute('/admin/settings')}
-                onFocus={() => prefetchAdminRoute('/admin/settings')}
-                className={navLinkClass}
-              >
-                <Settings className="w-4 h-4 shrink-0" />
-                <span>Settings</span>
-              </NavLink>
-            </div>
-          )}
+          <div className="space-y-1 pt-0.5">
+            <NavLink
+              to="/admin/sub-users"
+              onClick={onClose}
+              onMouseEnter={() => prefetchAdminRoute('/admin/sub-users')}
+              onFocus={() => prefetchAdminRoute('/admin/sub-users')}
+              className={navLinkClass}
+            >
+              <Users className="w-4 h-4 shrink-0" />
+              <span>System User</span>
+            </NavLink>
+            <NavLink
+              to="/admin/settings"
+              onClick={onClose}
+              onMouseEnter={() => prefetchAdminRoute('/admin/settings')}
+              onFocus={() => prefetchAdminRoute('/admin/settings')}
+              className={navLinkClass}
+            >
+              <Settings className="w-4 h-4 shrink-0" />
+              <span>Settings</span>
+            </NavLink>
+          </div>
         </nav>
 
         {/* Bottom Support */}

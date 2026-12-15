@@ -19,6 +19,8 @@ from app.models import (
     Booking,
     DailyInventory,
     HotelSetting,
+    HotelSubUser,
+    PlatformSubUser,
     Property,
     RatePublishLog,
     RoomType,
@@ -290,7 +292,8 @@ def get_dashboard(
         right_tariff = f"{p1_code.upper()} - ₹{p1_rate:,}" if len(plans) >= 2 else ""
         room_distribution.append(
             {
-                "id": rt_code,
+                "id": f"rt-{rt.id}",
+                "code": rt_code,
                 "name": rt.name,
                 "open": open_cnt,
                 "total": rt_total,
@@ -334,14 +337,118 @@ def get_dashboard(
     except SQLAlchemyError:
         pass
 
-    total_users = db.scalar(select(func.count(User.id))) or 0
+    core_user_stmt = select(func.count(User.id))
+    if property_id is not None:
+        core_user_stmt = core_user_stmt.where(User.property_id == property_id)
+    core_users = int(db.scalar(core_user_stmt) or 0)
+
+    platform_sub_users_count = 0
+    if property_id is None:
+        try:
+            platform_sub_users_count = int(db.scalar(select(func.count(PlatformSubUser.id))) or 0)
+        except SQLAlchemyError:
+            platform_sub_users_count = 0
+
+    hotel_sub_users_count = 0
+    try:
+        hs_stmt = select(func.count(HotelSubUser.id))
+        if property_id is not None:
+            hs_stmt = hs_stmt.where(HotelSubUser.property_id == property_id)
+        hotel_sub_users_count = int(db.scalar(hs_stmt) or 0)
+    except SQLAlchemyError:
+        hotel_sub_users_count = 0
+
+    total_users = core_users + platform_sub_users_count + hotel_sub_users_count
+
+    # Property-wise booking & revenue aggregation (single SQL GROUP BY, no N+1)
+    prop_booking_map: dict[int, tuple[int, float]] = {}
+    prop_agg_stmt = select(
+        Booking.property_id,
+        func.count(Booking.id),
+        func.coalesce(
+            func.sum(case((Booking.state != "cancelled", Booking.amount_after_tax), else_=0)),
+            0,
+        ),
+    ).group_by(Booking.property_id)
+    if property_id is not None:
+        prop_agg_stmt = prop_agg_stmt.where(Booking.property_id == property_id)
+    for pid, cnt, rev in db.execute(prop_agg_stmt).all():
+        prop_booking_map[int(pid)] = (int(cnt or 0), float(rev or 0.0))
+
+    try:
+        leg_prop_sql = """
+            SELECT
+                property_id,
+                COUNT(*) AS cnt,
+                COALESCE(SUM(CASE WHEN LOWER(COALESCE(booking_status, '')) <> 'cancelled' THEN COALESCE(gross_total_amount, 0) ELSE 0 END), 0) AS rev
+            FROM reservations
+        """
+        leg_params: dict[str, int] = {}
+        if property_id is not None:
+            leg_prop_sql += " WHERE property_id = :property_id"
+            leg_params["property_id"] = property_id
+        leg_prop_sql += " GROUP BY property_id"
+        for row in db.execute(text(leg_prop_sql), leg_params).mappings().all():
+            pid = int(row["property_id"])
+            prev_cnt, prev_rev = prop_booking_map.get(pid, (0, 0.0))
+            prop_booking_map[pid] = (prev_cnt + int(row["cnt"] or 0), prev_rev + float(row["rev"] or 0.0))
+    except SQLAlchemyError:
+        pass
+
+    rooms_by_prop: dict[int, tuple[int, int]] = {}
+    for rt in room_types:
+        rt_total = rt.total_rooms if rt.total_rooms is not None else (rt.total_inventory or 0)
+        rt_avail = max(0, min(rt_total, inv_map.get((rt.id, today), rt_total)))
+        prev_t, prev_a = rooms_by_prop.get(rt.property_id, (0, 0))
+        rooms_by_prop[rt.property_id] = (prev_t + rt_total, prev_a + rt_avail)
+
+    property_performance = []
+    for p in props:
+        p_total, p_avail = rooms_by_prop.get(p.id, (0, 0))
+        p_occ = max(0, p_total - p_avail)
+        p_occ_pct = round((p_occ / p_total) * 100, 1) if p_total > 0 else 0.0
+        p_bk_cnt, p_rev = prop_booking_map.get(p.id, (0, 0.0))
+        property_performance.append(
+            {
+                "property_id": p.id,
+                "name": p.name,
+                "city": p.city or "",
+                "is_active": bool(p.is_active),
+                "total_rooms": p_total,
+                "available_today": p_avail,
+                "occupancy_pct": p_occ_pct,
+                "bookings_count": p_bk_cnt,
+                "revenue": p_rev,
+            }
+        )
+
+    recent_bk_stmt = (
+        select(Booking)
+        .order_by(Booking.booked_on.desc(), Booking.id.desc())
+        .limit(5)
+    )
+    if property_id is not None:
+        recent_bk_stmt = recent_bk_stmt.where(Booking.property_id == property_id)
+    prop_name_map = {p.id: p.name for p in props}
+    recent_bookings = [
+        {
+            "id": f"bk-{b.id}",
+            "booking_id": b.booking_id,
+            "property_name": prop_name_map.get(b.property_id, f"Property #{b.property_id}"),
+            "channel": b.channel,
+            "checkin_date": b.checkin_date.isoformat() if b.checkin_date else "",
+            "checkout_date": b.checkout_date.isoformat() if b.checkout_date else "",
+            "amount_after_tax": float(b.amount_after_tax or 0),
+            "state": b.state,
+        }
+        for b in db.scalars(recent_bk_stmt)
+    ]
 
     log_stmt = select(RatePublishLog).order_by(RatePublishLog.published_at.desc()).limit(5)
     if property_id is not None:
         log_stmt = log_stmt.where(RatePublishLog.property_id == property_id)
     logs = list(db.scalars(log_stmt))
 
-    prop_name_map = {p.id: p.name for p in props}
     recent_activities = [
         {
             "id": f"log-{log.id}",
@@ -353,10 +460,21 @@ def get_dashboard(
         for log in logs
     ]
 
+    active_properties = sum(1 for p in props if p.is_active)
+
     return {
         "summary": {
             "total_properties": len(props),
+            "active_properties": active_properties,
+            "total_rooms": total_rooms,
+            "room_categories": len(room_types),
+            "available_today": available_today,
+            "occupied_today": occupied_today,
+            "occupancy_pct": occupancy_pct,
             "total_users": int(total_users),
+            "core_users": core_users,
+            "platform_sub_users": platform_sub_users_count,
+            "hotel_sub_users": hotel_sub_users_count,
             "total_bookings": total_bookings,
             "total_revenue": total_revenue,
         },
@@ -404,6 +522,8 @@ def get_dashboard(
         },
         "roomDistribution": room_distribution,
         "recentActivities": recent_activities,
+        "recentBookings": recent_bookings,
+        "propertyPerformance": property_performance,
     }
 
 

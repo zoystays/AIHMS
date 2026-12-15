@@ -14,6 +14,12 @@ const SKIP_UNAUTH_PATHS = new Set([
   '/auth/hotel-owner/me',
   '/auth/me',
   '/auth/logout',
+  '/platform-auth/login',
+  '/platform-auth/me',
+  '/platform-auth/logout',
+  '/hotel-staff-auth/login',
+  '/hotel-staff-auth/me',
+  '/hotel-staff-auth/logout',
 ]);
 
 // In-memory GET cache (fresh + stale-while-revalidate), bounded LRU, and in-flight deduplication
@@ -446,5 +452,271 @@ export const hotelOwnerApi = {
     });
     invalidateApiCache('/hotel-admin/profile');
     return res;
+  },
+
+  async getStaffPermissions() {
+    return request('/hotel-owner/permissions');
+  },
+
+  async getStaffRoles() {
+    return request('/hotel-owner/roles');
+  },
+
+  async createStaffRole(payload) {
+    const res = await request('/hotel-owner/roles', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    invalidateApiCache('/hotel-owner/');
+    return res;
+  },
+
+  async updateStaffRole(roleId, payload) {
+    const res = await request(`/hotel-owner/roles/${encodeURIComponent(roleId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    invalidateApiCache('/hotel-owner/');
+    return res;
+  },
+
+  async deleteStaffRole(roleId) {
+    const res = await request(`/hotel-owner/roles/${encodeURIComponent(roleId)}`, {
+      method: 'DELETE',
+    });
+    invalidateApiCache('/hotel-owner/');
+    return res;
+  },
+
+  async getStaffMembers() {
+    return request('/hotel-owner/staff');
+  },
+
+  async createStaffMember(payload) {
+    const res = await request('/hotel-owner/staff', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    invalidateApiCache('/hotel-owner/');
+    return res;
+  },
+
+  async updateStaffMember(staffId, payload) {
+    const res = await request(`/hotel-owner/staff/${encodeURIComponent(staffId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+    invalidateApiCache('/hotel-owner/');
+    return res;
+  },
+
+  async getStaffAuditLogs() {
+    return request('/hotel-owner/staff-audit-logs');
+  },
+};
+
+export const platformManagementApi = {
+  async getPermissions() {
+    return request('/super-admin/platform-permissions');
+  },
+
+  async getRoles() {
+    return request('/super-admin/platform-roles');
+  },
+
+  async createRole(payload) {
+    const res = await request('/super-admin/platform-roles', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    invalidateApiCache('/super-admin/platform-');
+    return res;
+  },
+
+  async updateRole(roleId, payload) {
+    const res = await request(`/super-admin/platform-roles/${encodeURIComponent(roleId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    invalidateApiCache('/super-admin/platform-');
+    return res;
+  },
+
+  async deleteRole(roleId) {
+    const res = await request(`/super-admin/platform-roles/${encodeURIComponent(roleId)}`, {
+      method: 'DELETE',
+    });
+    invalidateApiCache('/super-admin/platform-');
+    return res;
+  },
+
+  async getSubUsers() {
+    return request('/super-admin/sub-users');
+  },
+
+  async createSubUser(payload) {
+    const res = await request('/super-admin/sub-users', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    invalidateApiCache('/super-admin/sub-users');
+    return res;
+  },
+
+  async updateSubUser(subUserId, payload) {
+    const res = await request(`/super-admin/sub-users/${encodeURIComponent(subUserId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+    invalidateApiCache('/super-admin/sub-users');
+    return res;
+  },
+
+  async getAuditLogs() {
+    return request('/super-admin/sub-user-audit-logs');
+  },
+};
+
+export const platformApi = {
+  async login({ identifier, password, rememberMe }) {
+    invalidateApiCache();
+    return request('/platform-auth/login', {
+      method: 'POST',
+      body: JSON.stringify({
+        identifier,
+        password,
+        remember_me: Boolean(rememberMe),
+      }),
+    });
+  },
+
+  async fetchMe() {
+    return request('/platform-auth/me');
+  },
+
+  async logout() {
+    invalidateApiCache();
+    return request('/platform-auth/logout', { method: 'POST' });
+  },
+
+  async getDashboard() {
+    return request('/platform/dashboard');
+  },
+
+  async getHotels({ search = '', status = 'all', page = 1, pageSize = 20 } = {}) {
+    const params = new URLSearchParams({
+      search,
+      status_filter: status,
+      page: String(page),
+      page_size: String(pageSize),
+    });
+    return request(`/platform/hotels?${params.toString()}`);
+  },
+
+  async getRooms({ search = '', page = 1, pageSize = 25 } = {}) {
+    const params = new URLSearchParams({
+      search,
+      page: String(page),
+      page_size: String(pageSize),
+    });
+    return request(`/platform/rooms?${params.toString()}`);
+  },
+
+  async getBookings({ search = '', status = 'all', page = 1, pageSize = 20 } = {}) {
+    const params = new URLSearchParams({
+      search,
+      status_filter: status,
+      page: String(page),
+      page_size: String(pageSize),
+    });
+    return request(`/platform/bookings?${params.toString()}`);
+  },
+
+  async getLogs({ search = '', page = 1, pageSize = 20 } = {}) {
+    const params = new URLSearchParams({
+      search,
+      page: String(page),
+      page_size: String(pageSize),
+    });
+    return request(`/platform/logs?${params.toString()}`);
+  },
+};
+
+export const hotelStaffApi = {
+  async login({ identifier, password, rememberMe }) {
+    invalidateApiCache();
+    return request('/hotel-staff-auth/login', {
+      method: 'POST',
+      body: JSON.stringify({
+        identifier,
+        password,
+        remember_me: Boolean(rememberMe),
+      }),
+    });
+  },
+
+  async fetchMe() {
+    return request('/hotel-staff-auth/me');
+  },
+
+  async logout() {
+    invalidateApiCache();
+    return request('/hotel-staff-auth/logout', { method: 'POST' });
+  },
+
+  async getDashboard() {
+    return request('/hotel-staff/dashboard');
+  },
+
+  async getRoomsInventory(startDate, days = 7) {
+    const params = new URLSearchParams({ days: String(days) });
+    if (startDate) params.set('start_date', startDate);
+    return request(`/hotel-staff/rooms/inventory?${params.toString()}`);
+  },
+
+  async saveRoomsInventory(payload) {
+    const res = await request('/hotel-staff/rooms/inventory', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    invalidateApiCache('/hotel-staff/');
+    return res;
+  },
+
+  async getRates(startDate, days = 7) {
+    const params = new URLSearchParams({ days: String(days) });
+    if (startDate) params.set('start_date', startDate);
+    return request(`/hotel-staff/rates?${params.toString()}`);
+  },
+
+  async publishRates(payload) {
+    const res = await request('/hotel-staff/rates/publish', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    invalidateApiCache('/hotel-staff/');
+    return res;
+  },
+
+  async getBookings({ status = 'all' } = {}) {
+    const params = new URLSearchParams({ status_filter: status });
+    return request(`/hotel-staff/bookings?${params.toString()}`);
+  },
+
+  async updateBookingStatus(bookingId, state) {
+    const res = await request(`/hotel-staff/bookings/${encodeURIComponent(bookingId)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ state }),
+    });
+    invalidateApiCache('/hotel-staff/');
+    return res;
+  },
+
+  async getGuests() {
+    return request('/hotel-staff/guests');
+  },
+
+  async getReports() {
+    return request('/hotel-staff/reports');
   },
 };

@@ -1,4 +1,4 @@
-import { BedDouble, CheckCircle2, Bed, PieChart } from 'lucide-react';
+import { BedDouble, Building2, CheckCircle2, Bed, IndianRupee, PieChart, Users } from 'lucide-react';
 
 const VARIANT_STYLES = {
   default: {
@@ -6,6 +6,12 @@ const VARIANT_STYLES = {
     title: 'text-[#1D63C6]',
     iconColor: 'text-[#1D63C6]',
     Icon: BedDouble,
+  },
+  blue: {
+    card: 'bg-white border-slate-200',
+    title: 'text-[#1D63C6]',
+    iconColor: 'text-[#1D63C6]',
+    Icon: Building2,
   },
   green: {
     card: 'bg-[#EAF9F0] border-[#C6F0D8]',
@@ -24,6 +30,18 @@ const VARIANT_STYLES = {
     title: 'text-[#7E22CE]',
     iconColor: 'text-[#9333EA]',
     Icon: PieChart,
+  },
+  indigo: {
+    card: 'bg-[#EEF2FF] border-[#C7D2FE]',
+    title: 'text-[#4338CA]',
+    iconColor: 'text-[#4F46E5]',
+    Icon: Users,
+  },
+  emerald: {
+    card: 'bg-[#ECFDF5] border-[#A7F3D0]',
+    title: 'text-[#047857]',
+    iconColor: 'text-[#059669]',
+    Icon: IndianRupee,
   },
 };
 

@@ -18,7 +18,13 @@ from app.routers.bookings import expire_tentative_bookings, router as bookings_r
 from app.routers.bulk import router as bulk_router
 from app.routers.hotels import router as hotels_router
 from app.routers.hotel_admin import router as hotel_admin_router
+from app.routers.hotel_staff_auth import router as hotel_staff_auth_router
+from app.routers.hotel_staff_management import router as hotel_staff_management_router
+from app.routers.hotel_staff_portal import router as hotel_staff_portal_router
 from app.routers.logs import router as logs_router
+from app.routers.platform_auth import router as platform_auth_router
+from app.routers.platform_portal import router as platform_portal_router
+from app.routers.platform_sub_users import router as platform_sub_users_router
 from app.routers.public_onboarding import router as public_onboarding_router
 from app.routers.rates import router as rates_router
 from app.routers.rooms import router as rooms_router
@@ -85,6 +91,12 @@ app.include_router(hotels_router)
 app.include_router(hotel_admin_router)
 app.include_router(super_admin_router)
 app.include_router(public_onboarding_router)
+app.include_router(platform_auth_router)
+app.include_router(platform_sub_users_router)
+app.include_router(platform_portal_router)
+app.include_router(hotel_staff_auth_router)
+app.include_router(hotel_staff_management_router)
+app.include_router(hotel_staff_portal_router)
 
 
 @app.get("/", tags=["Health"])

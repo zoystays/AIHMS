@@ -73,7 +73,7 @@ const HOTEL_PREFETCH_ROUTES = {
 };
 
 export default function HotelLayout() {
-  const { user, hotelAccess, isSuperAdminHotelMode, exitHotelAccess, logout } = useAuth();
+  const { user, hotelAccess, isHotelOwner, isSuperAdminHotelMode, exitHotelAccess, logout } = useAuth();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [exiting, setExiting] = useState(false);
@@ -151,6 +151,16 @@ export default function HotelLayout() {
               </NavLink>
             );
           })}
+          {isHotelOwner && !isSuperAdminHotelMode && (
+            <NavLink
+              to="/hotel/staff-management"
+              onClick={() => setSidebarOpen(false)}
+              className={navClass}
+            >
+              <Users className="w-4 h-4 shrink-0" />
+              <span>Staff Management</span>
+            </NavLink>
+          )}
         </nav>
 
         <div className="p-3.5 border-t border-white/10 space-y-2">
