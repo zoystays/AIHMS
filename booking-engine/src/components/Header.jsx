@@ -9,20 +9,27 @@ const STEPS = [
   { id: 4, label: "4. Confirmation" },
 ];
 
-export default function Header({ currentStep, onStepClick }) {
+export default function Header({ currentStep, onStepClick, hotel }) {
   const [language, setLanguage] = useState("EN");
   const [currency, setCurrency] = useState("INR");
+  const hotelName = hotel?.name || HOTEL_INFO.name;
+  const hotelLocation = hotel ? `${hotel.city}, ${hotel.state}` : "Official Direct Booking";
+  const initials = hotelName
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() || "")
+    .join("") || "HT";
 
   return (
     <header className="site-header">
       <div className="container header-inner">
         <div className="brand">
-          <div className="brand-mark">AG</div>
+          <div className="brand-mark">{initials}</div>
           <div>
-            <div className="brand-name">{HOTEL_INFO.name}</div>
+            <div className="brand-name">{hotelName}</div>
             <div className="brand-sub" style={{ display: "flex", alignItems: "center", gap: 6 }}>
               <MapPin size={12} color="var(--gold)" />
-              <span>Colaba, Mumbai &middot; Official Direct Booking</span>
+              <span>{hotelLocation} &middot; Official Direct Booking</span>
             </div>
           </div>
         </div>

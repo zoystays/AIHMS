@@ -292,7 +292,7 @@ export default function App() {
 
   return (
     <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
-      <Header currentStep={currentStep} onStepClick={setCurrentStep} />
+      <Header currentStep={currentStep} onStepClick={setCurrentStep} hotel={selectedHotel} />
 
       <main className="container" style={{ flex: 1 }}>
         {apiError && (
@@ -383,7 +383,7 @@ export default function App() {
                   </div>
                 )}
 
-                <HeroGallery />
+                <HeroGallery hotel={selectedHotel} />
                 {selectedHotel && (
                   <div style={{ fontSize: "0.86rem", color: "var(--text-muted)", marginTop: 6 }}>
                     Showing live availability for <strong>{selectedHotel.name}</strong> (
