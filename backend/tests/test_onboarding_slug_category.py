@@ -171,6 +171,30 @@ class TestStandalonePublicOnboarding(unittest.TestCase):
             submit_public_onboarding(bad_currency, db=db)
         self.assertEqual(ctx_cur.exception.status_code, 422)
 
+        bad_timezone = OnboardPropertyRequest(
+            hotel_name="Cape Vista Seafront Resort",
+            category="Resort",
+            city="Kanyakumari",
+            country_code="IN",
+            currency="INR",
+            timezone="UTC",
+            rooms=[{"name": "Deluxe", "num_rooms": 5, "max_guests": 2, "rate": 4000}],
+            owner=owner_block,
+        )
+        self.assertEqual(
+            OnboardPropertyRequest(
+                hotel_name="Default TZ Hotel",
+                category="Hotel",
+                city="Chennai",
+                rooms=[{"name": "Standard", "num_rooms": 2, "max_guests": 2, "rate": 2500}],
+                owner=owner_block,
+            ).timezone,
+            "Asia/Kolkata",
+        )
+        with self.assertRaises(HTTPException) as ctx_tz:
+            submit_public_onboarding(bad_timezone, db=db)
+        self.assertEqual(ctx_tz.exception.status_code, 422)
+
 
 if __name__ == "__main__":
     unittest.main()

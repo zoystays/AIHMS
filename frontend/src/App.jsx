@@ -13,6 +13,7 @@ const AdminLayout = lazy(() => import('./components/layout/AdminLayout'));
 const HotelLayout = lazy(() => import('./components/hotel/HotelLayout'));
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 const HotelLoginPage = lazy(() => import('./pages/hotel/HotelLoginPage'));
+const HotelChangePasswordPage = lazy(() => import('./pages/hotel/HotelChangePasswordPage'));
 
 const PublicHotelPage = lazy(() => import('./pages/PublicHotelPage'));
 
@@ -30,7 +31,6 @@ const LogsPage = lazy(() => import('./pages/LogsPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 
 const PlatformLayout = lazy(() => import('./components/platform/PlatformLayout'));
-const PlatformLoginPage = lazy(() => import('./pages/platform/PlatformLoginPage'));
 const PlatformDashboardPage = lazy(() =>
   import('./pages/platform/PlatformDashboardPage').then((m) => ({ default: m.PlatformDashboardPage }))
 );
@@ -49,7 +49,6 @@ const PlatformLogsPage = lazy(() =>
 
 const HotelStaffManagementPage = lazy(() => import('./pages/hotel/HotelStaffManagementPage'));
 const HotelStaffLayout = lazy(() => import('./components/hotel/HotelStaffLayout'));
-const HotelStaffLoginPage = lazy(() => import('./pages/hotel/HotelStaffLoginPage'));
 const HotelStaffDashboardPage = lazy(() =>
   import('./pages/hotel/HotelStaffPortalPages').then((m) => ({ default: m.HotelStaffDashboardPage }))
 );
@@ -132,11 +131,7 @@ export default function App() {
             <Route path="/hotel/onboard" element={<OnboardPropertyPage />} />
             <Route
               path="/hotel/staff/login"
-              element={
-                <HotelStaffAuthProvider>
-                  <HotelStaffLoginPage />
-                </HotelStaffAuthProvider>
-              }
+              element={<Navigate to="/hotel/login" replace />}
             />
             <Route
               element={
@@ -157,6 +152,7 @@ export default function App() {
             </Route>
             <Route path="/hotel/:slug" element={<PublicHotelPage />} />
             <Route element={<HotelProtectedRoute />}>
+              <Route path="/hotel/change-password" element={<HotelChangePasswordPage />} />
               <Route path="/hotel" element={<HotelLayout />}>
                 <Route index element={<Navigate to="/hotel/dashboard" replace />} />
                 <Route path="dashboard" element={<HotelDashboardOverview />} />
@@ -176,11 +172,7 @@ export default function App() {
             {/* Separate Platform Sub-User Routes */}
             <Route
               path="/platform/login"
-              element={
-                <PlatformAuthProvider>
-                  <PlatformLoginPage />
-                </PlatformAuthProvider>
-              }
+              element={<Navigate to="/login" replace />}
             />
             <Route
               element={

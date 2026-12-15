@@ -1,3 +1,4 @@
+
 import base64
 import io
 import json
@@ -550,7 +551,6 @@ class TestAiosellIntegration(unittest.TestCase):
             mock_resp.__enter__.return_value = mock_resp
             mock_open.return_value = mock_resp
 
-            # Works with explicit property external_hotel_id even when global AIOSELL_HOTEL_CODE is empty
             res = aiosell.push_dated_rates_updates(
                 updates_by_date={
                     date(2027, 9, 1): [{"room_code": "executive", "rateplan_code": "executive-s-cp", "rate": 2100}]
@@ -562,7 +562,6 @@ class TestAiosellIntegration(unittest.TestCase):
             sent_body = json.loads(req.data.decode("utf-8"))
             self.assertEqual(sent_body["hotelCode"], "sandbox-pms")
 
-            # Falls back to global AIOSELL_HOTEL_CODE when hotel_code is None
             with patch.object(settings, "aiosell_hotel_code", "global-hotel"):
                 aiosell.push_dated_inventory_updates(
                     updates_by_date={date(2027, 9, 1): [{"room_code": "suite", "available": 2}]},
@@ -611,21 +610,24 @@ class TestAiosellIntegration(unittest.TestCase):
                     ]
                 }
             )
-            req = mock_open.call_args.args[0]
+            req = mock_open.call_args.call_list[-1].args[0] if False else mock_open.call_args.args[0]
             sent = json.loads(req.data.decode("utf-8"))
             rates = sent["updates"][0]["rates"]
             self.assertEqual(rates[0], {"roomCode": "executive", "rate": 2200.0, "rateplanCode": "executive-s-cp"})
             self.assertEqual(rates[1], {"roomCode": "suite", "rate": 3200.0, "rateplanCode": "suite-s-cp"})
             self.assertEqual(rates[2], {"roomCode": "executive", "rate": 1800.0, "rateplanCode": "legacy-s-ep"})
 
-    def test_sandbox_property_guard_blocks_other_properties(self):
+    def test_sandbox_property_guard_allows_only_configured_properties(self):
         with patch.dict(
             "os.environ",
             {"AIOSELL_ALLOWED_PROPERTY_IDS": "101,108"},
-            clear=True,
         ):
-            self.assertIsNone(aiosell.check_sandbox_property_guard(101))
-            self.assertIsNone(aiosell.check_sandbox_property_guard(108))
+            self.assertIsNone(
+                aiosell.check_sandbox_property_guard(101)
+            )
+            self.assertIsNone(
+                aiosell.check_sandbox_property_guard(108)
+            )
 
             blocked = aiosell.check_sandbox_property_guard(107)
 

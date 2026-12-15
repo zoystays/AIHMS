@@ -403,6 +403,18 @@ export const hotelOwnerApi = {
     return request('/auth/hotel-owner/me');
   },
 
+  async resetPasswordWithOld({ identifier, currentPassword, newPassword, confirmNewPassword }) {
+    return request('/auth/hotel-owner/change-password', {
+      method: 'POST',
+      body: JSON.stringify({
+        identifier,
+        current_password: currentPassword,
+        new_password: newPassword,
+        confirm_new_password: confirmNewPassword,
+      }),
+    });
+  },
+
   async getDashboard() {
     return request('/hotel-admin/dashboard');
   },

@@ -32,7 +32,7 @@ export default function HotelStaffLayout() {
 
   const handleLogout = async () => {
     await logout();
-    navigate('/hotel/staff/login', { replace: true });
+    navigate('/hotel/login', { replace: true });
   };
 
   const navClass = ({ isActive }) =>

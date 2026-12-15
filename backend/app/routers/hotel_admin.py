@@ -42,6 +42,11 @@ def _resolve_owner_property(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not have permission to access Hotel Admin resources.",
         )
+    if user.role == "hotel_owner" and bool(getattr(user, "must_change_password", False)):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You must change your temporary password before accessing the Hotel Admin portal.",
+        )
     active_prop_id = get_active_hotel_access_property_id(request, user, session_row)
     prop = resolve_hotel_context(db, user, session_row, property_id, active_property_id=active_prop_id)
     return user, prop

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { BedDouble, Calendar, CheckCircle2, AlertTriangle, Save } from 'lucide-react';
+import { BedDouble, Calendar, CheckCircle2, Save } from 'lucide-react';
 import { adminApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { TableSkeleton } from '../components/common/Skeleton';
@@ -113,12 +113,11 @@ export default function UpdateRoomsPage() {
 
     setSaving(true);
     try {
-      const res = await adminApi.saveRoomsInventory({
+      await adminApi.saveRoomsInventory({
         updates,
       });
       setSaveResult({
-        message: res?.message || 'Availability updated.',
-        aiosell: res?.aiosell_sync || null,
+        message: 'Published',
       });
       await loadInventory(startDate);
     } catch (err) {
@@ -129,10 +128,6 @@ export default function UpdateRoomsPage() {
   };
 
   const dates = grid?.dates || [];
-  const syncWarning =
-    saveResult?.aiosell &&
-    !saveResult.aiosell.pushed &&
-    !saveResult.aiosell.skipped;
 
   return (
     <div className="space-y-5 max-w-[1440px] mx-auto">
@@ -189,18 +184,8 @@ export default function UpdateRoomsPage() {
       )}
 
       {saveResult && (
-        <div
-          className={`rounded-lg border px-4 py-2.5 text-xs font-medium flex items-center gap-2 ${
-            syncWarning
-              ? 'bg-amber-50 border-amber-200 text-amber-800'
-              : 'bg-emerald-50 border-emerald-200 text-emerald-700'
-          }`}
-        >
-          {syncWarning ? (
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-          ) : (
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-          )}
+        <div className="rounded-lg border px-4 py-2.5 text-xs font-medium flex items-center gap-2 bg-emerald-50 border-emerald-200 text-emerald-700">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{saveResult.message}</span>
         </div>
       )}

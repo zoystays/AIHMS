@@ -135,7 +135,6 @@ export default function HotelsPage() {
             <thead>
               <tr className="border-b border-slate-200 bg-[#F8FAFC] text-[11.5px] font-semibold text-slate-500 uppercase tracking-wider">
                 <th className="py-3 px-4">Property</th>
-                <th className="py-3 px-4">External ID</th>
                 <th className="py-3 px-4">Location</th>
                 <th className="py-3 px-4">Room Categories</th>
                 <th className="py-3 px-4">Total Units</th>
@@ -147,13 +146,13 @@ export default function HotelsPage() {
             <tbody className="divide-y divide-slate-100 text-[13px]">
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="p-0">
-                    <TableSkeleton rows={6} cols={8} />
+                  <td colSpan={7} className="p-0">
+                    <TableSkeleton rows={6} cols={7} />
                   </td>
                 </tr>
               ) : hotels.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-10 text-center text-sm text-slate-500">
+                  <td colSpan={7} className="py-10 text-center text-sm text-slate-500">
                     <Building2 className="w-6 h-6 mx-auto text-slate-300 mb-2" />
                     No properties match your filter.
                   </td>
@@ -186,9 +185,6 @@ export default function HotelsPage() {
                             </div>
                           </div>
                         </div>
-                      </td>
-                      <td className="py-3.5 px-4 font-mono text-xs text-slate-600">
-                        {hotel.external_hotel_id || '—'}
                       </td>
                       <td className="py-3.5 px-4 text-slate-600">
                         <span className="inline-flex items-center gap-1.5">

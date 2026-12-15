@@ -126,8 +126,8 @@ export function HotelStaffUpdateRoomsPage() {
 
   const handleSave = async () => {
     const updates = Object.entries(edits).map(([key, available]) => {
-      const [room_id, stay_date] = key.split('|');
-      return { room_id, date: stay_date, available: Number(available) };
+      const [room_type_id, stay_date] = key.split('|');
+      return { room_type_id, stay_date, available_rooms: Number(available) };
     });
     if (updates.length === 0) return;
     setSaving(true);
@@ -136,7 +136,7 @@ export function HotelStaffUpdateRoomsPage() {
     try {
       await hotelStaffApi.saveRoomsInventory({ updates });
       setEdits({});
-      setMessage('Room inventory updated.');
+      setMessage('Published');
       const refreshed = await hotelStaffApi.getRoomsInventory();
       setGrid(refreshed);
     } catch (e) {
@@ -147,7 +147,7 @@ export function HotelStaffUpdateRoomsPage() {
   };
 
   const dates = grid?.dates || [];
-  const rooms = grid?.rooms || [];
+  const rooms = grid?.room_types || [];
 
   return (
     <div className="space-y-4 max-w-[1440px] mx-auto">
@@ -182,9 +182,9 @@ export function HotelStaffUpdateRoomsPage() {
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-500">
               <tr>
                 <th className="py-3 px-4">Room</th>
-                {dates.map((d) => (
-                  <th key={d.iso} className="py-3 px-3 text-center">
-                    {d.label}
+                {dates.map((dateIso) => (
+                  <th key={dateIso} className="py-3 px-3 text-center">
+                    {dateIso}
                   </th>
                 ))}
               </tr>
@@ -193,14 +193,15 @@ export function HotelStaffUpdateRoomsPage() {
               {rooms.map((r) => (
                 <tr key={r.id}>
                   <td className="py-3 px-4 font-semibold text-slate-900">{r.name}</td>
-                  {dates.map((d) => {
-                    const key = `${r.id}|${d.iso}`;
-                    const val = edits[key] ?? r.availability?.[d.iso] ?? 0;
+                  {dates.map((dateIso) => {
+                    const key = `${r.id}|${dateIso}`;
+                    const val = edits[key] ?? grid?.inventory?.[key] ?? 0;
                     return (
-                      <td key={d.iso} className="py-2 px-2 text-center">
+                      <td key={dateIso} className="py-2 px-2 text-center">
                         <input
                           type="number"
                           min={0}
+                          max={r.total_rooms}
                           disabled={!canEdit}
                           value={val}
                           onChange={(e) => setEdits((p) => ({ ...p, [key]: e.target.value }))}
@@ -247,8 +248,8 @@ export function HotelStaffUpdateRatesPage() {
 
   const handlePublish = async () => {
     const updates = Object.entries(edits).map(([key, rate]) => {
-      const [room_id, rate_plan_id, stay_date] = key.split('|');
-      return { room_id, rate_plan_id, date: stay_date, rate: Number(rate) };
+      const [room_type_id, rate_plan_id, stay_date] = key.split('|');
+      return { rate_plan_id, room_type_id, stay_date, rate: Number(rate) };
     });
     if (updates.length === 0) return;
     setSaving(true);
@@ -257,7 +258,7 @@ export function HotelStaffUpdateRatesPage() {
     try {
       await hotelStaffApi.publishRates({ updates });
       setEdits({});
-      setMessage('Rates published.');
+      setMessage('Published');
       const refreshed = await hotelStaffApi.getRates();
       setGrid(refreshed);
     } catch (e) {
@@ -269,8 +270,8 @@ export function HotelStaffUpdateRatesPage() {
 
   const dates = grid?.dates || [];
   const rows = [];
-  for (const room of grid?.rooms || []) {
-    for (const rp of room.rate_plans || []) {
+  for (const room of grid?.room_types || []) {
+    for (const rp of room.rates || []) {
       rows.push({ room, rp });
     }
   }
@@ -308,9 +309,9 @@ export function HotelStaffUpdateRatesPage() {
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-500">
               <tr>
                 <th className="py-3 px-4">Room / Rate Plan</th>
-                {dates.map((d) => (
-                  <th key={d.iso} className="py-3 px-3 text-center">
-                    {d.label}
+                {dates.map((dateIso) => (
+                  <th key={dateIso} className="py-3 px-3 text-center">
+                    {dateIso}
                   </th>
                 ))}
               </tr>
@@ -321,17 +322,18 @@ export function HotelStaffUpdateRatesPage() {
                   <td className="py-3 px-4 font-semibold text-slate-900">
                     {room.name} · {rp.label}
                   </td>
-                  {dates.map((d) => {
-                    const key = `${room.id}|${rp.id}|${d.iso}`;
-                    const val = edits[key] ?? rp.rates?.[d.iso] ?? 0;
+                  {dates.map((dateIso) => {
+                    const editKey = `${room.id}|${rp.id}|${dateIso}`;
+                    const rateKey = `${rp.id}|${dateIso}`;
+                    const val = edits[editKey] ?? grid?.rates?.[rateKey] ?? rp.base ?? 0;
                     return (
-                      <td key={d.iso} className="py-2 px-2 text-center">
+                      <td key={dateIso} className="py-2 px-2 text-center">
                         <input
                           type="number"
                           min={0}
                           disabled={!canPublish}
                           value={val}
-                          onChange={(e) => setEdits((p) => ({ ...p, [key]: e.target.value }))}
+                          onChange={(e) => setEdits((p) => ({ ...p, [editKey]: e.target.value }))}
                           className="w-20 px-2 py-1 text-center rounded border border-slate-200 disabled:bg-slate-50"
                         />
                       </td>

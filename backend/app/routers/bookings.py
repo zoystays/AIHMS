@@ -26,6 +26,7 @@ from app.schemas import (
     LiveBookingOut,
     LiveBookingsListResponse,
 )
+from app.services.pricing import calculate_room_rate_with_extra_adults
 
 OCCUPANCY_TO_GUESTS = {
     "S": 1,
@@ -693,6 +694,17 @@ def create_live_booking(
     rate_map = {row.stay_date: row.rate for row in rate_rows}
 
     nightly_total = sum(rate_map.get(d, rate_plan.base_rate) for d in stay_dates)
+    total_adults = payload.num_adults if payload.num_adults is not None else payload.pax
+    max_guests_total = (getattr(room_type, "max_guests", 0) or 0) * payload.num_rooms
+    if max_guests_total > 0 and (total_adults + payload.num_children) > max_guests_total:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                f"Total guests ({total_adults + payload.num_children}) exceeds allowed "
+                f"capacity ({max_guests_total}) for {payload.num_rooms} room(s)."
+            ),
+        )
+
     if payload.total_rate is not None:
         amount_before_tax = Decimal(str(payload.total_rate)).quantize(Decimal("0.01"))
     elif payload.per_day_rate is not None:
@@ -700,7 +712,26 @@ def create_live_booking(
             Decimal("0.01")
         )
     else:
-        amount_before_tax = Decimal(nightly_total * payload.num_rooms).quantize(Decimal("0.01"))
+        base_amount = Decimal(nightly_total * payload.num_rooms).quantize(Decimal("0.01"))
+        extra_adult_rate = int(getattr(room_type, "extra_adult_rate", 0) or 0)
+        if payload.num_adults is not None and extra_adult_rate > 0:
+            included_per_room = int(getattr(room_type, "included_adults", 2) or 2)
+            if (rate_plan.code or "").lower().endswith("-d"):
+                included_per_room = max(included_per_room, 2)
+            per_room_adults = max(1, (total_adults + payload.num_rooms - 1) // payload.num_rooms)
+            per_night_with_extra = calculate_room_rate_with_extra_adults(
+                base_rate=Decimal("0.00"),
+                total_adults=per_room_adults,
+                included_adults=included_per_room,
+                extra_adult_rate=extra_adult_rate,
+                max_guests=0,
+                num_children=0,
+            )
+            amount_before_tax = (base_amount + (per_night_with_extra * nights * payload.num_rooms)).quantize(
+                Decimal("0.01")
+            )
+        else:
+            amount_before_tax = base_amount
 
     tax = Decimal("0.00")
     amount_after_tax = amount_before_tax + tax

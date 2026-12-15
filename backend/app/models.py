@@ -68,6 +68,9 @@ class RoomType(Base):
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     total_rooms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     total_inventory: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_guests: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
+    included_adults: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
+    extra_adult_rate: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     rack_rate: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
     sort_order: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)
 
@@ -113,6 +116,7 @@ class RatePlan(Base):
     label: Mapped[str | None] = mapped_column(String(120), nullable=True)
     name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     meal_plan: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    meal_inclusions: Mapped[str | None] = mapped_column(Text, nullable=True)
     base_rate: Mapped[int | None] = mapped_column(Integer, nullable=True)
     is_bold: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     sort_order: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)
@@ -390,6 +394,7 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(30), nullable=False, default="staff")
     permissions_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
     account_status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending")
+    must_change_password: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now()
     )

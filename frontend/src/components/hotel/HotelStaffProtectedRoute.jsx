@@ -19,7 +19,7 @@ export default function HotelStaffProtectedRoute() {
   }
 
   if (!isAuthenticated) {
-    return <Navigate to="/hotel/staff/login" replace state={{ from: location }} />;
+    return <Navigate to="/hotel/login" replace state={{ from: location }} />;
   }
 
   return <Outlet />;

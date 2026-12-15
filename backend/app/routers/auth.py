@@ -7,11 +7,20 @@ import secrets
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.config import settings
 from app.database import get_db
-from app.models import AuthSession, PasswordResetToken, Property, User
+from app.models import (
+    AuthSession,
+    HotelSubUser,
+    PasswordResetToken,
+    PlatformSubUser,
+    Property,
+    User,
+)
+from app.routers.hotel_staff_auth import _serialize_hotel_staff
+from app.routers.platform_auth import _serialize_platform_sub_user
 from app.schemas import (
     AdminCreateUserRequest,
     AdminUpdateUserRequest,
@@ -22,10 +31,22 @@ from app.schemas import (
     AuthUserOut,
     ForgotPasswordRequest,
     HotelAccessContextOut,
+    HotelOwnerResetPasswordRequest,
     LoginRequest,
     RegisterRequest,
     ResetPasswordRequest,
     SetupStatusResponse,
+    UnifiedLoginResponse,
+)
+from app.services.sub_users import (
+    HOTEL_STAFF_SESSION_COOKIE_NAME,
+    PLATFORM_SESSION_COOKIE_NAME,
+    compute_hotel_effective_permissions,
+    compute_platform_effective_permissions,
+    create_hotel_staff_session,
+    create_platform_session,
+    record_sub_user_audit,
+    set_scoped_session_cookie,
 )
 from app.security import (
     ALL_PERMISSIONS,
@@ -70,6 +91,7 @@ def _serialize_user(user: User) -> AuthUserOut:
         role=role_val,  # type: ignore[arg-type]
         permissions=get_effective_permissions(user),
         account_status=status_val,  # type: ignore[arg-type]
+        must_change_password=bool(getattr(user, "must_change_password", False)),
         created_at=user.created_at,
     )
 
@@ -252,14 +274,14 @@ def register_user(
     )
 
 
-@router.post("/login", response_model=AuthSessionResponse)
+@router.post("/login", response_model=UnifiedLoginResponse)
 def login(
     payload: LoginRequest,
     request: Request,
     response: Response,
     db: Session = Depends(get_db),
-) -> AuthSessionResponse:
-    """Authenticate email or username + Argon2 password and issue an HttpOnly session cookie."""
+) -> UnifiedLoginResponse:
+    """Authenticate Super Admin / User or Platform Sub-User and issue their scoped HttpOnly session cookie."""
     identifier = payload.identifier.strip().lower()
     check_login_rate_limit(request, identifier)
 
@@ -268,31 +290,98 @@ def login(
             or_(func.lower(User.email) == identifier, func.lower(User.username) == identifier)
         )
     )
-    if user is None or not verify_password(payload.password, user.password_hash):
+    sub_user = db.scalar(
+        select(PlatformSubUser)
+        .options(selectinload(PlatformSubUser.role))
+        .where(
+            or_(
+                func.lower(PlatformSubUser.email) == identifier,
+                func.lower(PlatformSubUser.username) == identifier,
+            )
+        )
+    )
+
+    user_pw_ok = user is not None and verify_password(payload.password, user.password_hash)
+    sub_pw_ok = sub_user is not None and verify_password(payload.password, sub_user.password_hash)
+
+    if user_pw_ok and sub_pw_ok:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Account resolution is ambiguous. Please sign in with your unique email address.",
+        )
+
+    if not user_pw_ok and not sub_pw_ok:
         record_failed_login(request, identifier)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email/username or password.",
         )
 
-    if user.account_status == "pending":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Your account is pending administrator approval.",
+    if user_pw_ok:
+        assert user is not None
+        if user.account_status == "pending":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your account is pending administrator approval.",
+            )
+        if user.account_status != "active":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Your account is {user.account_status}. Contact an administrator.",
+            )
+
+        clear_login_attempts(request, identifier)
+        token, max_age = create_access_session(db, user, remember_me=payload.remember_me)
+        _set_session_cookie(request, response, token, max_age)
+        response.headers["Cache-Control"] = "no-store"
+        role_val = user.role if user.role in ("super_admin", "hotel_owner", "hotel_admin", "staff") else "staff"
+        redirect_to = "/hotel/dashboard" if role_val in ("hotel_owner", "hotel_admin") else "/admin/dashboard"
+        return UnifiedLoginResponse(
+            message="Login successful.",
+            account_type=role_val,  # type: ignore[arg-type]
+            redirect_to=redirect_to,
+            user=_serialize_user(user),
         )
-    if user.account_status != "active":
+
+    assert sub_user is not None
+    if sub_user.account_status != "active":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Your account is {user.account_status}. Contact an administrator.",
+            detail=(
+                "Your account is pending administrator approval."
+                if sub_user.account_status == "pending"
+                else f"Your account is {sub_user.account_status}. Contact an administrator."
+            ),
+        )
+    if sub_user.role is None or not sub_user.role.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your assigned platform role is inactive.",
         )
 
     clear_login_attempts(request, identifier)
-    token, max_age = create_access_session(db, user, remember_me=payload.remember_me)
-    _set_session_cookie(request, response, token, max_age)
+    token, max_age = create_platform_session(db, sub_user, remember_me=payload.remember_me)
+    set_scoped_session_cookie(response, request, PLATFORM_SESSION_COOKIE_NAME, token, max_age)
+    perms = compute_platform_effective_permissions(db, sub_user.id, sub_user.role_id)
+
+    record_sub_user_audit(
+        db,
+        system_scope="platform",
+        actor_type="platform_sub_user",
+        actor_id=sub_user.id,
+        actor_identifier=sub_user.email,
+        action="platform_sub_user.login",
+        target_type="platform_sub_user",
+        target_id=sub_user.id,
+        request=request,
+    )
+    db.commit()
     response.headers["Cache-Control"] = "no-store"
-    return AuthSessionResponse(
-        message="Login successful.",
-        user=_serialize_user(user),
+    return UnifiedLoginResponse(
+        message="Signed in to Platform Sub-User portal.",
+        account_type="platform_sub_user",
+        redirect_to="/platform/dashboard",
+        platform_user=_serialize_platform_sub_user(sub_user, sub_user.role, perms),
     )
 
 
@@ -334,14 +423,14 @@ def get_me(
     )
 
 
-@router.post("/hotel-owner/login", response_model=AuthSessionResponse)
+@router.post("/hotel-owner/login", response_model=UnifiedLoginResponse)
 def hotel_owner_login(
     payload: LoginRequest,
     request: Request,
     response: Response,
     db: Session = Depends(get_db),
-) -> AuthSessionResponse:
-    """Authenticate strictly for active hotel_owner accounts."""
+) -> UnifiedLoginResponse:
+    """Authenticate active Hotel Owner or Hotel Staff accounts and issue their scoped HttpOnly session cookie."""
     identifier = payload.identifier.strip().lower()
     check_login_rate_limit(request, identifier)
 
@@ -350,32 +439,110 @@ def hotel_owner_login(
             or_(func.lower(User.email) == identifier, func.lower(User.username) == identifier)
         )
     )
-    if user is None or not verify_password(payload.password, user.password_hash):
+    staff_user = db.scalar(
+        select(HotelSubUser)
+        .options(selectinload(HotelSubUser.role))
+        .where(
+            or_(
+                func.lower(HotelSubUser.email) == identifier,
+                func.lower(HotelSubUser.username) == identifier,
+            )
+        )
+    )
+
+    user_pw_ok = user is not None and verify_password(payload.password, user.password_hash)
+    staff_pw_ok = staff_user is not None and verify_password(payload.password, staff_user.password_hash)
+
+    if user_pw_ok and staff_pw_ok:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Account resolution is ambiguous. Please sign in with your unique email address.",
+        )
+
+    if not user_pw_ok and not staff_pw_ok:
         record_failed_login(request, identifier)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password.",
+            detail="Invalid email/username or password.",
         )
 
-    if user.account_status != "active":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Your account is {user.account_status}. Contact an administrator.",
+    if user_pw_ok:
+        assert user is not None
+        if user.account_status != "active":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Your account is {user.account_status}. Contact an administrator.",
+            )
+
+        if user.role != "hotel_owner":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied. Only Hotel Owner or Hotel Staff accounts can sign in here.",
+            )
+
+        clear_login_attempts(request, identifier)
+        token, max_age = create_access_session(db, user, remember_me=payload.remember_me)
+        _set_session_cookie(request, response, token, max_age)
+        response.headers["Cache-Control"] = "no-store"
+        redirect_to = (
+            "/hotel/change-password"
+            if bool(getattr(user, "must_change_password", False))
+            else "/hotel/dashboard"
+        )
+        return UnifiedLoginResponse(
+            message="Hotel Owner login successful.",
+            account_type="hotel_owner",
+            redirect_to=redirect_to,
+            user=_serialize_user(user),
         )
 
-    if user.role != "hotel_owner":
+    assert staff_user is not None
+    if staff_user.account_status != "active":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access denied. Only Hotel Owner accounts can sign in here.",
+            detail=(
+                "Your Hotel Staff account is pending Hotel Owner activation."
+                if staff_user.account_status == "pending"
+                else f"Your account is {staff_user.account_status}. Contact an administrator."
+            ),
+        )
+    if staff_user.role is None or not staff_user.role.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your assigned hotel role is inactive.",
+        )
+
+    prop = db.get(Property, staff_user.property_id)
+    if prop is None or staff_user.role.property_id != prop.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Assigned property is unavailable.",
         )
 
     clear_login_attempts(request, identifier)
-    token, max_age = create_access_session(db, user, remember_me=payload.remember_me)
-    _set_session_cookie(request, response, token, max_age)
+    token, max_age = create_hotel_staff_session(db, staff_user, remember_me=payload.remember_me)
+    set_scoped_session_cookie(response, request, HOTEL_STAFF_SESSION_COOKIE_NAME, token, max_age)
+    perms = compute_hotel_effective_permissions(db, staff_user.id, staff_user.role_id)
+
+    record_sub_user_audit(
+        db,
+        system_scope="hotel",
+        property_id=prop.id,
+        actor_type="hotel_sub_user",
+        actor_id=staff_user.id,
+        actor_identifier=staff_user.email,
+        action="hotel_sub_user.login",
+        target_type="hotel_sub_user",
+        target_id=staff_user.id,
+        request=request,
+    )
+    db.commit()
     response.headers["Cache-Control"] = "no-store"
-    return AuthSessionResponse(
-        message="Hotel Owner login successful.",
-        user=_serialize_user(user),
+    return UnifiedLoginResponse(
+        message="Signed in to Hotel Staff portal.",
+        account_type="hotel_sub_user",
+        redirect_to="/hotel/staff/dashboard",
+        hotel_staff_user=_serialize_hotel_staff(staff_user, staff_user.role, prop, perms),
     )
 
 
@@ -528,11 +695,17 @@ def auth_change_password(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Current password is incorrect.",
         )
+    if payload.new_password == payload.current_password:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="New password must be different from your current password.",
+        )
     pw_err = validate_password_strength(payload.new_password)
     if pw_err:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=pw_err)
 
     user.password_hash = hash_password(payload.new_password)
+    user.must_change_password = False
     current_token = extract_token_from_request(request)
     current_jti = None
     if current_token:
@@ -557,6 +730,69 @@ def auth_change_password(
 
     db.commit()
     return AuthMessageResponse(message="Password successfully changed.")
+
+
+@router.post("/hotel-owner/change-password", response_model=AuthMessageResponse)
+def hotel_owner_reset_password_with_old(
+    payload: HotelOwnerResetPasswordRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> AuthMessageResponse:
+    """Verify Hotel Owner old password, enforce policy, update Argon2 hash, and revoke sessions."""
+    identifier = payload.identifier.strip().lower()
+    check_login_rate_limit(request, identifier)
+
+    user = db.scalar(
+        select(User).where(
+            or_(func.lower(User.email) == identifier, func.lower(User.username) == identifier)
+        )
+    )
+    if (
+        user is None
+        or user.role != "hotel_owner"
+        or not verify_password(payload.current_password, user.password_hash)
+    ):
+        record_failed_login(request, identifier)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email/username or current password.",
+        )
+    if user.account_status != "active":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Your account is {user.account_status}. Contact an administrator.",
+        )
+    if payload.new_password != payload.confirm_new_password:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="New password and confirm password do not match.",
+        )
+    if payload.new_password == payload.current_password:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="New password must be different from your current password.",
+        )
+    pw_err = validate_password_strength(payload.new_password)
+    if pw_err:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=pw_err)
+
+    clear_login_attempts(request, identifier)
+    user.password_hash = hash_password(payload.new_password)
+    user.must_change_password = False
+
+    now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+    for sess in db.scalars(
+        select(AuthSession).where(
+            AuthSession.user_id == user.id,
+            AuthSession.revoked_at.is_(None),
+        )
+    ):
+        sess.revoked_at = now_naive
+
+    db.commit()
+    return AuthMessageResponse(
+        message="Password changed successfully. Please sign in with your new password."
+    )
 
 
 @router.get("/users", response_model=AdminUsersListResponse)

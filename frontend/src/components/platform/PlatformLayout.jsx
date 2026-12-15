@@ -30,7 +30,7 @@ export default function PlatformLayout() {
 
   const handleLogout = async () => {
     await logout();
-    navigate('/platform/login', { replace: true });
+    navigate('/login', { replace: true });
   };
 
   const navClass = ({ isActive }) =>

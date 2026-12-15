@@ -19,7 +19,7 @@ export default function PlatformProtectedRoute() {
   }
 
   if (!isAuthenticated) {
-    return <Navigate to="/platform/login" replace state={{ from: location }} />;
+    return <Navigate to="/login" replace state={{ from: location }} />;
   }
 
   return <Outlet />;

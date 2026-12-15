@@ -31,28 +31,31 @@ function formatSlugFromName(name) {
     .slice(0, 48);
 }
 
-const TIMEZONES = [
-  'Asia/Kolkata',
-  'UTC',
-  'Asia/Dubai',
-  'Asia/Singapore',
-  'Europe/London',
-  'America/New_York',
+const RATE_TYPES = [
+  { code: 'EP', name: 'European Plan', description: 'Rooms Only' },
+  { code: 'CP', name: 'Continental Plan', description: 'Bed & Breakfast' },
+  { code: 'MAP', name: 'Modified American Plan', description: 'Breakfast + One Main Meal' },
+  { code: 'AP', name: 'American Plan', description: 'Breakfast + Lunch + Dinner' },
+  { code: 'AI', name: 'All Inclusive', description: 'All Meals + Included Beverages/Services' },
+  { code: 'UAI', name: 'Ultra All Inclusive', description: 'All Meals + Premium Beverages/Additional Services' },
+  { code: 'BBP', name: 'Bed & Breakfast Plus', description: 'Breakfast + Selected Additional Benefits' },
+  { code: 'DP', name: 'Dinner Plan', description: 'Room + Dinner' },
 ];
 
-const RATE_TYPES = [
-  'Rooms Only (EP)',
-  'Bed & Breakfast (CP)',
-  'Half Board (MAP)',
-  'Full Board (AP)',
-];
+const DEFAULT_TEMP_PASSWORD = 'Admin2123';
 
 const createEmptyRoom = () => ({
   name: '',
   num_rooms: '',
   max_guests: '',
-  rate_type: 'Rooms Only (EP)',
-  rate: '',
+  included_adults: '',
+  rate_plans: [
+    {
+      rate_type_code: 'EP',
+      rate: '',
+      meal_inclusions: 'Rooms Only',
+    },
+  ],
   extra_adult_rate: '',
   room_numbers: '',
 });
@@ -87,11 +90,10 @@ export default function OnboardPropertyPage() {
     full_name: '',
     email: '',
     phone_number: '',
-    password: '',
-    confirm_password: '',
+    password: DEFAULT_TEMP_PASSWORD,
+    confirm_password: DEFAULT_TEMP_PASSWORD,
   });
   const [showOwnerPassword, setShowOwnerPassword] = useState(false);
-  const [showOwnerConfirm, setShowOwnerConfirm] = useState(false);
 
   useEffect(() => {
     const trimmed = debouncedHotelName.trim();
@@ -125,6 +127,50 @@ export default function OnboardPropertyPage() {
   const updateRoom = (index, key, value) => {
     setRooms((prev) =>
       prev.map((row, idx) => (idx === index ? { ...row, [key]: value } : row))
+    );
+  };
+
+  const toggleRoomRateType = (roomIndex, rateTypeItem) => {
+    setRooms((prev) =>
+      prev.map((row, idx) => {
+        if (idx !== roomIndex) return row;
+        const exists = (row.rate_plans || []).some(
+          (rp) => rp.rate_type_code === rateTypeItem.code
+        );
+        if (exists) {
+          return {
+            ...row,
+            rate_plans: row.rate_plans.filter(
+              (rp) => rp.rate_type_code !== rateTypeItem.code
+            ),
+          };
+        }
+        return {
+          ...row,
+          rate_plans: [
+            ...(row.rate_plans || []),
+            {
+              rate_type_code: rateTypeItem.code,
+              rate: '',
+              meal_inclusions: rateTypeItem.description,
+            },
+          ],
+        };
+      })
+    );
+  };
+
+  const updateRoomRatePlan = (roomIndex, code, field, value) => {
+    setRooms((prev) =>
+      prev.map((row, idx) => {
+        if (idx !== roomIndex) return row;
+        return {
+          ...row,
+          rate_plans: (row.rate_plans || []).map((rp) =>
+            rp.rate_type_code === code ? { ...rp, [field]: value } : rp
+          ),
+        };
+      })
     );
   };
 
@@ -175,9 +221,21 @@ export default function OnboardPropertyPage() {
       if (!Number.isInteger(maxGuests) || maxGuests < 1 || maxGuests > 20) {
         return `${rowLabel}: Max Guests must be a whole number between 1 and 20.`;
       }
-      const rate = Number(r.rate);
-      if (r.rate === '' || Number.isNaN(rate) || rate < 0) {
-        return `${rowLabel}: Rate must be 0 or greater.`;
+      if (r.included_adults !== '') {
+        const inc = Number(r.included_adults);
+        if (!Number.isInteger(inc) || inc < 1 || inc > maxGuests) {
+          return `${rowLabel}: Included Adults must be between 1 and ${maxGuests}.`;
+        }
+      }
+      const selectedPlans = r.rate_plans || [];
+      if (selectedPlans.length === 0) {
+        return `${rowLabel}: Select at least one Rate Type.`;
+      }
+      for (const rp of selectedPlans) {
+        const rateNum = Number(rp.rate);
+        if (rp.rate === '' || Number.isNaN(rateNum) || rateNum < 0) {
+          return `${rowLabel} (${rp.rate_type_code}): Rate must be 0 or greater.`;
+        }
       }
       if (r.extra_adult_rate !== '') {
         const extra = Number(r.extra_adult_rate);
@@ -193,16 +251,18 @@ export default function OnboardPropertyPage() {
     if (!owner.phone_number.trim() || !/^[+\d\s()-]{7,20}$/.test(owner.phone_number.trim())) {
       return 'A valid Owner Phone Number is required.';
     }
-    if (owner.password.length < 8) {
-      return 'Owner Password must be at least 8 characters long.';
-    }
-    if (
-      !/[A-Z]/.test(owner.password) ||
-      !/[a-z]/.test(owner.password) ||
-      !/\d/.test(owner.password) ||
-      !/[^A-Za-z0-9]/.test(owner.password)
-    ) {
-      return 'Owner Password must include uppercase, lowercase, digit, and special character.';
+    if (owner.password !== DEFAULT_TEMP_PASSWORD) {
+      if (owner.password.length < 8) {
+        return 'Owner Password must be at least 8 characters long.';
+      }
+      if (
+        !/[A-Z]/.test(owner.password) ||
+        !/[a-z]/.test(owner.password) ||
+        !/\d/.test(owner.password) ||
+        !/[^A-Za-z0-9]/.test(owner.password)
+      ) {
+        return 'Owner Password must include uppercase, lowercase, digit, and special character.';
+      }
     }
     if (owner.password !== owner.confirm_password) {
       return 'Owner Password and Confirm Password do not match.';
@@ -233,21 +293,33 @@ export default function OnboardPropertyPage() {
         city: property.city.trim(),
         state: property.state.trim(),
         currency: 'INR',
-        timezone: property.timezone,
+        timezone: 'Asia/Kolkata',
         mobile: property.mobile.trim(),
         email: property.email.trim(),
         pin_code: property.pin_code.trim(),
         website: property.website.trim(),
-        rooms: rooms.map((r) => ({
-          name: r.name.trim(),
-          num_rooms: Number(r.num_rooms),
-          max_guests: Number(r.max_guests),
-          rate_type: r.rate_type,
-          rate: Math.round(Number(r.rate)),
-          extra_adult_rate:
-            r.extra_adult_rate === '' ? 0 : Math.round(Number(r.extra_adult_rate)),
-          room_numbers: r.room_numbers.trim(),
-        })),
+        rooms: rooms.map((r) => {
+          const maxG = Number(r.max_guests);
+          const incAdults =
+            r.included_adults === '' ? Math.min(2, maxG) : Number(r.included_adults);
+          const plans = (r.rate_plans || []).map((rp) => ({
+            rate_type_code: rp.rate_type_code,
+            rate: Math.round(Number(rp.rate)),
+            meal_inclusions: (rp.meal_inclusions || '').trim(),
+          }));
+          return {
+            name: r.name.trim(),
+            num_rooms: Number(r.num_rooms),
+            max_guests: maxG,
+            included_adults: incAdults,
+            rate_type: plans[0]?.rate_type_code || 'EP',
+            rate: plans[0]?.rate || 0,
+            rate_plans: plans,
+            extra_adult_rate:
+              r.extra_adult_rate === '' ? 0 : Math.round(Number(r.extra_adult_rate)),
+            room_numbers: r.room_numbers.trim(),
+          };
+        }),
         owner: {
           full_name: owner.full_name.trim(),
           email: owner.email.trim().toLowerCase(),
@@ -490,18 +562,15 @@ export default function OnboardPropertyPage() {
               </div>
 
               <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3">
-                <label className={labelCls}>Timezones :</label>
-                <select
-                  value={property.timezone}
-                  onChange={(e) => updateField('timezone', e.target.value)}
-                  className={inputCls}
-                >
-                  {TIMEZONES.map((tz) => (
-                    <option key={tz} value={tz}>
-                      {tz}
-                    </option>
-                  ))}
-                </select>
+                <label className={labelCls}>Timezone :</label>
+                <input
+                  type="text"
+                  value="Asia/Kolkata"
+                  readOnly
+                  disabled
+                  aria-label="Timezone"
+                  className={`${inputCls} bg-slate-100 text-slate-700 cursor-not-allowed`}
+                />
               </div>
 
               <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3">
@@ -529,36 +598,53 @@ export default function OnboardPropertyPage() {
 
         {/* Room Details Section */}
         <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-          <div className="px-5 py-3.5 bg-[#F4F6F9] border-b border-slate-200">
-            <h2 className="text-[14px] font-bold text-slate-800">Room Details</h2>
+          <div className="px-5 py-3.5 bg-[#F4F6F9] border-b border-slate-200 flex items-center justify-between">
+            <h2 className="text-[14px] font-bold text-slate-800">Room Details &amp; Rate Plans</h2>
+            <button
+              type="button"
+              onClick={addRoomRow}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#00A859] hover:bg-[#008F4C] text-white text-xs font-semibold cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Room Category</span>
+            </button>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse min-w-[920px]">
-              <thead>
-                <tr className="bg-[#EEF1F5] border-b border-slate-200 text-[12px] font-semibold text-slate-700">
-                  <th className="py-3 px-3">
-                    Name <span className="text-red-500">*</span>
-                  </th>
-                  <th className="py-3 px-3 w-28">
-                    No of Rooms <span className="text-red-500">*</span>
-                  </th>
-                  <th className="py-3 px-3 w-40">
-                    Max Guests (per room) <span className="text-red-500">*</span>
-                  </th>
-                  <th className="py-3 px-3 w-52">Rate Type (Meal Plan)</th>
-                  <th className="py-3 px-3 w-28">
-                    Rate <span className="text-red-500">*</span>
-                  </th>
-                  <th className="py-3 px-3 w-32">Extra Adult Rate</th>
-                  <th className="py-3 px-3 w-36">Room Numbers</th>
-                  <th className="py-3 px-3 w-24 text-center">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {rooms.map((row, idx) => (
-                  <tr key={idx} className="bg-white">
-                    <td className="p-2.5">
+          <div className="divide-y divide-slate-200">
+            {rooms.map((row, idx) => {
+              const maxG = Number(row.max_guests) || 0;
+              const incAdults =
+                row.included_adults === '' ? Math.min(2, maxG || 2) : Number(row.included_adults);
+              const extraRate = Number(row.extra_adult_rate) || 0;
+              const primaryRate = Number(row.rate_plans?.[0]?.rate);
+              const sampleFinal =
+                !Number.isNaN(primaryRate) && maxG > incAdults && extraRate > 0
+                  ? primaryRate + Math.max(0, maxG - incAdults) * extraRate
+                  : null;
+
+              return (
+                <div key={idx} className="p-5 space-y-4 bg-white">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-700 uppercase tracking-wide">
+                      Room Category #{idx + 1}
+                    </span>
+                    {rooms.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => removeRoomRow(idx)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 text-xs font-medium cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Remove</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+                    <div className="lg:col-span-2">
+                      <label className="block text-[11.5px] font-semibold text-slate-600 mb-1">
+                        Room Name <span className="text-red-500">*</span>
+                      </label>
                       <input
                         type="text"
                         required
@@ -567,8 +653,11 @@ export default function OnboardPropertyPage() {
                         placeholder="e.g. Deluxe"
                         className={inputCls}
                       />
-                    </td>
-                    <td className="p-2.5">
+                    </div>
+                    <div>
+                      <label className="block text-[11.5px] font-semibold text-slate-600 mb-1">
+                        No of Rooms <span className="text-red-500">*</span>
+                      </label>
                       <input
                         type="number"
                         required
@@ -579,8 +668,11 @@ export default function OnboardPropertyPage() {
                         placeholder="e.g. 5"
                         className={inputCls}
                       />
-                    </td>
-                    <td className="p-2.5">
+                    </div>
+                    <div>
+                      <label className="block text-[11.5px] font-semibold text-slate-600 mb-1">
+                        Max Guests <span className="text-red-500">*</span>
+                      </label>
                       <input
                         type="number"
                         required
@@ -588,45 +680,44 @@ export default function OnboardPropertyPage() {
                         max={20}
                         value={row.max_guests}
                         onChange={(e) => updateRoom(idx, 'max_guests', e.target.value)}
-                        placeholder="e.g. 2"
+                        placeholder="e.g. 3"
                         className={inputCls}
                       />
-                    </td>
-                    <td className="p-2.5">
-                      <select
-                        value={row.rate_type}
-                        onChange={(e) => updateRoom(idx, 'rate_type', e.target.value)}
-                        className={inputCls}
-                      >
-                        {RATE_TYPES.map((rt) => (
-                          <option key={rt} value={rt}>
-                            {rt}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td className="p-2.5">
+                    </div>
+                    <div>
+                      <label className="block text-[11.5px] font-semibold text-slate-600 mb-1">
+                        Included Adults
+                      </label>
                       <input
                         type="number"
-                        required
-                        min={0}
-                        value={row.rate}
-                        onChange={(e) => updateRoom(idx, 'rate', e.target.value)}
-                        placeholder="e.g. 1500"
+                        min={1}
+                        max={maxG || 20}
+                        value={row.included_adults}
+                        onChange={(e) => updateRoom(idx, 'included_adults', e.target.value)}
+                        placeholder={maxG ? String(Math.min(2, maxG)) : '2'}
                         className={inputCls}
                       />
-                    </td>
-                    <td className="p-2.5">
+                    </div>
+                    <div>
+                      <label className="block text-[11.5px] font-semibold text-slate-600 mb-1">
+                        Extra Adult Rate (₹)
+                      </label>
                       <input
                         type="number"
                         min={0}
                         value={row.extra_adult_rate}
                         onChange={(e) => updateRoom(idx, 'extra_adult_rate', e.target.value)}
-                        placeholder="e.g. 500"
+                        placeholder="e.g. 1000"
                         className={inputCls}
                       />
-                    </td>
-                    <td className="p-2.5">
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 items-center">
+                    <div>
+                      <label className="block text-[11.5px] font-semibold text-slate-600 mb-1">
+                        Room Numbers (optional)
+                      </label>
                       <input
                         type="text"
                         value={row.room_numbers}
@@ -634,35 +725,100 @@ export default function OnboardPropertyPage() {
                         placeholder="e.g. 101-105"
                         className={inputCls}
                       />
-                    </td>
-                    <td className="p-2.5">
-                      <div className="flex items-center justify-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={addRoomRow}
-                          title="Add room row"
-                          aria-label="Add room row"
-                          className="w-9 h-9 rounded-md bg-[#00A859] hover:bg-[#008F4C] text-white flex items-center justify-center shadow-2xs transition-colors cursor-pointer"
-                        >
-                          <Plus className="w-4 h-4 stroke-[2.5]" />
-                        </button>
-                        {rooms.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => removeRoomRow(idx)}
-                            title="Remove room row"
-                            aria-label="Remove room row"
-                            className="w-9 h-9 rounded-md bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 flex items-center justify-center transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
+                    </div>
+                    {sampleFinal !== null && (
+                      <div className="lg:col-span-2 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-md px-3 py-2">
+                        Capacity preview ({row.rate_plans?.[0]?.rate_type_code}): Base ₹
+                        {primaryRate.toLocaleString('en-IN')} ({incAdults} included adults) +{' '}
+                        {maxG - incAdults} extra adult(s) × ₹{extraRate.toLocaleString('en-IN')} ={' '}
+                        <span className="font-bold text-slate-900">
+                          ₹{sampleFinal.toLocaleString('en-IN')}
+                        </span>{' '}
+                        for {maxG} adults
                       </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    )}
+                  </div>
+
+                  {/* Multi-select 8 Rate Types */}
+                  <div className="space-y-2">
+                    <div className="text-[12px] font-semibold text-slate-700">
+                      Select Rate Types <span className="text-red-500">*</span> (at least 1 required)
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      {RATE_TYPES.map((rt) => {
+                        const selected = (row.rate_plans || []).find(
+                          (rp) => rp.rate_type_code === rt.code
+                        );
+                        return (
+                          <div
+                            key={rt.code}
+                            className={`rounded-lg border p-3 transition-colors ${
+                              selected
+                                ? 'border-[#0E63C6] bg-[#F4F8FF]'
+                                : 'border-slate-200 bg-white'
+                            }`}
+                          >
+                            <label className="flex items-start gap-2.5 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(selected)}
+                                onChange={() => toggleRoomRateType(idx, rt)}
+                                className="mt-0.5 w-4 h-4 rounded border-slate-300 text-[#0E63C6]"
+                              />
+                              <div className="flex-1 min-w-0">
+                                <div className="text-xs font-bold text-slate-900">
+                                  {rt.code} — {rt.name}
+                                </div>
+                                <div className="text-[11px] text-slate-500">{rt.description}</div>
+                              </div>
+                            </label>
+                            {selected && (
+                              <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                <div>
+                                  <label className="block text-[10.5px] font-semibold text-slate-600 mb-0.5">
+                                    Rate (₹) <span className="text-red-500">*</span>
+                                  </label>
+                                  <input
+                                    type="number"
+                                    required
+                                    min={0}
+                                    value={selected.rate}
+                                    onChange={(e) =>
+                                      updateRoomRatePlan(idx, rt.code, 'rate', e.target.value)
+                                    }
+                                    placeholder="e.g. 3000"
+                                    className="w-full h-8 px-2.5 text-xs bg-white border border-slate-300 rounded"
+                                  />
+                                </div>
+                                <div className="sm:col-span-2">
+                                  <label className="block text-[10.5px] font-semibold text-slate-600 mb-0.5">
+                                    Hotel Meal Inclusions / Benefits
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={selected.meal_inclusions}
+                                    onChange={(e) =>
+                                      updateRoomRatePlan(
+                                        idx,
+                                        rt.code,
+                                        'meal_inclusions',
+                                        e.target.value
+                                      )
+                                    }
+                                    placeholder={rt.description}
+                                    className="w-full h-8 px-2.5 text-xs bg-white border border-slate-300 rounded"
+                                  />
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
 
@@ -720,19 +876,18 @@ export default function OnboardPropertyPage() {
 
             <div className="hidden lg:block" />
 
-            <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 lg:col-span-2">
               <label className={labelCls}>
-                Password <span className="text-red-500">*</span> :
+                Temporary Password <span className="text-red-500">*</span> :
               </label>
               <div className="relative w-full">
                 <input
                   type={showOwnerPassword ? 'text' : 'password'}
                   required
-                  value={owner.password}
-                  onChange={(e) => setOwner((p) => ({ ...p, password: e.target.value }))}
-                  placeholder="Min 8 chars, upper, lower, digit, symbol"
-                  autoComplete="new-password"
-                  className={`${inputCls} pr-10`}
+                  readOnly
+                  value={DEFAULT_TEMP_PASSWORD}
+                  aria-label="Temporary Password"
+                  className={`${inputCls} bg-slate-50 font-mono pr-10 cursor-not-allowed`}
                 />
                 <button
                   type="button"
@@ -741,31 +896,6 @@ export default function OnboardPropertyPage() {
                   aria-label="Toggle owner password visibility"
                 >
                   {showOwnerPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-            </div>
-
-            <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3">
-              <label className={labelCls}>
-                Confirm Password <span className="text-red-500">*</span> :
-              </label>
-              <div className="relative w-full">
-                <input
-                  type={showOwnerConfirm ? 'text' : 'password'}
-                  required
-                  value={owner.confirm_password}
-                  onChange={(e) => setOwner((p) => ({ ...p, confirm_password: e.target.value }))}
-                  placeholder="Re-enter password"
-                  autoComplete="new-password"
-                  className={`${inputCls} pr-10`}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowOwnerConfirm((v) => !v)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                  aria-label="Toggle confirm password visibility"
-                >
-                  {showOwnerConfirm ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
             </div>

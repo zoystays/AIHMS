@@ -3,11 +3,11 @@
 from datetime import date
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import HotelRole, HotelSubUser, Property, User
+from app.models import AuthSession, HotelRole, HotelSubUser, Property, User
 from app.routers import hotel_admin as ha_router
 from app.routers import rates as rates_router
 from app.routers import rooms as rooms_router
@@ -32,9 +32,18 @@ def _shadow_owner_ctx(sub_user: HotelSubUser, prop: Property, requested_property
         phone_number=sub_user.phone_number,
         password_hash="",
         role="hotel_admin",
+        permissions_json=["update_rooms", "update_rates"],
         account_status="active",
     )
     return shadow_user, prop
+
+
+def _shadow_session_ctx(
+    sub_user: HotelSubUser, prop: Property, requested_property_id: int | None
+) -> tuple[tuple[User, AuthSession], Property]:
+    shadow_user, scoped_prop = _shadow_owner_ctx(sub_user, prop, requested_property_id)
+    shadow_session = AuthSession(id=0, user_id=sub_user.id, jti=f"staff:{sub_user.id}")
+    return (shadow_user, shadow_session), scoped_prop
 
 
 @router.get("/dashboard")
@@ -75,12 +84,13 @@ def staff_rooms(
 ) -> dict[str, Any]:
     sub_user, _role, prop, _perms = ctx
     return ha_router.owner_rooms(
-        property_id=property_id, ctx=_shadow_owner_ctx(sub_user, prop, property_id), db=db
+        ctx=_shadow_owner_ctx(sub_user, prop, property_id), db=db
     )
 
 
 @router.get("/rooms/inventory")
 def staff_get_rooms_inventory(
+    request: Request,
     start_date: date | None = Query(default=None),
     days: int = Query(default=7, ge=1, le=31),
     property_id: int | None = Query(default=None),
@@ -90,19 +100,20 @@ def staff_get_rooms_inventory(
     db: Session = Depends(get_db),
 ) -> Any:
     sub_user, _role, prop, _perms = ctx
-    shadow_user, scoped_prop = _shadow_owner_ctx(sub_user, prop, property_id)
+    session_ctx, scoped_prop = _shadow_session_ctx(sub_user, prop, property_id)
     return rooms_router.get_rooms_inventory(
-        start_date=start_date,
+        request=request,
+        start_date=start_date or date.today(),
         days=days,
         property_id=scoped_prop.id,
-        prop=scoped_prop,
-        _user=shadow_user,
+        session_ctx=session_ctx,
         db=db,
     )
 
 
 @router.put("/rooms/inventory")
 def staff_save_rooms_inventory(
+    request: Request,
     payload: SaveRoomsInventoryRequest,
     property_id: int | None = Query(default=None),
     ctx: tuple[HotelSubUser, HotelRole, Property, list[str]] = Depends(
@@ -111,18 +122,20 @@ def staff_save_rooms_inventory(
     db: Session = Depends(get_db),
 ) -> Any:
     sub_user, _role, prop, _perms = ctx
-    shadow_user, scoped_prop = _shadow_owner_ctx(sub_user, prop, property_id)
+    effective_prop_id = property_id if property_id is not None else payload.property_id
+    session_ctx, scoped_prop = _shadow_session_ctx(sub_user, prop, effective_prop_id)
+    payload.property_id = scoped_prop.id
     return rooms_router.save_rooms_inventory(
         payload=payload,
-        property_id=scoped_prop.id,
-        prop=scoped_prop,
-        _user=shadow_user,
+        request=request,
+        session_ctx=session_ctx,
         db=db,
     )
 
 
 @router.get("/rates")
 def staff_get_rates(
+    request: Request,
     start_date: date | None = Query(default=None),
     days: int = Query(default=7, ge=1, le=31),
     property_id: int | None = Query(default=None),
@@ -132,19 +145,20 @@ def staff_get_rates(
     db: Session = Depends(get_db),
 ) -> Any:
     sub_user, _role, prop, _perms = ctx
-    shadow_user, scoped_prop = _shadow_owner_ctx(sub_user, prop, property_id)
+    session_ctx, scoped_prop = _shadow_session_ctx(sub_user, prop, property_id)
     return rates_router.get_rates_grid(
-        start_date=start_date,
+        request=request,
+        start_date=start_date or date.today(),
         days=days,
         property_id=scoped_prop.id,
-        prop=scoped_prop,
-        _user=shadow_user,
+        session_ctx=session_ctx,
         db=db,
     )
 
 
 @router.put("/rates/publish")
 def staff_publish_rates(
+    request: Request,
     payload: PublishRatesRequest,
     property_id: int | None = Query(default=None),
     ctx: tuple[HotelSubUser, HotelRole, Property, list[str]] = Depends(
@@ -153,12 +167,13 @@ def staff_publish_rates(
     db: Session = Depends(get_db),
 ) -> Any:
     sub_user, _role, prop, _perms = ctx
-    shadow_user, scoped_prop = _shadow_owner_ctx(sub_user, prop, property_id)
+    effective_prop_id = property_id if property_id is not None else payload.property_id
+    session_ctx, scoped_prop = _shadow_session_ctx(sub_user, prop, effective_prop_id)
+    payload.property_id = scoped_prop.id
     return rates_router.publish_rates(
         payload=payload,
-        property_id=scoped_prop.id,
-        prop=scoped_prop,
-        _user=shadow_user,
+        request=request,
+        session_ctx=session_ctx,
         db=db,
     )
 
@@ -174,7 +189,7 @@ def staff_bookings(
 ) -> dict[str, Any]:
     sub_user, _role, prop, _perms = ctx
     return ha_router.owner_bookings(
-        property_id=property_id,
+        search="",
         status_filter=status_filter,
         ctx=_shadow_owner_ctx(sub_user, prop, property_id),
         db=db,
@@ -210,7 +225,7 @@ def staff_guests(
 ) -> dict[str, Any]:
     sub_user, _role, prop, _perms = ctx
     return ha_router.owner_guests(
-        property_id=property_id, ctx=_shadow_owner_ctx(sub_user, prop, property_id), db=db
+        ctx=_shadow_owner_ctx(sub_user, prop, property_id), db=db
     )
 
 
@@ -224,5 +239,5 @@ def staff_reports(
 ) -> dict[str, Any]:
     sub_user, _role, prop, _perms = ctx
     return ha_router.owner_reports(
-        property_id=property_id, ctx=_shadow_owner_ctx(sub_user, prop, property_id), db=db
+        ctx=_shadow_owner_ctx(sub_user, prop, property_id), db=db
     )

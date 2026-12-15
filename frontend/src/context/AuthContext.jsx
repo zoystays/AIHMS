@@ -73,6 +73,16 @@ export function AuthProvider({ children }) {
 
   const login = useCallback(async (email, password, rememberMe = false) => {
     const result = await adminApi.login({ email, password, rememberMe });
+    if (result?.account_type === 'platform_sub_user' && result?.platform_user) {
+      setUser(null);
+      setHotelAccess(null);
+      return {
+        account_type: 'platform_sub_user',
+        redirect_to: result.redirect_to || '/platform/dashboard',
+        platform_user: result.platform_user,
+      };
+    }
+
     const authenticatedUser = result?.user || null;
 
     if (!isAuthorizedSuperAdmin(authenticatedUser)) {
@@ -86,23 +96,41 @@ export function AuthProvider({ children }) {
 
     setUser(authenticatedUser);
     setHotelAccess(result?.hotel_access || null);
-    return authenticatedUser;
+    return {
+      account_type: 'super_admin',
+      redirect_to: result?.redirect_to || '/admin/dashboard',
+      user: authenticatedUser,
+    };
   }, []);
 
   const loginHotelOwner = useCallback(async (email, password, rememberMe = false) => {
     const result = await hotelOwnerApi.login({ email, password, rememberMe });
+    if (result?.account_type === 'hotel_sub_user' && result?.hotel_staff_user) {
+      setUser(null);
+      setHotelAccess(null);
+      return {
+        account_type: 'hotel_sub_user',
+        redirect_to: result.redirect_to || '/hotel/staff/dashboard',
+        hotel_staff_user: result.hotel_staff_user,
+      };
+    }
+
     const authenticatedUser = result?.user || null;
 
     if (!isAuthorizedHotelOwner(authenticatedUser)) {
       await adminApi.logout().catch(() => {});
       setUser(null);
       setHotelAccess(null);
-      throw new Error('Access denied. Only Hotel Owner accounts can sign in here.');
+      throw new Error('Access denied. Only Hotel Owner or Hotel Staff accounts can sign in here.');
     }
 
     setUser(authenticatedUser);
     setHotelAccess(null);
-    return authenticatedUser;
+    return {
+      account_type: 'hotel_owner',
+      redirect_to: result?.redirect_to || '/hotel/dashboard',
+      user: authenticatedUser,
+    };
   }, []);
 
   const enterHotelAccess = useCallback(async (propertyId) => {
@@ -128,6 +156,10 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
+  const clearMustChangePassword = useCallback(() => {
+    setUser((prev) => (prev ? { ...prev, must_change_password: false } : prev));
+  }, []);
+
   const isSuperAdmin = isAuthorizedSuperAdmin(user);
   const isHotelOwner = isAuthorizedHotelOwner(user);
   const isHotelAdmin = isAuthorizedHotelAdmin(user);
@@ -149,6 +181,7 @@ export function AuthProvider({ children }) {
       enterHotelAccess,
       exitHotelAccess,
       logout,
+      clearMustChangePassword,
     }),
     [
       user,
@@ -164,6 +197,7 @@ export function AuthProvider({ children }) {
       enterHotelAccess,
       exitHotelAccess,
       logout,
+      clearMustChangePassword,
     ]
   );
 

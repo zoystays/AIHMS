@@ -11,6 +11,11 @@ export default function PlatformSubUsersPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [creatingRole, setCreatingRole] = useState(false);
+  const [deletingRoleId, setDeletingRoleId] = useState(null);
+  const [creatingUser, setCreatingUser] = useState(false);
+  const [updatingUserId, setUpdatingUserId] = useState(null);
+  const [togglingPermKey, setTogglingPermKey] = useState('');
 
   const [roleForm, setRoleForm] = useState({ name: '', description: '', permission_codes: [] });
   const [userForm, setUserForm] = useState({
@@ -65,8 +70,10 @@ export default function PlatformSubUsersPage() {
 
   const handleCreateRole = async (e) => {
     e.preventDefault();
+    if (creatingRole) return;
     setError('');
     setNotice('');
+    setCreatingRole(true);
     try {
       const res = await platformManagementApi.createRole(roleForm);
       setRoles((prev) => [...prev, res.role]);
@@ -75,25 +82,33 @@ export default function PlatformSubUsersPage() {
       setNotice(`Platform role "${res.role.name}" created.`);
     } catch (err) {
       setError(err?.message || 'Failed to create role.');
+    } finally {
+      setCreatingRole(false);
     }
   };
 
   const handleDeleteRole = async (roleId) => {
+    if (deletingRoleId !== null) return;
     setError('');
     setNotice('');
+    setDeletingRoleId(roleId);
     try {
       await platformManagementApi.deleteRole(roleId);
       setRoles((prev) => prev.filter((r) => r.id !== roleId));
       setNotice('Platform role deleted.');
     } catch (err) {
       setError(err?.message || 'Failed to delete role.');
+    } finally {
+      setDeletingRoleId(null);
     }
   };
 
   const handleCreateSubUser = async (e) => {
     e.preventDefault();
+    if (creatingUser) return;
     setError('');
     setNotice('');
+    setCreatingUser(true);
     try {
       const res = await platformManagementApi.createSubUser({
         ...userForm,
@@ -115,21 +130,34 @@ export default function PlatformSubUsersPage() {
       );
     } catch (err) {
       setError(err?.message || 'Failed to create Platform Sub-User.');
+    } finally {
+      setCreatingUser(false);
     }
   };
 
   const handleStatusChange = async (u, nextStatus) => {
+    if (updatingUserId !== null) return;
     setError('');
+    setNotice('');
+    setUpdatingUserId(u.id);
     try {
       const res = await platformManagementApi.updateSubUser(u.id, { account_status: nextStatus });
       setSubUsers((prev) => prev.map((row) => (row.id === u.id ? res.sub_user : row)));
+      setNotice(
+        `Platform Sub-User "${u.full_name}" is now ${res.sub_user?.account_status || nextStatus}.`
+      );
     } catch (err) {
       setError(err?.message || 'Failed to update status.');
+    } finally {
+      setUpdatingUserId(null);
     }
   };
 
   const handleToggleOverride = async (u, permCode, mode) => {
+    const permKey = `${u.id}:${permCode}`;
+    if (togglingPermKey) return;
     setError('');
+    setNotice('');
     const grants = new Set(u.grants || []);
     const revokes = new Set(u.revokes || []);
     if (mode === 'grant') {
@@ -145,14 +173,18 @@ export default function PlatformSubUsersPage() {
         grants.delete(permCode);
       }
     }
+    setTogglingPermKey(permKey);
     try {
       const res = await platformManagementApi.updateSubUser(u.id, {
         grants: Array.from(grants),
         revokes: Array.from(revokes),
       });
       setSubUsers((prev) => prev.map((row) => (row.id === u.id ? res.sub_user : row)));
+      setNotice(`Updated "${permCode}" permission for ${u.full_name}.`);
     } catch (err) {
       setError(err?.message || 'Failed to update permission override.');
+    } finally {
+      setTogglingPermKey('');
     }
   };
 
@@ -164,7 +196,7 @@ export default function PlatformSubUsersPage() {
         </h1>
         <p className="text-[12.5px] text-slate-500 mt-0.5">
           Create custom internal roles, manage Platform Sub-Users, and assign module/action overrides.
-          Login URL: <code>/platform/login</code>
+          Login URL: <code>/login</code>
         </p>
       </div>
 
@@ -227,10 +259,11 @@ export default function PlatformSubUsersPage() {
           </div>
           <button
             type="submit"
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0E63C6] text-white text-xs font-semibold cursor-pointer"
+            disabled={creatingRole}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0E63C6] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
-            Save Role
+            {creatingRole ? 'Saving...' : 'Save Role'}
           </button>
 
           {roles.length > 0 && (
@@ -249,11 +282,12 @@ export default function PlatformSubUsersPage() {
                   </div>
                   <button
                     type="button"
+                    disabled={deletingRoleId === r.id}
                     onClick={() => handleDeleteRole(r.id)}
-                    className="text-red-500 hover:text-red-700 cursor-pointer"
+                    className="inline-flex items-center gap-1 text-red-500 hover:text-red-700 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer text-[11px] font-medium"
                     title="Delete role"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    {deletingRoleId === r.id ? 'Deleting...' : <Trash2 className="w-3.5 h-3.5" />}
                   </button>
                 </div>
               ))}
@@ -319,11 +353,11 @@ export default function PlatformSubUsersPage() {
           </div>
           <button
             type="submit"
-            disabled={roles.length === 0}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0E63C6] disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+            disabled={roles.length === 0 || creatingUser}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0E63C6] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer"
           >
             <UserPlus className="w-3.5 h-3.5" />
-            Create Sub-User (Pending Activation)
+            {creatingUser ? 'Creating...' : 'Create Sub-User (Pending Activation)'}
           </button>
         </form>
       </div>
@@ -365,20 +399,23 @@ export default function PlatformSubUsersPage() {
                         <div className="flex flex-wrap gap-1">
                           {permissions.map((perm) => {
                             const active = (u.effective_permissions || []).includes(perm.code);
+                            const permKey = `${u.id}:${perm.code}`;
+                            const isToggling = togglingPermKey === permKey;
                             return (
                               <button
                                 key={perm.code}
                                 type="button"
+                                disabled={Boolean(togglingPermKey)}
                                 onClick={() =>
                                   handleToggleOverride(u, perm.code, active ? 'revoke' : 'grant')
                                 }
-                                className={`px-2 py-0.5 rounded text-[10.5px] font-medium cursor-pointer ${
+                                className={`px-2 py-0.5 rounded text-[10.5px] font-medium disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
                                   active
                                     ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                                     : 'bg-slate-50 text-slate-400 border border-slate-200'
                                 }`}
                               >
-                                {perm.code}
+                                {isToggling ? 'Updating...' : perm.code}
                               </button>
                             );
                           })}
@@ -394,18 +431,20 @@ export default function PlatformSubUsersPage() {
                         {u.account_status !== 'active' ? (
                           <button
                             type="button"
+                            disabled={updatingUserId === u.id}
                             onClick={() => handleStatusChange(u, 'active')}
-                            className="px-2.5 py-1 rounded bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
+                            className="px-2.5 py-1 rounded bg-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer"
                           >
-                            Activate
+                            {updatingUserId === u.id ? 'Processing...' : 'Activate'}
                           </button>
                         ) : (
                           <button
                             type="button"
+                            disabled={updatingUserId === u.id}
                             onClick={() => handleStatusChange(u, 'inactive')}
-                            className="px-2.5 py-1 rounded bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                            className="px-2.5 py-1 rounded bg-slate-200 disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 text-xs font-semibold cursor-pointer"
                           >
-                            Deactivate
+                            {updatingUserId === u.id ? 'Processing...' : 'Deactivate'}
                           </button>
                         )}
                       </td>
