@@ -198,15 +198,29 @@ def platform_change_password(
 
     now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
     sub_user.password_hash = hash_password(payload.new_password)
-    db.execute(
-        update(PlatformAuthSession)
-        .where(
-            PlatformAuthSession.sub_user_id == sub_user.id,
-            PlatformAuthSession.revoked_at.is_(None),
-            PlatformAuthSession.jti != session_row.jti,
+    from app.models import AuthSession, User
+
+    if isinstance(sub_user, User):
+        db.execute(
+            update(AuthSession)
+            .where(
+                AuthSession.user_id == sub_user.id,
+                AuthSession.session_scope == "platform_sub_user",
+                AuthSession.revoked_at.is_(None),
+                AuthSession.jti != session_row.jti,
+            )
+            .values(revoked_at=now_naive)
         )
-        .values(revoked_at=now_naive)
-    )
+    else:
+        db.execute(
+            update(PlatformAuthSession)
+            .where(
+                PlatformAuthSession.sub_user_id == sub_user.id,
+                PlatformAuthSession.revoked_at.is_(None),
+                PlatformAuthSession.jti != session_row.jti,
+            )
+            .values(revoked_at=now_naive)
+        )
     record_sub_user_audit(
         db,
         system_scope="platform",

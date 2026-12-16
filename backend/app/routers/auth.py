@@ -10,11 +10,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.config import settings
-from app.database import get_db
+from app.database import get_db, get_schema_capabilities
 from app.models import (
     AuthSession,
+    HotelOwnership,
+    HotelRole,
     HotelSubUser,
     PasswordResetToken,
+    PlatformRole,
     PlatformSubUser,
     Property,
     User,
@@ -33,6 +36,7 @@ from app.schemas import (
     HotelAccessContextOut,
     HotelOwnerResetPasswordRequest,
     LoginRequest,
+    OwnedPropertySummary,
     RegisterRequest,
     ResetPasswordRequest,
     SetupStatusResponse,
@@ -41,8 +45,12 @@ from app.schemas import (
 from app.services.sub_users import (
     HOTEL_STAFF_SESSION_COOKIE_NAME,
     PLATFORM_SESSION_COOKIE_NAME,
+    compute_central_hotel_effective_permissions,
+    compute_central_platform_effective_permissions,
     compute_hotel_effective_permissions,
     compute_platform_effective_permissions,
+    create_central_hotel_staff_session,
+    create_central_platform_session,
     create_hotel_staff_session,
     create_platform_session,
     record_sub_user_audit,
@@ -63,8 +71,11 @@ from app.security import (
     get_current_session,
     get_current_user,
     get_effective_permissions,
+    get_owner_properties,
+    get_property_approval_status,
     hash_password,
     hash_reset_token,
+    normalize_role,
     record_failed_login,
     require_roles,
     validate_password_strength,
@@ -76,11 +87,39 @@ router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 EMAIL_REGEX = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
 
-def _serialize_user(user: User) -> AuthUserOut:
+def _serialize_user(user: User, db: Session | None = None) -> AuthUserOut:
     email_val = (user.email or "").strip()
     fallback_username = email_val.split("@", 1)[0] if "@" in email_val else f"user_{user.id}"
     status_val = user.account_status if user.account_status in ("pending", "active", "suspended") else "active"
-    role_val = user.role if user.role in ("super_admin", "hotel_admin", "hotel_owner", "staff") else "staff"
+    role_val = normalize_role(user.role)
+    caps = get_schema_capabilities(db) if db is not None else None
+    owned_summaries: list[OwnedPropertySummary] = []
+    if db is not None and role_val == "HOTEL_OWNER":
+        ownership_primary: dict[int, bool] = {}
+        if caps is not None and caps.has_hotel_ownerships:
+            ownership_primary = {
+                o.property_id: bool(o.is_primary)
+                for o in db.scalars(
+                    select(HotelOwnership).where(HotelOwnership.user_id == user.id, HotelOwnership.status == "active")
+                )
+            }
+        for idx, prop in enumerate(get_owner_properties(db, user)):
+            owned_summaries.append(
+                OwnedPropertySummary(
+                    property_id=prop.id,
+                    property_name=prop.name,
+                    city=prop.city or "",
+                    slug=prop.slug or "",
+                    is_primary=ownership_primary.get(prop.id, idx == 0),
+                    approval_status=get_property_approval_status(db, prop),  # type: ignore[arg-type]
+                    is_active=bool(prop.is_active),
+                )
+            )
+    needs_assign = (
+        bool(getattr(user, "needs_property_assignment", False))
+        if (caps is not None and caps.has_option_a_user_cols)
+        else False
+    )
     return AuthUserOut(
         id=user.id,
         property_id=user.property_id,
@@ -92,6 +131,8 @@ def _serialize_user(user: User) -> AuthUserOut:
         permissions=get_effective_permissions(user),
         account_status=status_val,  # type: ignore[arg-type]
         must_change_password=bool(getattr(user, "must_change_password", False)),
+        needs_property_assignment=needs_assign,
+        owned_properties=owned_summaries,
         created_at=user.created_at,
     )
 
@@ -155,7 +196,7 @@ def get_setup_status(db: Session = Depends(get_db)) -> SetupStatusResponse:
     """Return whether initial active Super Admin setup is still required."""
     active_admin_count = db.scalar(
         select(func.count(User.id)).where(
-            User.role == "super_admin", User.account_status == "active"
+            User.role.in_(("SUPER_ADMIN", "super_admin")), User.account_status == "active"
         )
     )
     return SetupStatusResponse(needs_setup=(active_admin_count or 0) == 0)
@@ -175,7 +216,7 @@ def setup_initial_admin(
     """One-time initial Super Admin creation; permanently disabled once an admin exists."""
     active_admin_count = db.scalar(
         select(func.count(User.id)).where(
-            User.role == "super_admin", User.account_status == "active"
+            User.role.in_(("SUPER_ADMIN", "super_admin")), User.account_status == "active"
         )
     )
     if (active_admin_count or 0) > 0:
@@ -208,8 +249,8 @@ def setup_initial_admin(
         email=email_clean,
         phone_number=payload.phone_number.strip(),
         password_hash=hash_password(payload.password),
-        role="super_admin",
-        permissions_json=ROLE_DEFAULT_PERMISSIONS["super_admin"],
+        role="SUPER_ADMIN",
+        permissions_json=ROLE_DEFAULT_PERMISSIONS["SUPER_ADMIN"],
         account_status="active",
     )
     db.add(user)
@@ -248,17 +289,20 @@ def register_user(
         )
 
     prop = db.scalar(select(Property).order_by(Property.id).limit(1))
-    user = User(
-        property_id=prop.id if prop else None,
-        full_name=payload.full_name.strip(),
-        username=_derive_unique_username(db, email_clean),
-        email=email_clean,
-        phone_number=payload.phone_number.strip(),
-        password_hash=hash_password(payload.password),
-        role="staff",
-        permissions_json=ROLE_DEFAULT_PERMISSIONS["staff"],
-        account_status="pending",
-    )
+    user_kwargs: dict = {
+        "property_id": prop.id if prop else None,
+        "full_name": payload.full_name.strip(),
+        "username": _derive_unique_username(db, email_clean),
+        "email": email_clean,
+        "phone_number": payload.phone_number.strip(),
+        "password_hash": hash_password(payload.password),
+        "role": "HOTEL_USER",
+        "permissions_json": ROLE_DEFAULT_PERMISSIONS["HOTEL_USER"],
+        "account_status": "pending",
+    }
+    if get_schema_capabilities(db).has_option_a_user_cols:
+        user_kwargs["needs_property_assignment"] = prop is None
+    user = User(**user_kwargs)
     try:
         db.add(user)
         db.commit()
@@ -319,6 +363,14 @@ def login(
 
     if user_pw_ok:
         assert user is not None
+        role_val = normalize_role(user.role)
+        # Login Page 1 allowlist: SUPER_ADMIN and ADMIN only; reject hotel roles generically.
+        if role_val not in ("SUPER_ADMIN", "ADMIN"):
+            record_failed_login(request, identifier)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid email/username or password.",
+            )
         if user.account_status == "pending":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -330,17 +382,70 @@ def login(
                 detail=f"Your account is {user.account_status}. Contact an administrator.",
             )
 
+        if role_val == "ADMIN":
+            platform_role = (
+                db.get(PlatformRole, user.platform_role_id)
+                if user.platform_role_id is not None
+                else None
+            )
+            if platform_role is None or not platform_role.is_active:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Your assigned platform role is inactive.",
+                )
+            clear_login_attempts(request, identifier)
+            token, max_age = create_central_platform_session(
+                db, user, remember_me=payload.remember_me
+            )
+            set_scoped_session_cookie(response, request, PLATFORM_SESSION_COOKIE_NAME, token, max_age)
+            perms = compute_central_platform_effective_permissions(db, user.id, platform_role.id)
+            record_sub_user_audit(
+                db,
+                system_scope="platform",
+                actor_type="platform_sub_user",
+                actor_id=user.id,
+                actor_identifier=user.email,
+                action="platform_sub_user.login",
+                target_type="platform_sub_user",
+                target_id=user.id,
+                request=request,
+            )
+            db.commit()
+            response.headers["Cache-Control"] = "no-store"
+            return UnifiedLoginResponse(
+                message="Signed in to Platform Sub-User portal.",
+                account_type="platform_sub_user",
+                redirect_to="/platform/dashboard",
+                platform_user={
+                    "id": user.id,
+                    "user_type": "platform_sub_user",
+                    "role_code": "ADMIN",
+                    "full_name": user.full_name,
+                    "username": user.username,
+                    "email": user.email,
+                    "phone_number": user.phone_number or "",
+                    "account_status": user.account_status,
+                    "role": {
+                        "id": platform_role.id,
+                        "name": platform_role.name,
+                        "slug": platform_role.slug,
+                        "is_active": platform_role.is_active,
+                    },
+                    "permissions": perms,
+                    "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
+                    "created_at": user.created_at.isoformat() if user.created_at else None,
+                },
+            )
+
         clear_login_attempts(request, identifier)
         token, max_age = create_access_session(db, user, remember_me=payload.remember_me)
         _set_session_cookie(request, response, token, max_age)
         response.headers["Cache-Control"] = "no-store"
-        role_val = user.role if user.role in ("super_admin", "hotel_owner", "hotel_admin", "staff") else "staff"
-        redirect_to = "/hotel/dashboard" if role_val in ("hotel_owner", "hotel_admin") else "/admin/dashboard"
         return UnifiedLoginResponse(
             message="Login successful.",
-            account_type=role_val,  # type: ignore[arg-type]
-            redirect_to=redirect_to,
-            user=_serialize_user(user),
+            account_type="SUPER_ADMIN",
+            redirect_to="/admin/dashboard",
+            user=_serialize_user(user, db=db),
         )
 
     assert sub_user is not None
@@ -396,7 +501,7 @@ def get_me(
     user, session_row = session_ctx
     hotel_access: HotelAccessContextOut | None = None
     active_prop_id = get_active_hotel_access_property_id(request, user, session_row)
-    if user.role == "super_admin" and active_prop_id is not None:
+    if normalize_role(user.role) == "SUPER_ADMIN" and active_prop_id is not None:
         prop = db.scalar(select(Property).where(Property.id == active_prop_id))
         if prop is not None:
             hotel_access = HotelAccessContextOut(
@@ -418,7 +523,7 @@ def get_me(
     response.headers["Cache-Control"] = "no-store"
     return AuthSessionResponse(
         message="Authenticated",
-        user=_serialize_user(user),
+        user=_serialize_user(user, db=db),
         hotel_access=hotel_access,
     )
 
@@ -468,32 +573,120 @@ def hotel_owner_login(
 
     if user_pw_ok:
         assert user is not None
+        role_val = normalize_role(user.role)
+        # Login Page 2 allowlist: HOTEL_OWNER, HOTEL_ADMIN_USER, HOTEL_USER only.
+        if role_val not in ("HOTEL_OWNER", "HOTEL_ADMIN_USER", "HOTEL_USER"):
+            record_failed_login(request, identifier)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid email/username or password.",
+            )
         if user.account_status != "active":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Your account is {user.account_status}. Contact an administrator.",
             )
 
-        if user.role != "hotel_owner":
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access denied. Only Hotel Owner or Hotel Staff accounts can sign in here.",
+        if role_val in ("HOTEL_ADMIN_USER", "HOTEL_USER"):
+            needs_assign = (
+                bool(getattr(user, "needs_property_assignment", False))
+                if get_schema_capabilities(db).has_option_a_user_cols
+                else False
+            )
+            if needs_assign or user.property_id is None:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="This account requires a valid property assignment before signing in.",
+                )
+            prop = db.get(Property, user.property_id)
+            if prop is None:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Assigned property is unavailable.",
+                )
+
+        if role_val == "HOTEL_USER":
+            assert user.property_id is not None
+            prop = db.get(Property, user.property_id)
+            assert prop is not None
+            if user.hotel_role_id is not None:
+                h_role = db.get(HotelRole, user.hotel_role_id)
+                if h_role is None or not h_role.is_active or h_role.property_id != prop.id:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Your assigned hotel role is inactive.",
+                    )
+            else:
+                h_role = HotelRole(
+                    id=0,
+                    property_id=prop.id,
+                    name="Hotel Staff",
+                    slug="hotel-staff",
+                    is_active=True,
+                    created_by_user_id=user.id,
+                )
+            clear_login_attempts(request, identifier)
+            token, max_age = create_central_hotel_staff_session(
+                db, user, prop.id, remember_me=payload.remember_me
+            )
+            set_scoped_session_cookie(response, request, HOTEL_STAFF_SESSION_COOKIE_NAME, token, max_age)
+            perms = compute_central_hotel_effective_permissions(db, user.id, user.hotel_role_id)
+            record_sub_user_audit(
+                db,
+                system_scope="hotel",
+                property_id=prop.id,
+                actor_type="hotel_sub_user",
+                actor_id=user.id,
+                actor_identifier=user.email,
+                action="hotel_sub_user.login",
+                target_type="hotel_sub_user",
+                target_id=user.id,
+                request=request,
+            )
+            db.commit()
+            response.headers["Cache-Control"] = "no-store"
+            return UnifiedLoginResponse(
+                message="Signed in to Hotel Staff portal.",
+                account_type="hotel_sub_user",
+                redirect_to="/hotel/staff/dashboard",
+                hotel_staff_user={
+                    "id": user.id,
+                    "user_type": "hotel_sub_user",
+                    "role_code": "HOTEL_USER",
+                    "property_id": prop.id,
+                    "property": {
+                        "id": prop.id,
+                        "name": prop.name,
+                        "city": prop.city or "",
+                        "slug": prop.slug or "",
+                    },
+                    "full_name": user.full_name,
+                    "username": user.username,
+                    "email": user.email,
+                    "phone_number": user.phone_number or "",
+                    "account_status": user.account_status,
+                    "role": {
+                        "id": h_role.id,
+                        "name": h_role.name,
+                        "slug": h_role.slug,
+                        "is_active": h_role.is_active,
+                    },
+                    "permissions": perms,
+                    "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
+                    "created_at": user.created_at.isoformat() if user.created_at else None,
+                },
             )
 
         clear_login_attempts(request, identifier)
         token, max_age = create_access_session(db, user, remember_me=payload.remember_me)
         _set_session_cookie(request, response, token, max_age)
         response.headers["Cache-Control"] = "no-store"
-        redirect_to = (
-            "/hotel/change-password"
-            if bool(getattr(user, "must_change_password", False))
-            else "/hotel/dashboard"
-        )
+        redirect_to = "/hotel/dashboard"
         return UnifiedLoginResponse(
-            message="Hotel Owner login successful.",
-            account_type="hotel_owner",
+            message="Hotel login successful.",
+            account_type=role_val,  # type: ignore[arg-type]
             redirect_to=redirect_to,
-            user=_serialize_user(user),
+            user=_serialize_user(user, db=db),
         )
 
     assert staff_user is not None
@@ -549,13 +742,14 @@ def hotel_owner_login(
 @router.get("/hotel-owner/me", response_model=AuthSessionResponse)
 def get_hotel_owner_me(
     response: Response,
-    user: User = Depends(require_roles("hotel_owner")),
+    user: User = Depends(require_roles("HOTEL_OWNER", "HOTEL_ADMIN_USER")),
+    db: Session = Depends(get_db),
 ) -> AuthSessionResponse:
-    """Return authenticated Hotel Owner profile, rejecting all other roles."""
+    """Return authenticated Hotel Owner or Hotel Admin profile, rejecting all other roles."""
     response.headers["Cache-Control"] = "no-store"
     return AuthSessionResponse(
         message="Authenticated",
-        user=_serialize_user(user),
+        user=_serialize_user(user, db=db),
     )
 
 
@@ -749,7 +943,7 @@ def hotel_owner_reset_password_with_old(
     )
     if (
         user is None
-        or user.role != "hotel_owner"
+        or normalize_role(user.role) != "HOTEL_OWNER"
         or not verify_password(payload.current_password, user.password_hash)
     ):
         record_failed_login(request, identifier)
@@ -822,6 +1016,7 @@ def admin_create_user(
             detail="An account with this email already exists.",
         )
 
+    role_norm = normalize_role(payload.role)
     assigned_property_id: int | None = None
     if payload.property_id is not None:
         prop = db.scalar(select(Property).where(Property.id == payload.property_id))
@@ -831,39 +1026,56 @@ def admin_create_user(
                 detail="Requested property not found.",
             )
         assigned_property_id = prop.id
-    elif payload.role == "hotel_owner":
+    elif role_norm == "HOTEL_OWNER":
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="property_id is required when creating a hotel_owner account.",
+            detail="property_id is required when creating a HOTEL_OWNER account.",
         )
 
     perms = (
         [p for p in payload.permissions if p in ALL_PERMISSIONS]
         if payload.permissions is not None
-        else ROLE_DEFAULT_PERMISSIONS[payload.role]
+        else ROLE_DEFAULT_PERMISSIONS[role_norm]
     )
-    user = User(
-        property_id=assigned_property_id,
-        full_name=payload.full_name.strip(),
-        username=_derive_unique_username(db, email_clean),
-        email=email_clean,
-        phone_number=payload.phone_number.strip(),
-        password_hash=hash_password(payload.password),
-        role=payload.role,
-        permissions_json=perms,
-        account_status=payload.account_status,
-    )
+    caps = get_schema_capabilities(db)
+    user_kwargs: dict = {
+        "property_id": assigned_property_id,
+        "full_name": payload.full_name.strip(),
+        "username": _derive_unique_username(db, email_clean),
+        "email": email_clean,
+        "phone_number": payload.phone_number.strip(),
+        "password_hash": hash_password(payload.password),
+        "role": role_norm,
+        "permissions_json": perms,
+        "account_status": payload.account_status,
+    }
+    if caps.has_option_a_user_cols:
+        user_kwargs["needs_property_assignment"] = (
+            role_norm in ("HOTEL_ADMIN_USER", "HOTEL_USER") and assigned_property_id is None
+        )
+    user = User(**user_kwargs)
     db.add(user)
+    db.flush()
+    if role_norm == "HOTEL_OWNER" and assigned_property_id is not None and caps.has_hotel_ownerships:
+        db.add(
+            HotelOwnership(
+                user_id=user.id,
+                property_id=assigned_property_id,
+                is_primary=True,
+                status="active",
+                created_by_user_id=_admin.id,
+            )
+        )
     db.commit()
     db.refresh(user)
-    return _serialize_user(user)
+    return _serialize_user(user, db=db)
 
 
 @router.patch("/users/{user_id}", response_model=AuthUserOut)
 def admin_update_user(
     user_id: int,
     payload: AdminUpdateUserRequest,
-    admin: User = Depends(require_roles("super_admin")),
+    admin: User = Depends(require_roles("SUPER_ADMIN")),
     db: Session = Depends(get_db),
 ) -> AuthUserOut:
     """Super Admin approves, suspends, or updates role and permissions of a user."""
@@ -875,16 +1087,45 @@ def admin_update_user(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Super Admin cannot suspend or deactivate their own active account.",
         )
-    if target.id == admin.id and payload.role and payload.role != "super_admin":
+    if target.id == admin.id and payload.role and normalize_role(payload.role) != "SUPER_ADMIN":
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Super Admin cannot downgrade their own role.",
         )
 
     if payload.role is not None:
-        target.role = payload.role
+        role_norm = normalize_role(payload.role)
+        target.role = role_norm
         if payload.permissions is None:
-            target.permissions_json = ROLE_DEFAULT_PERMISSIONS[payload.role]
+            target.permissions_json = ROLE_DEFAULT_PERMISSIONS[role_norm]
+    if payload.property_id is not None:
+        prop = db.scalar(select(Property).where(Property.id == payload.property_id))
+        if prop is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Requested property not found.",
+            )
+        target.property_id = prop.id
+        caps = get_schema_capabilities(db)
+        if caps.has_option_a_user_cols:
+            target.needs_property_assignment = False
+        if normalize_role(target.role) == "HOTEL_OWNER" and caps.has_hotel_ownerships:
+            existing_own = db.scalar(
+                select(HotelOwnership).where(
+                    HotelOwnership.user_id == target.id,
+                    HotelOwnership.property_id == prop.id,
+                )
+            )
+            if existing_own is None:
+                db.add(
+                    HotelOwnership(
+                        user_id=target.id,
+                        property_id=prop.id,
+                        is_primary=False,
+                        status="active",
+                        created_by_user_id=admin.id,
+                    )
+                )
     if payload.permissions is not None:
         target.permissions_json = [p for p in payload.permissions if p in ALL_PERMISSIONS]
     if payload.account_status is not None:
@@ -901,4 +1142,4 @@ def admin_update_user(
 
     db.commit()
     db.refresh(target)
-    return _serialize_user(target)
+    return _serialize_user(target, db=db)

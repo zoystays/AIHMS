@@ -48,6 +48,7 @@ const PlatformLogsPage = lazy(() =>
 );
 
 const HotelStaffManagementPage = lazy(() => import('./pages/hotel/HotelStaffManagementPage'));
+const HotelOwnerHotelsPage = lazy(() => import('./pages/hotel/HotelOwnerHotelsPage'));
 const HotelStaffLayout = lazy(() => import('./components/hotel/HotelStaffLayout'));
 const HotelStaffDashboardPage = lazy(() =>
   import('./pages/hotel/HotelStaffPortalPages').then((m) => ({ default: m.HotelStaffDashboardPage }))
@@ -156,6 +157,7 @@ export default function App() {
               <Route path="/hotel" element={<HotelLayout />}>
                 <Route index element={<Navigate to="/hotel/dashboard" replace />} />
                 <Route path="dashboard" element={<HotelDashboardOverview />} />
+                <Route path="hotels" element={<HotelOwnerHotelsPage />} />
                 <Route path="update-rooms" element={<UpdateRoomsPage />} />
                 <Route path="update-rates" element={<UpdateRatesPage />} />
                 <Route path="property" element={<HotelMyPropertyPage />} />

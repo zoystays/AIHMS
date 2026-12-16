@@ -5,7 +5,7 @@ import { hotelOwnerApi } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 
 export default function HotelLoginPage() {
-  const { user, isHotelOwner, authLoading, loginHotelOwner } = useAuth();
+  const { isHotelOwner, authLoading, loginHotelOwner } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -23,12 +23,7 @@ export default function HotelLoginPage() {
   const [resetSuccess, setResetSuccess] = useState('');
 
   if (!authLoading && isHotelOwner) {
-    return (
-      <Navigate
-        to={user?.must_change_password ? '/hotel/change-password' : '/hotel/dashboard'}
-        replace
-      />
-    );
+    return <Navigate to="/hotel/dashboard" replace />;
   }
 
   const from = location.state?.from?.pathname || '/hotel/dashboard';
@@ -48,8 +43,6 @@ export default function HotelLoginPage() {
       const res = await loginHotelOwner(email.trim(), password, rememberMe);
       if (res?.account_type === 'hotel_sub_user') {
         navigate(res.redirect_to || '/hotel/staff/dashboard', { replace: true });
-      } else if (res?.redirect_to === '/hotel/change-password') {
-        navigate('/hotel/change-password', { replace: true });
       } else {
         navigate(from, { replace: true });
       }

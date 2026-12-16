@@ -18,6 +18,7 @@ from app.models import (
     RatePlan,
     RoomType,
 )
+from app.services.onboarding import extract_original_meal_plan
 
 router = APIRouter(prefix="/api/booking-engine", tags=["Booking Engine"])
 
@@ -196,7 +197,7 @@ def get_public_hotel_details(property_id: int, db: Session = Depends(get_db)):
             PublicRatePlanOut(
                 id=rp.id,
                 name=rp.name or rp.label or "Standard Rate",
-                meal_plan=rp.meal_plan or "EP",
+                meal_plan=extract_original_meal_plan(rp),
                 base_rate=rp.base_rate if rp.base_rate is not None else int(rt.rack_rate or 0),
             )
             for rp in rt.rate_plans
@@ -375,7 +376,7 @@ def create_public_booking(payload: PublicBookingCreate, db: Session = Depends(ge
             num_room_nights=nights * payload.num_rooms,
             num_rooms=payload.num_rooms,
             pax=payload.adults + payload.children,
-            meal_plan=plan.meal_plan or "EP",
+            meal_plan=extract_original_meal_plan(plan),
             total_price=total_price,
             amount_before_tax=amount_before_tax,
             tax=tax,

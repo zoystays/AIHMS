@@ -153,7 +153,9 @@ const Header = memo(function Header({ onToggleSidebar, searchQuery, onSearchChan
                 {user?.full_name || 'Super Admin'}
               </div>
               <div className="text-[11px] text-slate-500">
-                {user?.role === 'super_admin' ? 'Super Admin' : user?.role || 'Super Admin'}
+                {user?.role === 'SUPER_ADMIN' || user?.role === 'super_admin'
+                  ? 'Super Admin'
+                  : user?.role || 'Super Admin'}
               </div>
             </div>
             <ChevronDown className="w-3.5 h-3.5 text-slate-400 hidden md:block" />

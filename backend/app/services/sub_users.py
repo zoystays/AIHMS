@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.config import settings
-from app.database import get_db
+from app.database import get_db, get_schema_capabilities
 from app.models import (
     AuthSession,
     HotelAuthSession,
@@ -31,10 +31,13 @@ from app.models import (
     Property,
     SubUserAuditLog,
     User,
+    UserPermissionOverride,
 )
 from app.security import (
+    ROLE_DEFAULT_PERMISSIONS,
     cookie_security_params,
     get_current_session,
+    normalize_role,
     resolve_hotel_context,
 )
 
@@ -193,6 +196,59 @@ def compute_hotel_effective_permissions(db: Session, sub_user_id: int, role_id: 
     return sorted(role_codes)
 
 
+def compute_central_platform_effective_permissions(
+    db: Session, user_id: int, platform_role_id: int | None
+) -> list[str]:
+    role_codes: set[str] = set()
+    if platform_role_id is not None:
+        role_codes = set(
+            db.scalars(
+                select(PlatformPermission.code)
+                .join(PlatformRolePermission, PlatformRolePermission.permission_id == PlatformPermission.id)
+                .where(PlatformRolePermission.role_id == platform_role_id)
+            )
+        )
+    overrides = db.execute(
+        select(UserPermissionOverride.permission_code, UserPermissionOverride.effect).where(
+            UserPermissionOverride.user_id == user_id,
+            UserPermissionOverride.system_scope == "platform",
+        )
+    ).all()
+    for code, effect in overrides:
+        if effect == "grant":
+            role_codes.add(code)
+        elif effect == "revoke":
+            role_codes.discard(code)
+    return sorted(role_codes)
+
+
+def compute_central_hotel_effective_permissions(
+    db: Session, user_id: int, hotel_role_id: int | None
+) -> list[str]:
+    if hotel_role_id is not None:
+        role_codes = set(
+            db.scalars(
+                select(HotelPermission.code)
+                .join(HotelRolePermission, HotelRolePermission.permission_id == HotelPermission.id)
+                .where(HotelRolePermission.role_id == hotel_role_id)
+            )
+        )
+    else:
+        role_codes = {"dashboard.view", "property.view", "rooms.view", "rooms.edit", "reservations.view", "reservations.create"}
+    overrides = db.execute(
+        select(UserPermissionOverride.permission_code, UserPermissionOverride.effect).where(
+            UserPermissionOverride.user_id == user_id,
+            UserPermissionOverride.system_scope == "hotel",
+        )
+    ).all()
+    for code, effect in overrides:
+        if effect == "grant":
+            role_codes.add(code)
+        elif effect == "revoke":
+            role_codes.discard(code)
+    return sorted(role_codes)
+
+
 def _extract_scoped_token(request: Request, cookie_name: str) -> str | None:
     cookie_token = request.cookies.get(cookie_name)
     if cookie_token:
@@ -299,9 +355,82 @@ def create_hotel_staff_session(
     return token, max_age
 
 
+def create_central_platform_session(
+    db: Session, user: User, remember_me: bool = False
+) -> tuple[str, int | None]:
+    jti = secrets.token_hex(24)
+    now_utc = datetime.now(timezone.utc)
+    if remember_me:
+        delta = timedelta(days=settings.remember_me_expire_days)
+        max_age: int | None = int(delta.total_seconds())
+    else:
+        delta = timedelta(minutes=settings.access_token_expire_minutes)
+        max_age = None
+    exp_utc = now_utc + delta
+    payload = {
+        "sub": str(user.id),
+        "jti": jti,
+        "token_type": "platform_sub_user",
+        "role_id": user.platform_role_id or 0,
+        "central_user": True,
+        "iat": int(now_utc.timestamp()),
+        "exp": int(exp_utc.timestamp()),
+    }
+    token = jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+    db.add(
+        AuthSession(
+            jti=jti,
+            user_id=user.id,
+            session_scope="platform_sub_user",
+            property_id=None,
+            expires_at=exp_utc.replace(tzinfo=None),
+        )
+    )
+    user.last_login_at = now_utc.replace(tzinfo=None)
+    db.commit()
+    return token, max_age
+
+
+def create_central_hotel_staff_session(
+    db: Session, user: User, property_id: int, remember_me: bool = False
+) -> tuple[str, int | None]:
+    jti = secrets.token_hex(24)
+    now_utc = datetime.now(timezone.utc)
+    if remember_me:
+        delta = timedelta(days=settings.remember_me_expire_days)
+        max_age: int | None = int(delta.total_seconds())
+    else:
+        delta = timedelta(minutes=settings.access_token_expire_minutes)
+        max_age = None
+    exp_utc = now_utc + delta
+    payload = {
+        "sub": str(user.id),
+        "jti": jti,
+        "token_type": "hotel_sub_user",
+        "property_id": property_id,
+        "role_id": user.hotel_role_id or 0,
+        "central_user": True,
+        "iat": int(now_utc.timestamp()),
+        "exp": int(exp_utc.timestamp()),
+    }
+    token = jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+    db.add(
+        AuthSession(
+            jti=jti,
+            user_id=user.id,
+            session_scope="hotel_sub_user",
+            property_id=property_id,
+            expires_at=exp_utc.replace(tzinfo=None),
+        )
+    )
+    user.last_login_at = now_utc.replace(tzinfo=None)
+    db.commit()
+    return token, max_age
+
+
 def decode_and_validate_platform_session(
     token: str, db: Session
-) -> tuple[PlatformSubUser, PlatformRole, PlatformAuthSession, list[str]]:
+) -> tuple[PlatformSubUser | User, PlatformRole, PlatformAuthSession | AuthSession, list[str]]:
     try:
         payload = jwt.decode(
             token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm]
@@ -326,13 +455,50 @@ def decode_and_validate_platform_session(
             detail="Invalid authentication token.",
         )
 
+    now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+    central_row = None
+    if get_schema_capabilities(db).has_session_scope:
+        central_row = db.execute(
+            select(AuthSession, User)
+            .join(User, User.id == AuthSession.user_id)
+            .where(AuthSession.jti == jti, AuthSession.session_scope == "platform_sub_user")
+        ).first()
+    if central_row is not None:
+        session_row, user = central_row
+        if session_row.revoked_at is not None or session_row.expires_at <= now_naive:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Platform session has expired or been logged out.",
+            )
+        if str(user.id) != str(sub) or normalize_role(user.role) != "ADMIN":
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid authentication token.",
+            )
+        if user.account_status != "active":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Account is {user.account_status}.",
+            )
+        role = (
+            db.get(PlatformRole, user.platform_role_id)
+            if user.platform_role_id is not None
+            else None
+        )
+        if role is None or not role.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Assigned role is inactive.",
+            )
+        perms = compute_central_platform_effective_permissions(db, user.id, role.id)
+        return user, role, session_row, perms
+
     row = db.execute(
         select(PlatformAuthSession, PlatformSubUser, PlatformRole)
         .join(PlatformSubUser, PlatformSubUser.id == PlatformAuthSession.sub_user_id)
         .join(PlatformRole, PlatformRole.id == PlatformSubUser.role_id)
         .where(PlatformAuthSession.jti == jti)
     ).first()
-    now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
     if row is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -365,7 +531,7 @@ def decode_and_validate_platform_session(
 
 def decode_and_validate_hotel_staff_session(
     token: str, db: Session
-) -> tuple[HotelSubUser, HotelRole, Property, HotelAuthSession, list[str]]:
+) -> tuple[HotelSubUser | User, HotelRole, Property, HotelAuthSession | AuthSession, list[str]]:
     try:
         payload = jwt.decode(
             token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm]
@@ -390,6 +556,66 @@ def decode_and_validate_hotel_staff_session(
             detail="Invalid authentication token.",
         )
 
+    now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+    central_row = None
+    if get_schema_capabilities(db).has_session_scope:
+        central_row = db.execute(
+            select(AuthSession, User)
+            .join(User, User.id == AuthSession.user_id)
+            .where(AuthSession.jti == jti, AuthSession.session_scope == "hotel_sub_user")
+        ).first()
+    if central_row is not None:
+        session_row, user = central_row
+        if session_row.revoked_at is not None or session_row.expires_at <= now_naive:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Hotel Staff session has expired or been logged out.",
+            )
+        if str(user.id) != str(sub) or normalize_role(user.role) != "HOTEL_USER":
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid authentication token.",
+            )
+        if bool(getattr(user, "needs_property_assignment", False)) or user.property_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This account requires a valid property assignment.",
+            )
+        if session_row.property_id != user.property_id or payload.get("property_id") != user.property_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Property scope mismatch.",
+            )
+        if user.account_status != "active":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Account is {user.account_status}.",
+            )
+        prop = db.get(Property, user.property_id)
+        if prop is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Assigned property is unavailable.",
+            )
+        if user.hotel_role_id is not None:
+            role = db.get(HotelRole, user.hotel_role_id)
+            if role is None or not role.is_active or role.property_id != prop.id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Assigned role is inactive.",
+                )
+        else:
+            role = HotelRole(
+                id=0,
+                property_id=prop.id,
+                name="Hotel Staff",
+                slug="hotel-staff",
+                is_active=True,
+                created_by_user_id=user.id,
+            )
+        perms = compute_central_hotel_effective_permissions(db, user.id, user.hotel_role_id)
+        return user, role, prop, session_row, perms
+
     row = db.execute(
         select(HotelAuthSession, HotelSubUser, HotelRole, Property)
         .join(HotelSubUser, HotelSubUser.id == HotelAuthSession.sub_user_id)
@@ -397,7 +623,6 @@ def decode_and_validate_hotel_staff_session(
         .join(Property, Property.id == HotelSubUser.property_id)
         .where(HotelAuthSession.jti == jti)
     ).first()
-    now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
     if row is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -500,7 +725,7 @@ def get_strict_hotel_owner_property(
 ) -> tuple[User, Property]:
     """Allow ONLY the respective Hotel Owner (never Super Admin Hotel Access Mode or staff)."""
     user, session_row = session_ctx
-    if user.role != "hotel_owner":
+    if normalize_role(user.role) != "HOTEL_OWNER":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only the Hotel Owner can manage hotel staff and roles.",

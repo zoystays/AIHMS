@@ -56,7 +56,9 @@ def _resolve_property_for_user(
     requested_property_id: int | None = None,
 ) -> Property:
     """Resolve property for Super Admin (selectable) or scoped PMS users."""
-    if user.role == "super_admin":
+    from app.security import normalize_role
+
+    if normalize_role(user.role) == "SUPER_ADMIN":
         target_id = requested_property_id if requested_property_id is not None else user.property_id
         if target_id is not None:
             prop = db.scalar(select(Property).where(Property.id == target_id))

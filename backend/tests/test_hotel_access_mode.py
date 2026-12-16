@@ -282,6 +282,61 @@ class TestHotelAccessModeAuthorization(unittest.TestCase):
             _resolve_owner_property(request=req, property_id=None, session_ctx=(sa, sa_sess), db=db)
         self.assertEqual(ctx2.exception.status_code, 403)
 
+    def test_super_admin_accesses_multiple_properties_including_pending_and_exits(self):
+        sa = _make_user(1, "SUPER_ADMIN")
+        sa_sess = _make_session(1, jti="jti-sa-multi")
+        props = {
+            101: _make_property(101, owner_id=12, name="Cape Vista"),
+            103: _make_property(103, owner_id=13, name="Royal Palm"),
+            117: Property(
+                id=117,
+                owner_id=24,
+                name="Sea Crown Hotel",
+                city="Kochi",
+                is_active=False,
+                onboarding_status="completed",
+            ),
+        }
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+            audit_path = Path(tmpdir) / "sa_multi.log"
+            for pid, expected_name in ((101, "Cape Vista"), (103, "Royal Palm"), (117, "Sea Crown Hotel")):
+                db = MagicMock()
+                db.scalar.return_value = props[pid]
+                req = _make_request()
+                resp = Response()
+                with patch.object(super_admin_router, "_AUDIT_LOG_PATH", audit_path):
+                    enter_out = enter_hotel_access_mode(
+                        property_id=pid,
+                        request=req,
+                        response=resp,
+                        session_ctx=(sa, sa_sess),
+                        db=db,
+                    )
+                self.assertEqual(enter_out["hotel_access"]["property_id"], pid)
+                self.assertEqual(enter_out["hotel_access"]["property_name"], expected_name)
+                token = resp.headers["set-cookie"].split(f"{HOTEL_ACCESS_COOKIE_NAME}=", 1)[1].split(";", 1)[0]
+                scoped_req = _make_request({HOTEL_ACCESS_COOKIE_NAME: token})
+                resolved_user, resolved_prop = _resolve_owner_property(
+                    request=scoped_req, property_id=None, session_ctx=(sa, sa_sess), db=db
+                )
+                self.assertEqual(resolved_user.id, sa.id)
+                self.assertEqual(resolved_prop.id, pid)
+
+                # Mismatched explicit property_id (e.g. stale owner selection) still rejected with 403
+                other_pid = 103 if pid != 103 else 101
+                with self.assertRaises(HTTPException) as ctx_mismatch:
+                    _resolve_owner_property(
+                        request=scoped_req, property_id=other_pid, session_ctx=(sa, sa_sess), db=db
+                    )
+                self.assertEqual(ctx_mismatch.exception.status_code, 403)
+
+                with patch.object(super_admin_router, "_AUDIT_LOG_PATH", audit_path):
+                    exit_out = exit_hotel_access_mode(
+                        request=scoped_req, response=Response(), session_ctx=(sa, sa_sess), db=db
+                    )
+                self.assertEqual(exit_out["message"], "Returned to Super Admin mode.")
+
 
 if __name__ == "__main__":
     unittest.main()

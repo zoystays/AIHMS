@@ -1,16 +1,26 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { hotelOwnerApi } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 import StatusBadge from '../../components/common/StatusBadge';
 import { PageContentSkeleton } from '../../components/common/Skeleton';
 
-function PageState({ loading, error, children }) {
+function PageState({ loading, error, showHotelsLink = false, children }) {
   if (loading) {
     return <PageContentSkeleton />;
   }
   if (error) {
     return (
-      <div className="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-xs font-medium text-red-700">
-        {error}
+      <div className="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-xs font-medium text-red-700 flex flex-wrap items-center justify-between gap-2">
+        <span>{error}</span>
+        {showHotelsLink && (
+          <Link
+            to="/hotel/hotels"
+            className="px-3 py-1 rounded bg-red-700 text-white text-[11px] font-semibold hover:bg-red-800"
+          >
+            View My Hotels
+          </Link>
+        )}
       </div>
     );
   }
@@ -18,17 +28,20 @@ function PageState({ loading, error, children }) {
 }
 
 export function HotelDashboardOverview() {
+  const { selectedPropertyId, hotelAccess, isHotelOwner, isSuperAdminHotelMode } = useAuth();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
+    setLoading(true);
+    setError('');
     hotelOwnerApi
       .getDashboard()
       .then(setData)
       .catch((e) => setError(e?.message || 'Failed to load dashboard.'))
       .finally(() => setLoading(false));
-  }, []);
+  }, [selectedPropertyId, hotelAccess?.property_id]);
 
   const s = data?.summary || {};
 
@@ -43,7 +56,7 @@ export function HotelDashboardOverview() {
         </p>
       </div>
 
-      <PageState loading={loading} error={error}>
+      <PageState loading={loading} error={error} showHotelsLink={isHotelOwner && !isSuperAdminHotelMode}>
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           <div className="bg-white rounded-xl border border-slate-200 p-5">
             <div className="text-xs font-semibold text-[#1D63C6]">Total Rooms</div>

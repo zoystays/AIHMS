@@ -599,7 +599,10 @@ def _resolve_authorized_booking_property(
     requested_property_id: int | None = None,
 ) -> Property:
     """Resolve booking property from authenticated user context without defaulting to property 101."""
-    if user.role == "super_admin":
+    from app.security import get_owner_properties, get_property_approval_status, normalize_role
+
+    role_norm = normalize_role(user.role)
+    if role_norm == "SUPER_ADMIN":
         target_id = requested_property_id if requested_property_id is not None else user.property_id
         if target_id is None:
             raise HTTPException(
@@ -614,11 +617,43 @@ def _resolve_authorized_booking_property(
             )
         return prop
 
+    if role_norm == "HOTEL_OWNER":
+        owned = get_owner_properties(db, user)
+        if not owned:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="No property is assigned to this user account.",
+            )
+        if requested_property_id is not None:
+            matched = next((p for p in owned if p.id == requested_property_id), None)
+            if matched is None:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Access denied for requested property.",
+                )
+            approval = get_property_approval_status(db, matched)
+            if approval != "approved":
+                detail = (
+                    "This property is pending Super Admin approval and cannot open the operational dashboard yet."
+                    if approval == "pending"
+                    else "This property has been rejected and cannot open the operational dashboard."
+                )
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+            return matched
+        approved_owned = [p for p in owned if get_property_approval_status(db, p) == "approved"]
+        if not approved_owned:
+            first_status = get_property_approval_status(db, owned[0])
+            detail = (
+                "This property is pending Super Admin approval and cannot open the operational dashboard yet."
+                if first_status == "pending"
+                else "No approved property is available for operational access."
+            )
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+        return approved_owned[0]
+
     prop = None
-    if user.property_id is not None:
+    if not bool(getattr(user, "needs_property_assignment", False)) and user.property_id is not None:
         prop = db.scalar(select(Property).where(Property.id == user.property_id))
-    elif user.role == "hotel_owner":
-        prop = db.scalar(select(Property).where(Property.owner_id == user.id))
 
     if prop is None:
         raise HTTPException(

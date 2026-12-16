@@ -242,7 +242,7 @@ class TestUnifiedRoleLogin(unittest.TestCase):
             resp,
             self.db,
         )
-        self.assertEqual(res.account_type, "super_admin")
+        self.assertEqual(res.account_type, "SUPER_ADMIN")
         self.assertEqual(res.redirect_to, "/admin/dashboard")
         self.assertIsNotNone(res.user)
         cookies = _extract_cookies(resp)
@@ -325,7 +325,7 @@ class TestUnifiedRoleLogin(unittest.TestCase):
             resp,
             self.db,
         )
-        self.assertEqual(res.account_type, "hotel_owner")
+        self.assertEqual(res.account_type, "HOTEL_OWNER")
         self.assertEqual(res.redirect_to, "/hotel/dashboard")
         self.assertIsNotNone(res.user)
         cookies = _extract_cookies(resp)

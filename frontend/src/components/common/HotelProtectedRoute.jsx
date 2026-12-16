@@ -25,13 +25,5 @@ export default function HotelProtectedRoute() {
     return <Navigate to="/hotel/login" replace state={{ from: location }} />;
   }
 
-  if (
-    user?.role === 'hotel_owner' &&
-    user?.must_change_password &&
-    location.pathname !== '/hotel/change-password'
-  ) {
-    return <Navigate to="/hotel/change-password" replace />;
-  }
-
   return <Outlet />;
 }

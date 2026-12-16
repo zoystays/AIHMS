@@ -160,6 +160,18 @@ class TestOnboardingEnhancements(unittest.TestCase):
         self.assertEqual(cp_s.base_rate, 3600)
         self.assertEqual(ai_s.base_rate, 6500)
         self.assertEqual(ai_s.meal_inclusions, "All Meals + Selected House Beverages")
+        self.assertIn(ai_s.meal_plan, ("EP", "CP", "MAP", "AP"))
+        self.assertIn("_AI_S", ai_s.rate_plan_code or "")
+        self.assertIn("AI,", ai_s.label or "")
+        from app.services.onboarding import extract_original_meal_plan
+
+        self.assertEqual(extract_original_meal_plan(ai_s), "AI")
+
+        created_owner = self.db.scalar(select(User).where(User.id == res.owner_id))
+        self.assertIsNotNone(created_owner)
+        assert created_owner is not None
+        self.assertEqual(created_owner.phone_number, "9876543210")
+        self.assertEqual(created_owner.phone, "9876543210")
 
         # Duplicate rate type in same room rejected
         dup_payload = OnboardPropertyRequest(
@@ -226,11 +238,11 @@ class TestOnboardingEnhancements(unittest.TestCase):
         )
         res = submit_public_onboarding(payload, db=self.db)
         owner = self.db.scalar(select(User).where(User.id == res.owner_id))
-        self.assertTrue(owner.must_change_password)
+        self.assertFalse(owner.must_change_password)
         self.assertNotEqual(owner.password_hash, "UniqueTemp#123")
         self.assertTrue(verify_password("UniqueTemp#123", owner.password_hash))
 
-        # First login redirects to /hotel/change-password
+        # First login goes directly to /hotel/dashboard (no mandatory password reset)
         resp = Response()
         first_login = hotel_owner_login(
             LoginRequest(identifier="temp_owner@example.com", password="UniqueTemp#123"),
@@ -238,22 +250,35 @@ class TestOnboardingEnhancements(unittest.TestCase):
             resp,
             self.db,
         )
-        self.assertEqual(first_login.redirect_to, "/hotel/change-password")
-        self.assertTrue(first_login.user.must_change_password)
+        self.assertEqual(first_login.redirect_to, "/hotel/dashboard")
+        self.assertFalse(first_login.user.must_change_password)
 
-        # Protected Hotel Admin endpoint blocked before password change
+        # Even if must_change_password=True is set, login goes directly to /hotel/dashboard and approved portal is not blocked
+        owner.must_change_password = True
+        prop = self.db.scalar(select(Property).where(Property.id == res.property_id))
+        assert prop is not None
+        prop.is_active = True
+        self.db.commit()
+        login_flagged = hotel_owner_login(
+            LoginRequest(identifier="temp_owner@example.com", password="UniqueTemp#123"),
+            _make_request(),
+            Response(),
+            self.db,
+        )
+        self.assertEqual(login_flagged.redirect_to, "/hotel/dashboard")
+
         token, _ = create_access_session(self.db, owner, remember_me=False)
         from app.models import AuthSession
 
         sess = self.db.scalar(select(AuthSession).where(AuthSession.user_id == owner.id).limit(1))
-        with self.assertRaises(HTTPException) as ctx_block:
-            _resolve_owner_property(
-                request=_make_request({SESSION_COOKIE_NAME: token}),
-                property_id=None,
-                session_ctx=(owner, sess),
-                db=self.db,
-            )
-        self.assertEqual(ctx_block.exception.status_code, 403)
+        resolved_user, resolved_prop = _resolve_owner_property(
+            request=_make_request({SESSION_COOKIE_NAME: token}),
+            property_id=None,
+            session_ctx=(owner, sess),
+            db=self.db,
+        )
+        self.assertEqual(resolved_user.id, owner.id)
+        self.assertEqual(resolved_prop.id, res.property_id)
 
         # Cannot reuse temporary password
         with self.assertRaises(HTTPException) as ctx_same:
@@ -365,6 +390,9 @@ class TestOnboardingEnhancements(unittest.TestCase):
         )
         res = submit_public_onboarding(payload, db=self.db)
         rt = self.db.scalar(select(RoomType).where(RoomType.property_id == res.property_id))
+        prop = self.db.scalar(select(Property).where(Property.id == res.property_id))
+        assert prop is not None
+        prop.is_active = True
         owner = self.db.scalar(select(User).where(User.id == res.owner_id))
         owner.must_change_password = False
         self.db.commit()
@@ -418,7 +446,7 @@ class TestOnboardingEnhancements(unittest.TestCase):
         )
         res = submit_public_onboarding(payload, db=self.db)
         owner = self.db.scalar(select(User).where(User.id == res.owner_id))
-        self.assertTrue(owner.must_change_password)
+        self.assertFalse(owner.must_change_password)
         self.assertNotEqual(owner.password_hash, "Admin2123")
         self.assertTrue(verify_password("Admin2123", owner.password_hash))
 

@@ -15,8 +15,8 @@ function todayIso() {
 
 export default function UpdateRatesPage() {
   const { searchQuery = '' } = useOutletContext() || {};
-  const { hotelAccess, user } = useAuth();
-  const activePropertyId = hotelAccess?.property_id ?? user?.property_id ?? null;
+  const { hotelAccess, selectedPropertyId, user } = useAuth();
+  const activePropertyId = hotelAccess?.property_id ?? selectedPropertyId ?? user?.property_id ?? null;
   const [startDate, setStartDate] = useState(todayIso);
   const [grid, setGrid] = useState(null);
   const [edits, setEdits] = useState({});
