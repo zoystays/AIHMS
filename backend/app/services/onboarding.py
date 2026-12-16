@@ -133,8 +133,19 @@ def generate_short_slug(hotel_name: str, max_length: int = 48) -> str:
     if not tokens:
         return "hotel-property"
 
-    filtered = [t for t in tokens if t not in _STOPWORDS]
-    chosen = filtered if len(filtered) >= 2 else [t for t in tokens if t not in {"the", "a", "an"}] or tokens
+    filtered = [
+        t for i, t in enumerate(tokens)
+        if (i == 0 and t == "the") or t not in _STOPWORDS
+    ]
+    chosen = (
+        filtered
+        if len(filtered) >= 2
+        else [
+            t for i, t in enumerate(tokens)
+            if (i == 0 and t == "the") or t not in {"the", "a", "an"}
+        ]
+        or tokens
+    )
 
     slug_parts: list[str] = []
     cur_len = 0

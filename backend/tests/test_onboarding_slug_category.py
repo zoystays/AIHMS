@@ -35,9 +35,13 @@ class TestStandalonePublicOnboarding(unittest.TestCase):
         self.assertEqual(generate_short_slug("Grand Ocean Resort"), "grand-ocean-resort")
         self.assertEqual(generate_short_slug("Green Valley Stay"), "green-valley-stay")
         self.assertEqual(generate_short_slug("Royal Palace Hotel"), "royal-palace-hotel")
+        self.assertEqual(generate_short_slug("The Axsoras"), "the-axsoras")
+        self.assertEqual(generate_short_slug("The Grand Ocean Resort"), "the-grand-ocean-resort")
+        self.assertEqual(generate_short_slug("Axsoras Hotel"), "axsoras-hotel")
+        self.assertEqual(sanitize_manual_slug("The Axsoras"), "the-axsoras")
         self.assertEqual(
             generate_short_slug("The Grand Luxury Ocean View Resort"),
-            "grand-ocean-resort",
+            "the-grand-ocean-resort",
         )
         self.assertEqual(generate_short_slug("Onboard"), "onboard-hotel")
         with self.assertRaises(HTTPException) as ctx:
@@ -48,6 +52,9 @@ class TestStandalonePublicOnboarding(unittest.TestCase):
         db = MagicMock()
         db.scalar.side_effect = [101, 102, None]
         self.assertEqual(ensure_unique_slug(db, "abc-villa"), "abc-villa-3")
+
+        db.scalar.side_effect = [105, None]
+        self.assertEqual(ensure_unique_slug(db, generate_short_slug("The Axsoras")), "the-axsoras-2")
 
         db.scalar.side_effect = [None]
         res = preview_hotel_slug(hotel_name="ABC Villa", db=db)
