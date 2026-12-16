@@ -477,6 +477,24 @@ export const hotelOwnerApi = {
     return request('/hotel-admin/owned-properties');
   },
 
+  async authorizeAddHotelEntry() {
+    return request('/hotel-admin/properties/onboard-entry', {
+      method: 'POST',
+    });
+  },
+
+  async getAddHotelEntryStatus() {
+    return request('/hotel-admin/properties/onboard-entry/status', {
+      noCache: true,
+    });
+  },
+
+  async clearAddHotelEntry() {
+    return request('/hotel-admin/properties/onboard-entry', {
+      method: 'DELETE',
+    });
+  },
+
   async onboardAdditionalProperty(payload) {
     const res = await request('/hotel-admin/properties/onboard', {
       method: 'POST',

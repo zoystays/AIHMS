@@ -64,13 +64,44 @@ const createEmptyRoom = () => ({
 
 export default function OnboardPropertyPage() {
   const navigate = useNavigate();
-  const { user, isHotelOwner, authLoading, refreshOwnerProperties } = useAuth();
-  const isOwnerMode = Boolean(!authLoading && isHotelOwner);
+  const { isHotelOwner, authLoading, refreshOwnerProperties } = useAuth();
+  const [isOwnerMode, setIsOwnerMode] = useState(false);
+  const [entryOwner, setEntryOwner] = useState(null);
   const [completed, setCompleted] = useState(null);
   const [copiedFinalUrl, setCopiedFinalUrl] = useState(false);
   const [slugPreview, setSlugPreview] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    if (authLoading) return () => { active = false; };
+    if (!isHotelOwner) {
+      setIsOwnerMode(false);
+      setEntryOwner(null);
+      return () => { active = false; };
+    }
+    hotelOwnerApi
+      .getAddHotelEntryStatus()
+      .then((res) => {
+        if (!active) return;
+        if (res?.authorized) {
+          setIsOwnerMode(true);
+          setEntryOwner(res.owner || null);
+        } else {
+          setIsOwnerMode(false);
+          setEntryOwner(null);
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setIsOwnerMode(false);
+        setEntryOwner(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [authLoading, isHotelOwner]);
 
   const [property, setProperty] = useState({
     hotel_name: '',
@@ -806,7 +837,7 @@ export default function OnboardPropertyPage() {
                   Adding under your authenticated Hotel Owner account
                 </div>
                 <div className="text-xs text-slate-500 mt-0.5">
-                  {user?.full_name || 'Hotel Owner'} · {user?.email || ''} — No duplicate owner account will be created. The new property will start as Pending Approval.
+                  {entryOwner?.full_name || 'Hotel Owner'} · {entryOwner?.email || ''} — No duplicate owner account will be created. The new property will start as Pending Approval.
                 </div>
               </div>
             </div>
@@ -887,7 +918,14 @@ export default function OnboardPropertyPage() {
         <div className="flex items-center justify-end gap-3 pt-1">
           <button
             type="button"
-            onClick={() => navigate(isOwnerMode ? '/hotel/hotels' : '/hotel/login')}
+            onClick={async () => {
+              if (isOwnerMode) {
+                await hotelOwnerApi.clearAddHotelEntry().catch(() => {});
+                navigate('/hotel/hotels');
+              } else {
+                navigate('/hotel/login');
+              }
+            }}
             disabled={submitting}
             className="px-5 py-2.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-[13px] font-semibold text-slate-700 cursor-pointer"
           >

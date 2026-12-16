@@ -22,6 +22,10 @@ from app.models import AuthSession, HotelOwnership, Property, User
 
 SESSION_COOKIE_NAME = "aihms_session"
 HOTEL_ACCESS_COOKIE_NAME = "aihms_hotel_access"
+ONBOARD_ENTRY_COOKIE_NAME = "aihms_onboard_entry"
+ONBOARD_ENTRY_TTL_SECONDS = 30 * 60
+_ONBOARD_ENTRY_NONCES: dict[str, tuple[int, int, float]] = {}
+_ONBOARD_ENTRY_LOCK = Lock()
 
 CANONICAL_ROLES = (
     "SUPER_ADMIN",
@@ -397,6 +401,89 @@ def get_active_hotel_access_property_id(
     if isinstance(prop_id, int) and prop_id > 0:
         return prop_id
     return None
+
+
+def _prune_expired_onboard_nonces(now_ts: float) -> None:
+    expired = [k for k, (_uid, _jti, exp_ts) in _ONBOARD_ENTRY_NONCES.items() if exp_ts <= now_ts]
+    for k in expired:
+        _ONBOARD_ENTRY_NONCES.pop(k, None)
+
+
+def create_onboard_entry_token(user: User, session_row: AuthSession) -> tuple[str, int]:
+    """Issue a short-lived, single-use JWT bound to the authenticated HOTEL_OWNER session."""
+    now_utc = datetime.now(timezone.utc)
+    now_ts = now_utc.timestamp()
+    exp_ts = now_ts + ONBOARD_ENTRY_TTL_SECONDS
+    nonce = secrets.token_urlsafe(24)
+    with _ONBOARD_ENTRY_LOCK:
+        _prune_expired_onboard_nonces(now_ts)
+        _ONBOARD_ENTRY_NONCES[nonce] = (int(user.id), session_row.jti, exp_ts)
+    payload = {
+        "sub": str(user.id),
+        "jti": session_row.jti,
+        "nonce": nonce,
+        "purpose": "hotel_owner_add_property_entry",
+        "iat": int(now_ts),
+        "exp": int(exp_ts),
+    }
+    token = jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+    return token, ONBOARD_ENTRY_TTL_SECONDS
+
+
+def verify_onboard_entry_token(
+    request: Request,
+    user: User,
+    session_row: AuthSession,
+    consume: bool = False,
+) -> bool:
+    """Verify (and optionally consume) the signed HttpOnly Add Hotel entry token."""
+    if normalize_role(user.role) != "HOTEL_OWNER":
+        return False
+    raw_token = request.cookies.get(ONBOARD_ENTRY_COOKIE_NAME)
+    if not raw_token:
+        return False
+    try:
+        payload = jwt.decode(
+            raw_token,
+            settings.jwt_secret_key,
+            algorithms=[settings.jwt_algorithm],
+        )
+    except InvalidTokenError:
+        return False
+
+    if payload.get("purpose") != "hotel_owner_add_property_entry":
+        return False
+    if str(payload.get("sub", "")) != str(user.id):
+        return False
+    token_jti = str(payload.get("jti", ""))
+    if not token_jti or not secrets.compare_digest(token_jti, session_row.jti):
+        return False
+    nonce = str(payload.get("nonce", ""))
+    if not nonce:
+        return False
+
+    now_ts = datetime.now(timezone.utc).timestamp()
+    with _ONBOARD_ENTRY_LOCK:
+        _prune_expired_onboard_nonces(now_ts)
+        entry = _ONBOARD_ENTRY_NONCES.get(nonce)
+        if entry is None:
+            return False
+        stored_uid, stored_jti, exp_ts = entry
+        if exp_ts <= now_ts or stored_uid != int(user.id) or not secrets.compare_digest(stored_jti, session_row.jti):
+            _ONBOARD_ENTRY_NONCES.pop(nonce, None)
+            return False
+        if consume:
+            _ONBOARD_ENTRY_NONCES.pop(nonce, None)
+        return True
+
+
+def revoke_onboard_entry_token(
+    request: Request,
+    user: User,
+    session_row: AuthSession,
+) -> None:
+    """Consume/revoke any active Add Hotel entry token for the current session."""
+    verify_onboard_entry_token(request, user, session_row, consume=True)
 
 
 def get_property_approval_status(db: Session, prop: Property) -> str:

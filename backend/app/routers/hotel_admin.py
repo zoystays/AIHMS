@@ -3,7 +3,7 @@
 from datetime import date, timedelta
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import case, func, select, text
 from sqlalchemy.exc import SQLAlchemyError
@@ -23,12 +23,17 @@ from app.models import (
 )
 from app.schemas import OnboardPropertyRequest, OnboardPropertyResponse
 from app.security import (
+    ONBOARD_ENTRY_COOKIE_NAME,
+    cookie_security_params,
+    create_onboard_entry_token,
     get_active_hotel_access_property_id,
     get_current_session,
     get_owner_properties,
     get_property_approval_status,
     normalize_role,
     resolve_hotel_context,
+    revoke_onboard_entry_token,
+    verify_onboard_entry_token,
 )
 from app.services.onboarding import complete_property_onboarding, extract_original_meal_plan
 
@@ -100,6 +105,75 @@ def owner_list_properties(
     }
 
 
+@router.post("/properties/onboard-entry")
+def issue_owner_onboard_entry(
+    request: Request,
+    response: Response,
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+) -> dict[str, Any]:
+    """Issue a short-lived, single-use HttpOnly entry token when HOTEL_OWNER clicks Add Hotel."""
+    user, session_row = session_ctx
+    if normalize_role(user.role) != "HOTEL_OWNER":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only authenticated Hotel Owners can initiate additional-property onboarding.",
+        )
+    token, max_age = create_onboard_entry_token(user, session_row)
+    secure_cookie, samesite = cookie_security_params(request)
+    response.set_cookie(
+        key=ONBOARD_ENTRY_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        secure=secure_cookie,
+        samesite=samesite,
+        max_age=max_age,
+        path="/",
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return {"authorized": True, "expires_in": max_age}
+
+
+@router.get("/properties/onboard-entry/status")
+def check_owner_onboard_entry_status(
+    request: Request,
+    response: Response,
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+) -> dict[str, Any]:
+    """Check whether the current session holds a valid explicit Add Hotel entry authorization."""
+    user, session_row = session_ctx
+    response.headers["Cache-Control"] = "no-store"
+    if not verify_onboard_entry_token(request, user, session_row, consume=False):
+        return {"authorized": False}
+    return {
+        "authorized": True,
+        "owner": {
+            "full_name": user.full_name,
+            "email": user.email,
+            "phone_number": user.phone_number or "",
+        },
+    }
+
+
+@router.delete("/properties/onboard-entry")
+def clear_owner_onboard_entry(
+    request: Request,
+    response: Response,
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+) -> dict[str, bool]:
+    """Clear/revoke any temporary Add Hotel entry authorization on cancel or exit."""
+    user, session_row = session_ctx
+    revoke_onboard_entry_token(request, user, session_row)
+    secure_cookie, samesite = cookie_security_params(request)
+    response.delete_cookie(
+        key=ONBOARD_ENTRY_COOKIE_NAME,
+        path="/",
+        secure=secure_cookie,
+        samesite=samesite,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return {"cleared": True}
+
+
 @router.post(
     "/properties/onboard",
     response_model=OnboardPropertyResponse,
@@ -107,16 +181,30 @@ def owner_list_properties(
 )
 def owner_onboard_additional_property(
     payload: OnboardPropertyRequest,
+    request: Request,
+    response: Response,
     session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
     db: Session = Depends(get_db),
 ) -> OnboardPropertyResponse:
     """Register an additional property under the authenticated HOTEL_OWNER account."""
-    user, _session_row = session_ctx
+    user, session_row = session_ctx
     if normalize_role(user.role) != "HOTEL_OWNER":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only authenticated Hotel Owners can add properties to their account.",
         )
+    if not verify_onboard_entry_token(request, user, session_row, consume=True):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Missing, expired, or already used Add Hotel authorization. Please click Add Hotel from My Hotels.",
+        )
+    secure_cookie, samesite = cookie_security_params(request)
+    response.delete_cookie(
+        key=ONBOARD_ENTRY_COOKIE_NAME,
+        path="/",
+        secure=secure_cookie,
+        samesite=samesite,
+    )
     country = (payload.country_code or "IN").strip().upper()
     if country != "IN":
         raise HTTPException(

@@ -33,6 +33,7 @@ export default function HotelOwnerHotelsPage() {
   }, []);
 
   useEffect(() => {
+    hotelOwnerApi.clearAddHotelEntry().catch(() => {});
     loadProperties();
   }, [loadProperties]);
 
@@ -63,7 +64,14 @@ export default function HotelOwnerHotelsPage() {
           </button>
           <button
             type="button"
-            onClick={() => navigate('/hotel/onboard')}
+            onClick={async () => {
+              try {
+                await hotelOwnerApi.authorizeAddHotelEntry();
+                navigate('/hotel/onboard');
+              } catch (err) {
+                setError(err?.message || 'Unable to authorize Add Hotel onboarding.');
+              }
+            }}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0E63C6] hover:bg-[#0B53A8] text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer"
           >
             <Plus className="w-4 h-4" />

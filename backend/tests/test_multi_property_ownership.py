@@ -18,6 +18,9 @@ from app.database import Base
 from app.models import AuthSession, HotelOwnership, Property, User
 from app.routers.auth import hotel_owner_login
 from app.routers.hotel_admin import (
+    check_owner_onboard_entry_status,
+    clear_owner_onboard_entry,
+    issue_owner_onboard_entry,
     owner_dashboard,
     owner_list_properties,
     owner_onboard_additional_property,
@@ -25,7 +28,12 @@ from app.routers.hotel_admin import (
 from app.routers.public_onboarding import submit_public_onboarding
 from app.routers.super_admin import update_hotel_approval
 from app.schemas import HotelApprovalUpdateRequest, LoginRequest, OnboardPropertyRequest
-from app.security import SESSION_COOKIE_NAME, create_access_session, get_property_approval_status
+from app.security import (
+    ONBOARD_ENTRY_COOKIE_NAME,
+    SESSION_COOKIE_NAME,
+    create_access_session,
+    get_property_approval_status,
+)
 
 
 def _make_request(cookies: dict[str, str] | None = None) -> Request:
@@ -101,6 +109,24 @@ class TestMultiPropertyOwnership(unittest.TestCase):
         assert sess is not None
         return _make_request({SESSION_COOKIE_NAME: token}), (user, sess)
 
+    def _authorize_onboard_entry(
+        self, req: Request, ctx: tuple[User, AuthSession]
+    ) -> Request:
+        resp = Response()
+        issue_owner_onboard_entry(request=req, response=resp, session_ctx=ctx)
+        entry_val = ""
+        for hdr_name, hdr_val in resp.raw_headers:
+            if hdr_name.lower() == b"set-cookie":
+                decoded = hdr_val.decode("latin-1")
+                prefix = f"{ONBOARD_ENTRY_COOKIE_NAME}="
+                if decoded.startswith(prefix):
+                    entry_val = decoded[len(prefix):].split(";", 1)[0]
+                    break
+        assert entry_val, "Expected onboard entry cookie to be set"
+        cookies = dict(req.cookies)
+        cookies[ONBOARD_ENTRY_COOKIE_NAME] = entry_val
+        return _make_request(cookies)
+
     def test_first_and_additional_properties_with_independent_approvals_and_isolation(self) -> None:
         # 1. First-time owner onboarding creates 1 owner + 1 pending property
         res1 = submit_public_onboarding(
@@ -139,8 +165,11 @@ class TestMultiPropertyOwnership(unittest.TestCase):
         self.assertEqual(dash1["property"]["id"], prop1.id)
 
         # 2 & 4. Existing owner adds a second property without creating a duplicate owner account
+        entry_req_2 = self._authorize_onboard_entry(req_a, ctx_a)
         res2 = owner_onboard_additional_property(
             _build_onboarding_payload("Lakeview Palace Two", city="Udaipur", with_owner=False),
+            request=entry_req_2,
+            response=Response(),
             session_ctx=ctx_a,
             db=self.db,
         )
@@ -151,8 +180,11 @@ class TestMultiPropertyOwnership(unittest.TestCase):
         self.assertEqual(owner_count, 1)
 
         # 3 & 5. Owner adds a third property while second is still pending; independent approval statuses
+        entry_req_3 = self._authorize_onboard_entry(req_a, ctx_a)
         res3 = owner_onboard_additional_property(
             _build_onboarding_payload("Desert Camp Three", city="Jaisalmer", with_owner=False),
+            request=entry_req_3,
+            response=Response(),
             session_ctx=ctx_a,
             db=self.db,
         )
@@ -206,6 +238,8 @@ class TestMultiPropertyOwnership(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx_non_owner:
             owner_onboard_additional_property(
                 _build_onboarding_payload("Blocked Non Owner", with_owner=False),
+                request=req_a,
+                response=Response(),
                 session_ctx=(non_owner, ctx_a[1]),
                 db=self.db,
             )
@@ -415,6 +449,131 @@ class TestMultiPropertyOwnership(unittest.TestCase):
         finally:
             udb.close()
             unmigrated_engine.dispose()
+
+    def test_context_controlled_onboard_entry_token_lifecycle(self) -> None:
+        from unittest.mock import patch
+
+        res1 = submit_public_onboarding(
+            _build_onboarding_payload("Entry Owner Primary", with_owner=True, owner_email="entry_owner@example.com"),
+            db=self.db,
+        )
+        owner = self.db.scalar(select(User).where(User.id == res1.owner_id))
+        assert owner is not None
+        owner.must_change_password = False
+        self.db.commit()
+
+        req, ctx = self._create_session_ctx(owner)
+
+        # 1. Direct /hotel/onboard without Add Hotel entry authorization -> unauthorized
+        status_missing = check_owner_onboard_entry_status(request=req, response=Response(), session_ctx=ctx)
+        self.assertEqual(status_missing, {"authorized": False})
+        with self.assertRaises(HTTPException) as missing_exc:
+            owner_onboard_additional_property(
+                _build_onboarding_payload("Blocked Without Entry", with_owner=False),
+                request=req,
+                response=Response(),
+                session_ctx=ctx,
+                db=self.db,
+            )
+        self.assertEqual(missing_exc.exception.status_code, 403)
+
+        # 2. Issuing entry authorization allows repeated non-consuming status checks (page refresh)
+        auth_req = self._authorize_onboard_entry(req, ctx)
+        status_ok_1 = check_owner_onboard_entry_status(request=auth_req, response=Response(), session_ctx=ctx)
+        status_ok_2 = check_owner_onboard_entry_status(request=auth_req, response=Response(), session_ctx=ctx)
+        self.assertTrue(status_ok_1["authorized"])
+        self.assertTrue(status_ok_2["authorized"])
+        self.assertEqual(status_ok_1["owner"]["email"], "entry_owner@example.com")
+
+        # 3. Cross-user / cross-session cannot use another owner's entry token
+        res_other = submit_public_onboarding(
+            _build_onboarding_payload("Other Entry Owner", with_owner=True, owner_email="other_entry@example.com"),
+            db=self.db,
+        )
+        other_owner = self.db.scalar(select(User).where(User.id == res_other.owner_id))
+        assert other_owner is not None
+        other_req, other_ctx = self._create_session_ctx(other_owner)
+        cross_req = _make_request({
+            SESSION_COOKIE_NAME: other_req.cookies[SESSION_COOKIE_NAME],
+            ONBOARD_ENTRY_COOKIE_NAME: auth_req.cookies[ONBOARD_ENTRY_COOKIE_NAME],
+        })
+        self.assertEqual(
+            check_owner_onboard_entry_status(request=cross_req, response=Response(), session_ctx=other_ctx),
+            {"authorized": False},
+        )
+        with self.assertRaises(HTTPException) as cross_exc:
+            owner_onboard_additional_property(
+                _build_onboarding_payload("Blocked Cross Session", with_owner=False),
+                request=cross_req,
+                response=Response(),
+                session_ctx=other_ctx,
+                db=self.db,
+            )
+        self.assertEqual(cross_exc.exception.status_code, 403)
+
+        # 4. Submitting consumes the single-use token; replay is rejected
+        submit_resp = Response()
+        res2 = owner_onboard_additional_property(
+            _build_onboarding_payload("Authorized Second Property", city="Pune", with_owner=False),
+            request=auth_req,
+            response=submit_resp,
+            session_ctx=ctx,
+            db=self.db,
+        )
+        self.assertEqual(res2.owner_id, owner.id)
+        self.assertEqual(
+            check_owner_onboard_entry_status(request=auth_req, response=Response(), session_ctx=ctx),
+            {"authorized": False},
+        )
+        with self.assertRaises(HTTPException) as replay_exc:
+            owner_onboard_additional_property(
+                _build_onboarding_payload("Replayed Entry Token", with_owner=False),
+                request=auth_req,
+                response=Response(),
+                session_ctx=ctx,
+                db=self.db,
+            )
+        self.assertEqual(replay_exc.exception.status_code, 403)
+
+        # 5. Cancel / clear revokes an active entry token
+        cancel_req = self._authorize_onboard_entry(req, ctx)
+        self.assertTrue(
+            check_owner_onboard_entry_status(request=cancel_req, response=Response(), session_ctx=ctx)["authorized"]
+        )
+        clear_owner_onboard_entry(request=cancel_req, response=Response(), session_ctx=ctx)
+        self.assertEqual(
+            check_owner_onboard_entry_status(request=cancel_req, response=Response(), session_ctx=ctx),
+            {"authorized": False},
+        )
+        with self.assertRaises(HTTPException) as cancelled_exc:
+            owner_onboard_additional_property(
+                _build_onboarding_payload("Cancelled Entry Token", with_owner=False),
+                request=cancel_req,
+                response=Response(),
+                session_ctx=ctx,
+                db=self.db,
+            )
+        self.assertEqual(cancelled_exc.exception.status_code, 403)
+
+        # 6. Expired entry token is rejected
+        from app.security import _ONBOARD_ENTRY_NONCES
+
+        exp_req = self._authorize_onboard_entry(req, ctx)
+        for k, (uid, jti, _exp) in list(_ONBOARD_ENTRY_NONCES.items()):
+            _ONBOARD_ENTRY_NONCES[k] = (uid, jti, 0.0)
+        self.assertEqual(
+            check_owner_onboard_entry_status(request=exp_req, response=Response(), session_ctx=ctx),
+            {"authorized": False},
+        )
+        with self.assertRaises(HTTPException) as expired_exc:
+            owner_onboard_additional_property(
+                _build_onboarding_payload("Expired Entry Token", with_owner=False),
+                request=exp_req,
+                response=Response(),
+                session_ctx=ctx,
+                db=self.db,
+            )
+        self.assertEqual(expired_exc.exception.status_code, 403)
 
 
 if __name__ == "__main__":
