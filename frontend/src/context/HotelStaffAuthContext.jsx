@@ -1,11 +1,16 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { hotelStaffApi } from '../services/api';
+import { hotelStaffApi, setUnauthorizedHandler } from '../services/api';
 
 const HotelStaffAuthContext = createContext(null);
 
 export function HotelStaffAuthProvider({ children }) {
   const [staffUser, setStaffUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => setStaffUser(null), 'hotel_staff');
+    return () => setUnauthorizedHandler(null, 'hotel_staff');
+  }, []);
 
   useEffect(() => {
     let cancelled = false;

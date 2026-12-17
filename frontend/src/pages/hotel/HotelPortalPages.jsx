@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { hotelOwnerApi } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
@@ -199,7 +199,7 @@ export function HotelRoomsPage() {
             <thead>
               <tr className="border-b border-slate-200 bg-[#F8FAFC] text-xs font-semibold text-slate-500 uppercase">
                 <th className="py-3 px-4">Room Category</th>
-                <th className="py-3 px-4">Code</th>
+                <th className="py-3 px-4">Room Code</th>
                 <th className="py-3 px-4">Total Rooms</th>
                 <th className="py-3 px-4">Available Today</th>
               </tr>
@@ -221,46 +221,166 @@ export function HotelRoomsPage() {
   );
 }
 
+function extractOccupancyLabel(rp) {
+  const rawCode = (rp.code || '').trim();
+  if (rawCode.includes('-')) {
+    const suffix = rawCode.slice(rawCode.lastIndexOf('-') + 1).trim().toUpperCase();
+    if (suffix) return suffix;
+  }
+  const rawLabel = (rp.label || '').trim();
+  if (rawLabel.includes(',')) {
+    const suffix = rawLabel.slice(rawLabel.lastIndexOf(',') + 1).trim().toUpperCase();
+    if (suffix) return suffix;
+  }
+  return rawLabel || rawCode || '—';
+}
+
 export function HotelRatesPage() {
+  const { selectedPropertyId } = useAuth();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError('');
     hotelOwnerApi
       .getRates()
-      .then(setData)
-      .catch((e) => setError(e?.message || 'Failed to load rates.'))
-      .finally(() => setLoading(false));
-  }, []);
+      .then((res) => {
+        if (!cancelled) setData(res);
+      })
+      .catch((e) => {
+        if (!cancelled) setError(e?.message || 'Failed to load rates.');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedPropertyId]);
+
+  const groupedRates = useMemo(() => {
+    const roomMap = new Map();
+    for (const rp of data?.rates || []) {
+      const roomKey = rp.room_code || rp.room_name || 'ROOM';
+      const mealPlan = (rp.meal_plan || '—').toUpperCase();
+      if (!roomMap.has(roomKey)) {
+        roomMap.set(roomKey, new Map());
+      }
+      const mealMap = roomMap.get(roomKey);
+      if (!mealMap.has(mealPlan)) {
+        mealMap.set(mealPlan, []);
+      }
+      mealMap.get(mealPlan).push({
+        ...rp,
+        mealPlan,
+        occupancy: extractOccupancyLabel(rp),
+      });
+    }
+
+    const rows = [];
+    let roomGroupIndex = 0;
+    for (const mealMap of roomMap.values()) {
+      const mealEntries = Array.from(mealMap.entries());
+      const roomRowSpan = mealEntries.reduce((sum, [, items]) => sum + items.length, 0);
+      if (roomRowSpan === 0) continue;
+
+      let roomRendered = false;
+      mealEntries.forEach(([mealPlan, items], mealGroupIdx) => {
+        items.forEach((item, idx) => {
+          const isNewRoomGroup = !roomRendered && roomGroupIndex > 0;
+          const isNewMealGroup = (idx === 0 && mealGroupIdx > 0) || isNewRoomGroup;
+          rows.push({
+            ...item,
+            roomRowSpan: !roomRendered ? roomRowSpan : 0,
+            mealRowSpan: idx === 0 ? items.length : 0,
+            isNewRoomGroup,
+            isNewMealGroup,
+            mealPlan,
+          });
+          roomRendered = true;
+        });
+      });
+      roomGroupIndex += 1;
+    }
+    return rows;
+  }, [data]);
 
   return (
     <div className="space-y-5 max-w-[1440px] mx-auto">
       <h1 className="text-[22px] font-bold text-slate-900">Rates</h1>
       <PageState loading={loading} error={error}>
         <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-          <table className="w-full text-left border-collapse text-[13px]">
-            <thead>
-              <tr className="border-b border-slate-200 bg-[#F8FAFC] text-xs font-semibold text-slate-500 uppercase">
-                <th className="py-3 px-4">Room</th>
-                <th className="py-3 px-4">Rate Plan</th>
-                <th className="py-3 px-4">Meal Plan</th>
-                <th className="py-3 px-4 text-right">Base Rate (INR)</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {(data?.rates || []).map((rp) => (
-                <tr key={rp.id}>
-                  <td className="py-3 px-4 font-semibold text-slate-900">{rp.room_name}</td>
-                  <td className="py-3 px-4">{rp.label}</td>
-                  <td className="py-3 px-4 text-slate-600">{rp.meal_plan || '—'}</td>
-                  <td className="py-3 px-4 text-right font-bold text-[#1D63C6]">
-                    ₹{Number(rp.base_rate || 0).toLocaleString('en-IN')}
-                  </td>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-[13px] min-w-[600px]">
+              <thead>
+                <tr className="border-b border-slate-200 bg-[#F8FAFC] text-xs font-semibold text-slate-500 uppercase">
+                  <th className="py-3 px-4 border-r border-slate-200">Room Type</th>
+                  <th className="py-3 px-4 border-r border-slate-200">Meal Plan</th>
+                  <th className="py-3 px-4 border-r border-slate-200">Occupancy</th>
+                  <th className="py-3 px-4 text-right">Base Rate (INR)</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {groupedRates.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="py-10 text-center text-sm text-slate-500">
+                      No rate plans found for this property.
+                    </td>
+                  </tr>
+                ) : (
+                  groupedRates.map((rp) => (
+                    <tr
+                      key={rp.id}
+                      className={`hover:bg-slate-50/70 transition-colors ${
+                        rp.isNewMealGroup ? '!border-t-[1.5px] !border-t-slate-400' : ''
+                      }`}
+                    >
+                      {rp.roomRowSpan > 0 && (
+                        <td
+                          rowSpan={rp.roomRowSpan}
+                          className={`py-3.5 px-4 align-middle bg-white border-r border-slate-200 ${
+                            rp.isNewRoomGroup ? '!border-t-[1.5px] !border-t-slate-400' : ''
+                          }`}
+                        >
+                          <div className="font-semibold text-slate-900">{rp.room_name}</div>
+                          {rp.room_code && (
+                            <div className="text-[11px] text-slate-500 mt-0.5">{rp.room_code}</div>
+                          )}
+                        </td>
+                      )}
+                      {rp.mealRowSpan > 0 && (
+                        <td
+                          rowSpan={rp.mealRowSpan}
+                          className={`py-3.5 px-4 align-middle bg-slate-50/40 border-r border-slate-200 font-semibold text-slate-800 ${
+                            rp.isNewMealGroup ? '!border-t-[1.5px] !border-t-slate-400' : ''
+                          }`}
+                        >
+                          {rp.mealPlan}
+                        </td>
+                      )}
+                      <td
+                        className={`py-3 px-4 border-r border-slate-200 font-medium text-slate-700 ${
+                          rp.isNewMealGroup ? '!border-t-[1.5px] !border-t-slate-400' : ''
+                        }`}
+                      >
+                        {rp.occupancy}
+                      </td>
+                      <td
+                        className={`py-3 px-4 text-right font-bold text-[#1D63C6] ${
+                          rp.isNewMealGroup ? '!border-t-[1.5px] !border-t-slate-400' : ''
+                        }`}
+                      >
+                        ₹{Number(rp.base_rate || 0).toLocaleString('en-IN')}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </PageState>
     </div>
@@ -290,11 +410,11 @@ export function HotelReservationsPage() {
               <thead>
                 <tr className="border-b border-slate-200 bg-[#F8FAFC] text-xs font-semibold text-slate-500 uppercase">
                   <th className="py-3 px-4">Booking ID</th>
-                  <th className="py-3 px-4">Guest</th>
                   <th className="py-3 px-4">Channel</th>
-                  <th className="py-3 px-4">Stay Dates</th>
+                  <th className="py-3 px-4">Check-in</th>
+                  <th className="py-3 px-4">Check-out</th>
                   <th className="py-3 px-4">Amount</th>
-                  <th className="py-3 px-4">State</th>
+                  <th className="py-3 px-4">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -308,11 +428,9 @@ export function HotelReservationsPage() {
                   bookings.map((b) => (
                     <tr key={b.id}>
                       <td className="py-3 px-4 font-semibold text-[#1D63C6]">#{b.booking_id}</td>
-                      <td className="py-3 px-4">{b.customer_name}</td>
                       <td className="py-3 px-4">{b.channel}</td>
-                      <td className="py-3 px-4 text-slate-600">
-                        {b.checkin_date} → {b.checkout_date}
-                      </td>
+                      <td className="py-3 px-4 text-slate-600">{b.checkin_date}</td>
+                      <td className="py-3 px-4 text-slate-600">{b.checkout_date}</td>
                       <td className="py-3 px-4 font-semibold">
                         ₹{Number(b.amount_after_tax || 0).toLocaleString('en-IN')}
                       </td>

@@ -115,6 +115,81 @@ _ENUM_SAFE_MEAL_PLAN: dict[str, str] = {
 
 _VALID_MEAL_PLAN_CODES = frozenset({"EP", "CP", "MAP", "AP", "AI", "UAI", "BBP", "DP"})
 
+MAX_SUPPORTED_OCCUPANCY = 10
+
+OCCUPANCY_CODES_BY_GUESTS: dict[int, str] = {
+    1: "SGL",
+    2: "DBL",
+    3: "TPL",
+    4: "QDPL",
+    5: "5PAX",
+    6: "6PAX",
+    7: "7PAX",
+    8: "8PAX",
+    9: "9PAX",
+    10: "10PAX",
+}
+
+_OCCUPANCY_GUESTS_BY_TOKEN: dict[str, int] = {
+    "SGL": 1,
+    "S": 1,
+    "SINGLE": 1,
+    "1PAX": 1,
+    "DBL": 2,
+    "D": 2,
+    "DOUBLE": 2,
+    "2PAX": 2,
+    "TPL": 3,
+    "TRIPLE": 3,
+    "3PAX": 3,
+    "QDPL": 4,
+    "QUAD": 4,
+    "4PAX": 4,
+    "5PAX": 5,
+    "6PAX": 6,
+    "7PAX": 7,
+    "8PAX": 8,
+    "9PAX": 9,
+    "10PAX": 10,
+}
+
+
+def get_occupancy_code_for_guests(guests: int) -> str | None:
+    """Return canonical occupancy code (SGL..10PAX) for 1..10 guests."""
+    return OCCUPANCY_CODES_BY_GUESTS.get(guests)
+
+
+def extract_rate_plan_occupancy_guests(rp: RatePlan) -> int | None:
+    """Extract guest count (1..10) from RatePlan code/rate_plan_code/label/name, preserving legacy S/D."""
+    raw_code = (getattr(rp, "code", None) or "").strip().upper()
+    if raw_code and "-" in raw_code:
+        suffix = raw_code.rsplit("-", 1)[-1].strip()
+        if suffix in _OCCUPANCY_GUESTS_BY_TOKEN:
+            return _OCCUPANCY_GUESTS_BY_TOKEN[suffix]
+
+    raw_rpc = (getattr(rp, "rate_plan_code", None) or "").strip().upper()
+    if raw_rpc and "_" in raw_rpc:
+        suffix = raw_rpc.rsplit("_", 1)[-1].strip()
+        if suffix in _OCCUPANCY_GUESTS_BY_TOKEN:
+            return _OCCUPANCY_GUESTS_BY_TOKEN[suffix]
+
+    for text_attr in ("label", "name"):
+        raw_text = (getattr(rp, text_attr, None) or "").strip().upper()
+        if "," in raw_text:
+            suffix = raw_text.rsplit(",", 1)[-1].strip()
+            if suffix in _OCCUPANCY_GUESTS_BY_TOKEN:
+                return _OCCUPANCY_GUESTS_BY_TOKEN[suffix]
+
+    return None
+
+
+def extract_rate_plan_occupancy_code(rp: RatePlan) -> str | None:
+    """Return canonical occupancy code (SGL..10PAX) for a RatePlan, mapping legacy S->SGL, D->DBL."""
+    guests = extract_rate_plan_occupancy_guests(rp)
+    if guests is None:
+        return None
+    return OCCUPANCY_CODES_BY_GUESTS.get(guests)
+
 
 def extract_original_meal_plan(rp: RatePlan) -> str:
     """Recover the exact 8-plan code from RatePlan.code / rate_plan_code / meal_plan."""
@@ -518,47 +593,30 @@ def complete_property_onboarding(
                     )
                     physical_rooms_created += 1
 
+            occ_cap = min(max(1, int(room.max_guests)), MAX_SUPPORTED_OCCUPANCY)
             for plan_idx, (meal, plan_rate, inclusions, num_meals) in enumerate(resolved_plans):
                 enum_meal = _ENUM_SAFE_MEAL_PLAN.get(meal, "EP")
-                rp_single = RatePlan(
-                    property_id=prop.id,
-                    room_type_id=rt.id,
-                    code=f"{meal.lower()}-s",
-                    rate_plan_code=f"{candidate[:20].upper()}_{meal}_S",
-                    label=f"{room_upper} {meal}, S",
-                    name=f"{room_upper} {meal}, S",
-                    meal_plan=enum_meal,
-                    meal_inclusions=inclusions,
-                    base_rate=plan_rate,
-                    is_bold=(plan_idx == 0),
-                    sort_order=plan_idx * 2 + 1,
-                )
-                db.add(rp_single)
-                db.flush()
-                db.add(RatePlanConfig(rate_plan_id=rp_single.id, num_meals=num_meals, is_selected=True))
-
-                if room.max_guests >= 2:
-                    double_rate = plan_rate + (room.extra_adult_rate or 0) if included_adults == 1 else plan_rate
-                    rp_double = RatePlan(
+                for occ_guests in range(1, occ_cap + 1):
+                    occ_code = OCCUPANCY_CODES_BY_GUESTS[occ_guests]
+                    rp_occ = RatePlan(
                         property_id=prop.id,
                         room_type_id=rt.id,
-                        code=f"{meal.lower()}-d",
-                        rate_plan_code=f"{candidate[:20].upper()}_{meal}_D",
-                        label=f"{room_upper} {meal}, D",
-                        name=f"{room_upper} {meal}, D",
+                        code=f"{meal.lower()}-{occ_code.lower()}",
+                        rate_plan_code=f"{candidate[:20].upper()}_{meal}_{occ_code}"[:40],
+                        label=f"{room_upper} {meal}, {occ_code}",
+                        name=f"{room_upper} {meal}, {occ_code}",
                         meal_plan=enum_meal,
                         meal_inclusions=inclusions,
-                        base_rate=double_rate,
-                        is_bold=False,
-                        sort_order=plan_idx * 2 + 2,
+                        base_rate=plan_rate,
+                        is_bold=(plan_idx == 0 and occ_guests == 1),
+                        sort_order=plan_idx * occ_cap + occ_guests,
                     )
-                    db.add(rp_double)
+                    db.add(rp_occ)
                     db.flush()
                     db.add(
                         RatePlanConfig(
-                            rate_plan_id=rp_double.id,
-                            num_meals=num_meals * 2 if num_meals > 0 else 0,
-                            increment_amt=room.extra_adult_rate or 0,
+                            rate_plan_id=rp_occ.id,
+                            num_meals=num_meals * occ_guests if num_meals > 0 else 0,
                             is_selected=True,
                         )
                     )

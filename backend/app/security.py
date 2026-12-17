@@ -13,7 +13,7 @@ from argon2.exceptions import InvalidHashError, VerifyMismatchError
 from fastapi import Depends, HTTPException, Request, status
 import jwt
 from jwt import InvalidTokenError
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -21,6 +21,9 @@ from app.database import get_db, get_schema_capabilities
 from app.models import AuthSession, HotelOwnership, Property, User
 
 SESSION_COOKIE_NAME = "aihms_session"
+REFRESH_COOKIE_NAME = "aihms_refresh"
+HOTEL_OWNER_SESSION_COOKIE_NAME = "aihms_hotel_session"
+HOTEL_OWNER_REFRESH_COOKIE_NAME = "aihms_hotel_refresh"
 HOTEL_ACCESS_COOKIE_NAME = "aihms_hotel_access"
 ONBOARD_ENTRY_COOKIE_NAME = "aihms_onboard_entry"
 ONBOARD_ENTRY_TTL_SECONDS = 30 * 60
@@ -191,58 +194,241 @@ def clear_login_attempts(request: Request, identifier: str) -> None:
         _LOGIN_ATTEMPTS.pop(key, None)
 
 
-def create_access_session(
+def _persist_auth_session_row(
     db: Session,
-    user: User,
-    remember_me: bool = False,
-) -> tuple[str, int | None]:
-    """Issue a signed JWT and persist its session ID in auth_sessions for revocation support."""
-    jti = secrets.token_hex(24)
-    now_utc = datetime.now(timezone.utc)
-    if remember_me:
-        delta = timedelta(days=settings.remember_me_expire_days)
-        max_age: int | None = int(delta.total_seconds())
-    else:
-        delta = timedelta(minutes=settings.access_token_expire_minutes)
-        max_age = None
+    *,
+    jti: str,
+    user_id: int,
+    session_scope: str,
+    expires_at_naive: datetime,
+    property_id: int | None = None,
+) -> AuthSession | None:
+    """Persist an AuthSession row while staying compatible with unmigrated schemas."""
+    caps = get_schema_capabilities(db)
+    if caps.has_session_scope:
+        row = AuthSession(
+            jti=jti,
+            user_id=user_id,
+            session_scope=session_scope,
+            property_id=property_id,
+            expires_at=expires_at_naive,
+        )
+        db.add(row)
+        return row
+    db.execute(
+        text(
+            "INSERT INTO auth_sessions (jti, user_id, expires_at) "
+            "VALUES (:jti, :user_id, :expires_at)"
+        ),
+        {"jti": jti, "user_id": user_id, "expires_at": expires_at_naive},
+    )
+    return None
 
-    exp_utc = now_utc + delta
+
+def _encode_access_jwt(
+    user: User,
+    jti: str,
+    scope: str,
+    now_utc: datetime,
+    exp_utc: datetime,
+) -> str:
     payload = {
         "sub": str(user.id),
         "jti": jti,
         "role": user.role,
+        "scope": scope,
         "iat": int(now_utc.timestamp()),
         "exp": int(exp_utc.timestamp()),
     }
-    token = jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+    return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
 
-    caps = get_schema_capabilities(db)
-    if caps.has_session_scope:
-        db.add(
-            AuthSession(
-                jti=jti,
-                user_id=user.id,
-                session_scope="core",
-                expires_at=exp_utc.replace(tzinfo=None),
-            )
-        )
-    else:
-        from sqlalchemy import text
 
-        db.execute(
-            text(
-                "INSERT INTO auth_sessions (jti, user_id, expires_at) "
-                "VALUES (:jti, :user_id, :expires_at)"
-            ),
-            {"jti": jti, "user_id": user.id, "expires_at": exp_utc.replace(tzinfo=None)},
-        )
+def _encode_refresh_jwt(
+    user: User,
+    jti: str,
+    scope: str,
+    now_utc: datetime,
+    exp_utc: datetime,
+    remember_me: bool,
+) -> str:
+    payload = {
+        "sub": str(user.id),
+        "jti": jti,
+        "purpose": "refresh_token",
+        "scope": scope,
+        "remember_me": bool(remember_me),
+        "iat": int(now_utc.timestamp()),
+        "exp": int(exp_utc.timestamp()),
+    }
+    return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+
+
+def create_session_pair(
+    db: Session,
+    user: User,
+    remember_me: bool = False,
+    session_scope: str = "core",
+    property_id: int | None = None,
+) -> tuple[str, int, str, int, str]:
+    """Issue access + refresh JWTs and persist server-side AuthSession with persistent max_age."""
+    jti = secrets.token_hex(24)
+    now_utc = datetime.now(timezone.utc)
+    access_delta = timedelta(minutes=settings.access_token_expire_minutes)
+    refresh_delta = (
+        timedelta(days=settings.remember_me_expire_days)
+        if remember_me
+        else timedelta(hours=settings.refresh_token_expire_hours)
+    )
+    access_exp_utc = now_utc + access_delta
+    refresh_exp_utc = now_utc + refresh_delta
+    access_max_age = int(access_delta.total_seconds())
+    refresh_max_age = int(refresh_delta.total_seconds())
+
+    access_token = _encode_access_jwt(user, jti, session_scope, now_utc, access_exp_utc)
+    refresh_token = _encode_refresh_jwt(
+        user, jti, session_scope, now_utc, refresh_exp_utc, remember_me
+    )
+    _persist_auth_session_row(
+        db,
+        jti=jti,
+        user_id=user.id,
+        session_scope=session_scope,
+        property_id=property_id,
+        expires_at_naive=refresh_exp_utc.replace(tzinfo=None),
+    )
     db.commit()
-    return token, max_age
+    return access_token, access_max_age, refresh_token, refresh_max_age, jti
 
 
-def extract_token_from_request(request: Request) -> str | None:
-    """Read JWT from HttpOnly cookie first, or Authorization Bearer header."""
-    cookie_token = request.cookies.get(SESSION_COOKIE_NAME)
+def create_access_session(
+    db: Session,
+    user: User,
+    remember_me: bool = False,
+    session_scope: str = "core",
+) -> tuple[str, int | None]:
+    """Issue a signed JWT and persist its session ID in auth_sessions for revocation support."""
+    access_token, access_max_age, _refresh_token, _refresh_max_age, _jti = create_session_pair(
+        db, user, remember_me=remember_me, session_scope=session_scope
+    )
+    return access_token, access_max_age
+
+
+def rotate_auth_session_refresh(
+    db: Session,
+    refresh_token: str,
+    expected_scope: str,
+) -> tuple[User, AuthSession, str, int, str, int, str]:
+    """Validate refresh JWT, atomically revoke old session, and issue rotated access + refresh pair."""
+    try:
+        payload = jwt.decode(
+            refresh_token,
+            settings.jwt_secret_key,
+            algorithms=[settings.jwt_algorithm],
+        )
+    except InvalidTokenError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token is invalid or expired.",
+        ) from exc
+
+    if payload.get("purpose") != "refresh_token" or payload.get("scope") != expected_scope:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid refresh token scope.",
+        )
+
+    old_jti = payload.get("jti")
+    sub = payload.get("sub")
+    if not old_jti or not sub:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid refresh token.",
+        )
+
+    row = db.execute(
+        select(AuthSession, User)
+        .join(User, User.id == AuthSession.user_id)
+        .where(AuthSession.jti == old_jti)
+    ).first()
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session has expired or been logged out.",
+        )
+    old_session, user = row
+    if get_schema_capabilities(db).has_session_scope and old_session.session_scope != expected_scope:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid session scope for this portal.",
+        )
+    now_utc = datetime.now(timezone.utc)
+    now_naive = now_utc.replace(tzinfo=None)
+    if old_session.revoked_at is not None or old_session.expires_at <= now_naive:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session has expired or been logged out.",
+        )
+    if str(user.id) != str(sub):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid refresh token.",
+        )
+    if user.account_status != "active":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Account is {user.account_status}.",
+        )
+
+    # Atomic single-use revocation to prevent concurrent replay of the same refresh token.
+    res = db.execute(
+        text(
+            "UPDATE auth_sessions SET revoked_at = :now "
+            "WHERE jti = :jti AND revoked_at IS NULL"
+        ),
+        {"now": now_naive, "jti": old_jti},
+    )
+    if res.rowcount != 1:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token has already been used or revoked.",
+        )
+
+    new_jti = secrets.token_hex(24)
+    refresh_exp_utc = old_session.expires_at.replace(tzinfo=timezone.utc)
+    access_delta = timedelta(minutes=settings.access_token_expire_minutes)
+    access_exp_utc = min(now_utc + access_delta, refresh_exp_utc)
+    access_max_age = max(1, int((access_exp_utc - now_utc).total_seconds()))
+    refresh_max_age = max(1, int((refresh_exp_utc - now_utc).total_seconds()))
+    remember_me = bool(payload.get("remember_me", False))
+
+    access_token = _encode_access_jwt(user, new_jti, expected_scope, now_utc, access_exp_utc)
+    new_refresh_token = _encode_refresh_jwt(
+        user, new_jti, expected_scope, now_utc, refresh_exp_utc, remember_me
+    )
+    new_row = _persist_auth_session_row(
+        db,
+        jti=new_jti,
+        user_id=user.id,
+        session_scope=expected_scope,
+        property_id=getattr(old_session, "property_id", None)
+        if get_schema_capabilities(db).has_session_scope
+        else None,
+        expires_at_naive=old_session.expires_at,
+    )
+    db.commit()
+    if new_row is None:
+        new_row = db.scalar(select(AuthSession).where(AuthSession.jti == new_jti))
+    assert new_row is not None
+    return user, new_row, access_token, access_max_age, new_refresh_token, refresh_max_age, old_jti
+
+
+def extract_token_from_request(
+    request: Request,
+    cookie_name: str = SESSION_COOKIE_NAME,
+) -> str | None:
+    """Read JWT from the requested HttpOnly cookie first, or Authorization Bearer header."""
+    cookie_token = request.cookies.get(cookie_name)
     if cookie_token:
         return cookie_token
     auth_header = request.headers.get("Authorization", "")
@@ -251,7 +437,11 @@ def extract_token_from_request(request: Request) -> str | None:
     return None
 
 
-def decode_and_validate_session(token: str, db: Session) -> tuple[User, AuthSession]:
+def decode_and_validate_session(
+    token: str,
+    db: Session,
+    allowed_scopes: tuple[str, ...] = ("core",),
+) -> tuple[User, AuthSession]:
     """Verify JWT signature, expiry, active server-side session, and active user status."""
     try:
         payload = jwt.decode(
@@ -264,6 +454,18 @@ def decode_and_validate_session(token: str, db: Session) -> tuple[User, AuthSess
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required or session expired.",
         ) from exc
+
+    if payload.get("purpose") == "refresh_token":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token cannot be used for API access.",
+        )
+    token_scope = payload.get("scope", "core")
+    if token_scope not in allowed_scopes:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid session scope for this portal.",
+        )
 
     jti = payload.get("jti")
     sub = payload.get("sub")
@@ -285,7 +487,7 @@ def decode_and_validate_session(token: str, db: Session) -> tuple[User, AuthSess
             detail="Session has expired or been logged out.",
         )
     session_row, user = row
-    if get_schema_capabilities(db).has_session_scope and session_row.session_scope != "core":
+    if get_schema_capabilities(db).has_session_scope and session_row.session_scope not in allowed_scopes:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid session scope for this portal.",
@@ -312,18 +514,66 @@ def decode_and_validate_session(token: str, db: Session) -> tuple[User, AuthSess
     return user, session_row
 
 
-def get_current_session(
+def get_core_session(
     request: Request,
     db: Session = Depends(get_db),
 ) -> tuple[User, AuthSession]:
-    """FastAPI dependency returning (authenticated active User, AuthSession) or 401/403."""
-    token = extract_token_from_request(request)
+    """Authenticate ONLY Super Admin core sessions (aihms_session / Bearer)."""
+    token = extract_token_from_request(request, SESSION_COOKIE_NAME)
     if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required.",
         )
-    return decode_and_validate_session(token, db)
+    return decode_and_validate_session(token, db, allowed_scopes=("core",))
+
+
+def get_hotel_owner_session(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> tuple[User, AuthSession]:
+    """Authenticate ONLY Hotel Owner / Hotel Admin sessions (aihms_hotel_session / Bearer)."""
+    token = extract_token_from_request(request, HOTEL_OWNER_SESSION_COOKIE_NAME)
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Hotel authentication required.",
+        )
+    return decode_and_validate_session(token, db, allowed_scopes=("hotel_owner",))
+
+
+def get_current_session(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> tuple[User, AuthSession]:
+    """FastAPI dependency returning (authenticated active User, AuthSession) for core or hotel_owner."""
+    portal_hint = (request.headers.get("X-AIHMS-Portal") or "").strip().lower()
+    if portal_hint == "hotel_owner":
+        return get_hotel_owner_session(request, db)
+    if portal_hint == "super_admin":
+        return get_core_session(request, db)
+
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.startswith("Bearer "):
+        bearer = auth_header[7:].strip() or None
+        if bearer:
+            return decode_and_validate_session(bearer, db, allowed_scopes=("core", "hotel_owner"))
+
+    core_cookie = request.cookies.get(SESSION_COOKIE_NAME)
+    hotel_cookie = request.cookies.get(HOTEL_OWNER_SESSION_COOKIE_NAME)
+    if core_cookie and not hotel_cookie:
+        return decode_and_validate_session(core_cookie, db, allowed_scopes=("core",))
+    if hotel_cookie and not core_cookie:
+        return decode_and_validate_session(hotel_cookie, db, allowed_scopes=("hotel_owner",))
+    if core_cookie and hotel_cookie:
+        if request.cookies.get(HOTEL_ACCESS_COOKIE_NAME):
+            return decode_and_validate_session(core_cookie, db, allowed_scopes=("core",))
+        return decode_and_validate_session(hotel_cookie, db, allowed_scopes=("hotel_owner",))
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Authentication required.",
+    )
 
 
 def get_current_user(
@@ -635,6 +885,33 @@ def resolve_hotel_context(
 def require_roles(*roles: str) -> Callable[[User], User]:
     """Dependency enforcing that the authenticated user holds one of the given roles."""
     allowed = {normalize_role(r) for r in roles}
+    if allowed == {"SUPER_ADMIN"}:
+        def _core_checker(
+            session_ctx: tuple[User, AuthSession] = Depends(get_core_session),
+        ) -> User:
+            user = session_ctx[0]
+            if normalize_role(user.role) != "SUPER_ADMIN":
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You do not have permission to perform this action.",
+                )
+            return user
+
+        return _core_checker
+
+    if allowed.issubset({"HOTEL_OWNER", "HOTEL_ADMIN_USER"}):
+        def _hotel_checker(
+            session_ctx: tuple[User, AuthSession] = Depends(get_hotel_owner_session),
+        ) -> User:
+            user = session_ctx[0]
+            if normalize_role(user.role) not in allowed:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You do not have permission to perform this action.",
+                )
+            return user
+
+        return _hotel_checker
 
     def _checker(user: User = Depends(get_current_user)) -> User:
         if normalize_role(user.role) not in allowed:

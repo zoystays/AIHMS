@@ -34,7 +34,7 @@ export default function HotelLoginPage() {
     setResetSuccess('');
 
     if (!email.trim() || !password) {
-      setError('Please enter your email address and password.');
+      setError('Please enter your email or username and password.');
       return;
     }
 

@@ -498,8 +498,8 @@ class OnboardRoomIn(BaseModel):
 
     name: NonEmptyStr100
     num_rooms: int = Field(..., ge=1, le=500)
-    max_guests: int = Field(..., ge=1, le=20)
-    included_adults: int | None = Field(default=None, ge=1, le=20)
+    max_guests: int = Field(..., ge=1, le=10)
+    included_adults: int | None = Field(default=None, ge=1, le=10)
     rate_type: str = Field(default="Rooms Only (EP)", max_length=60)
     rate: int = Field(default=0, ge=0, le=10_000_000)
     rate_plans: list[OnboardRatePlanIn] = Field(default_factory=list, max_length=8)

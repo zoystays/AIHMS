@@ -26,7 +26,7 @@ export default function LoginPage() {
     setError('');
 
     if (!email.trim() || !password) {
-      setError('Please enter your Super Admin email address and password.');
+      setError('Please enter your email or username and password.');
       return;
     }
 
@@ -75,7 +75,7 @@ export default function LoginPage() {
                 htmlFor="super-admin-email"
                 className="block text-xs font-semibold text-slate-700 mb-1.5"
               >
-                Email Address
+                Email or Username
               </label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />

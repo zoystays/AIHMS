@@ -1,11 +1,16 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { platformApi } from '../services/api';
+import { platformApi, setUnauthorizedHandler } from '../services/api';
 
 const PlatformAuthContext = createContext(null);
 
 export function PlatformAuthProvider({ children }) {
   const [subUser, setSubUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => setSubUser(null), 'platform');
+    return () => setUnauthorizedHandler(null, 'platform');
+  }, []);
 
   useEffect(() => {
     let cancelled = false;

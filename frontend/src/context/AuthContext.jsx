@@ -34,74 +34,120 @@ function isAuthorizedHotelAdmin(user) {
   );
 }
 
+const SA_HOTEL_MODE_KEY = 'aihms_sa_hotel_mode';
+
+function setSaHotelModeFlag(active) {
+  try {
+    if (active) {
+      window.sessionStorage?.setItem(SA_HOTEL_MODE_KEY, '1');
+    } else {
+      window.sessionStorage?.removeItem(SA_HOTEL_MODE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function getSaHotelModeFlag() {
+  try {
+    return window.sessionStorage?.getItem(SA_HOTEL_MODE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(null);
+  const [superAdminUser, setSuperAdminUser] = useState(null);
+  const [hotelOwnerUser, setHotelOwnerUser] = useState(null);
   const [hotelAccess, setHotelAccess] = useState(null);
+  const [saHotelMode, setSaHotelMode] = useState(() => getSaHotelModeFlag());
   const [selectedPropertyId, setSelectedPropertyId] = useState(() => getActiveOwnerPropertyId());
   const [authLoading, setAuthLoading] = useState(true);
 
-  const clearSession = useCallback(() => {
-    setUser(null);
+  const updateSaHotelMode = useCallback((active) => {
+    const next = Boolean(active);
+    setSaHotelModeFlag(next);
+    setSaHotelMode(next);
+  }, []);
+
+  const clearSuperAdminSession = useCallback(() => {
+    setSuperAdminUser(null);
     setHotelAccess(null);
+    updateSaHotelMode(false);
+  }, [updateSaHotelMode]);
+
+  const clearHotelOwnerSession = useCallback(() => {
+    setHotelOwnerUser(null);
     setActiveOwnerPropertyId(null);
     setSelectedPropertyId(null);
   }, []);
 
   useEffect(() => {
-    setUnauthorizedHandler(clearSession);
-    return () => setUnauthorizedHandler(null);
-  }, [clearSession]);
+    setUnauthorizedHandler(clearSuperAdminSession, 'super_admin');
+    setUnauthorizedHandler(clearHotelOwnerSession, 'hotel_owner');
+    return () => {
+      setUnauthorizedHandler(null, 'super_admin');
+      setUnauthorizedHandler(null, 'hotel_owner');
+    };
+  }, [clearSuperAdminSession, clearHotelOwnerSession]);
 
   useEffect(() => {
     let cancelled = false;
 
-    const verifySession = async () => {
-      try {
-        const res = await adminApi.fetchCurrentUser();
-        const currentUser = res?.user || null;
-        if (!cancelled) {
-          if (
-            isAuthorizedSuperAdmin(currentUser) ||
-            isAuthorizedHotelOwner(currentUser) ||
-            isAuthorizedHotelAdmin(currentUser)
-          ) {
-            if (!isAuthorizedHotelOwner(currentUser)) {
-              setActiveOwnerPropertyId(null);
-              setSelectedPropertyId(null);
-            }
-            setUser(currentUser);
-            setHotelAccess(res?.hotel_access || null);
-          } else {
-            if (currentUser) {
-              await adminApi.logout().catch(() => {});
-            }
-            setUser(null);
-            setHotelAccess(null);
-          }
-        }
-      } catch {
-        if (!cancelled) {
-          setUser(null);
-          setHotelAccess(null);
-        }
-      } finally {
-        if (!cancelled) {
-          setAuthLoading(false);
+    const verifySessions = async () => {
+      const [saResult, hoResult] = await Promise.allSettled([
+        adminApi.fetchCurrentUser(),
+        hotelOwnerApi.fetchCurrentOwner(),
+      ]);
+
+      if (cancelled) return;
+
+      let verifiedHoUser = null;
+      if (hoResult.status === 'fulfilled') {
+        const hoUser = hoResult.value?.user || null;
+        if (isAuthorizedHotelOwner(hoUser) || isAuthorizedHotelAdmin(hoUser)) {
+          verifiedHoUser = hoUser;
         }
       }
+      setHotelOwnerUser(verifiedHoUser);
+
+      if (saResult.status === 'fulfilled') {
+        const saUser = saResult.value?.user || null;
+        if (isAuthorizedSuperAdmin(saUser)) {
+          setSuperAdminUser(saUser);
+          const saHotelAccess = saResult.value?.hotel_access || null;
+          setHotelAccess(saHotelAccess);
+          if (!saHotelAccess?.is_super_admin_hotel_mode) {
+            updateSaHotelMode(false);
+          } else if (!verifiedHoUser) {
+            updateSaHotelMode(true);
+          }
+        } else {
+          setSuperAdminUser(null);
+          setHotelAccess(null);
+          updateSaHotelMode(false);
+        }
+      } else {
+        setSuperAdminUser(null);
+        setHotelAccess(null);
+        updateSaHotelMode(false);
+      }
+
+      setAuthLoading(false);
     };
 
-    verifySession();
+    verifySessions();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [updateSaHotelMode]);
 
   const login = useCallback(async (email, password, rememberMe = false) => {
     const result = await adminApi.login({ email, password, rememberMe });
     if (result?.account_type === 'platform_sub_user' && result?.platform_user) {
-      setUser(null);
+      setSuperAdminUser(null);
       setHotelAccess(null);
+      updateSaHotelMode(false);
       return {
         account_type: 'platform_sub_user',
         redirect_to: result.redirect_to || '/platform/dashboard',
@@ -113,29 +159,29 @@ export function AuthProvider({ children }) {
 
     if (!isAuthorizedSuperAdmin(authenticatedUser)) {
       await adminApi.logout().catch(() => {});
-      setUser(null);
+      setSuperAdminUser(null);
       setHotelAccess(null);
+      updateSaHotelMode(false);
       throw new Error(
         'Access denied. Only an active Super Admin account is authorized to access this portal.'
       );
     }
 
-    setActiveOwnerPropertyId(null);
-    setSelectedPropertyId(null);
-    setUser(authenticatedUser);
+    setSuperAdminUser(authenticatedUser);
     setHotelAccess(result?.hotel_access || null);
+    updateSaHotelMode(Boolean(result?.hotel_access?.is_super_admin_hotel_mode));
     return {
       account_type: 'super_admin',
       redirect_to: result?.redirect_to || '/admin/dashboard',
       user: authenticatedUser,
     };
-  }, []);
+  }, [updateSaHotelMode]);
 
   const loginHotelOwner = useCallback(async (email, password, rememberMe = false) => {
     const result = await hotelOwnerApi.login({ email, password, rememberMe });
     if (result?.account_type === 'hotel_sub_user' && result?.hotel_staff_user) {
-      setUser(null);
-      setHotelAccess(null);
+      setHotelOwnerUser(null);
+      updateSaHotelMode(false);
       return {
         account_type: 'hotel_sub_user',
         redirect_to: result.redirect_to || '/hotel/staff/dashboard',
@@ -146,9 +192,8 @@ export function AuthProvider({ children }) {
     const authenticatedUser = result?.user || null;
 
     if (!isAuthorizedHotelOwner(authenticatedUser) && !isAuthorizedHotelAdmin(authenticatedUser)) {
-      await adminApi.logout().catch(() => {});
-      setUser(null);
-      setHotelAccess(null);
+      await hotelOwnerApi.logout().catch(() => {});
+      setHotelOwnerUser(null);
       throw new Error('Access denied. Only Hotel Owner, Hotel Admin, or Hotel Staff accounts can sign in here.');
     }
 
@@ -156,38 +201,37 @@ export function AuthProvider({ children }) {
       setActiveOwnerPropertyId(null);
       setSelectedPropertyId(null);
     }
-    setUser(authenticatedUser);
-    setHotelAccess(null);
+    updateSaHotelMode(false);
+    setHotelOwnerUser(authenticatedUser);
     return {
       account_type: isAuthorizedHotelAdmin(authenticatedUser) ? 'HOTEL_ADMIN_USER' : 'HOTEL_OWNER',
       redirect_to: result?.redirect_to || '/hotel/dashboard',
       user: authenticatedUser,
     };
-  }, []);
+  }, [updateSaHotelMode]);
 
   const enterHotelAccess = useCallback(async (propertyId) => {
-    setActiveOwnerPropertyId(null);
-    setSelectedPropertyId(null);
     invalidateApiCache('/hotel-admin/');
     invalidateApiCache('/rooms/inventory');
     invalidateApiCache('/rates');
     const res = await adminApi.enterHotelAccess(propertyId);
+    const active = Boolean(res?.hotel_access?.is_super_admin_hotel_mode);
+    updateSaHotelMode(active);
     setHotelAccess(res?.hotel_access || null);
     return res;
-  }, []);
+  }, [updateSaHotelMode]);
 
   const exitHotelAccess = useCallback(async () => {
     try {
       await adminApi.exitHotelAccess();
     } finally {
+      updateSaHotelMode(false);
       setHotelAccess(null);
-      setActiveOwnerPropertyId(null);
-      setSelectedPropertyId(null);
       invalidateApiCache('/hotel-admin/');
       invalidateApiCache('/rooms/inventory');
       invalidateApiCache('/rates');
     }
-  }, []);
+  }, [updateSaHotelMode]);
 
   const selectOwnerProperty = useCallback((propertyId) => {
     setActiveOwnerPropertyId(propertyId);
@@ -198,8 +242,8 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    if (!isAuthorizedHotelOwner(user)) return;
-    const owned = user?.owned_properties || [];
+    if (!isAuthorizedHotelOwner(hotelOwnerUser)) return;
+    const owned = hotelOwnerUser?.owned_properties || [];
     if (owned.length === 0) {
       setActiveOwnerPropertyId(null);
       setSelectedPropertyId(null);
@@ -219,40 +263,77 @@ export function AuthProvider({ children }) {
       setActiveOwnerPropertyId(null);
       setSelectedPropertyId(null);
     }
-  }, [user]);
+  }, [hotelOwnerUser]);
 
   const refreshOwnerProperties = useCallback(async () => {
-    if (!isAuthorizedHotelOwner(user)) return [];
+    if (!isAuthorizedHotelOwner(hotelOwnerUser)) return [];
     const res = await hotelOwnerApi.getOwnedProperties();
     const props = res?.properties || [];
-    setUser((prev) => (prev ? { ...prev, owned_properties: props } : prev));
+    setHotelOwnerUser((prev) => (prev ? { ...prev, owned_properties: props } : prev));
     return props;
-  }, [user]);
+  }, [hotelOwnerUser]);
 
-  const logout = useCallback(async () => {
+  const logout = useCallback(async (portalOverride) => {
+    const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
+    const isHotelPath = pathname.startsWith('/hotel');
+    const saHotelActive = Boolean(
+      isAuthorizedSuperAdmin(superAdminUser) &&
+        hotelAccess?.is_super_admin_hotel_mode &&
+        (saHotelMode || !hotelOwnerUser)
+    );
+    const targetPortal =
+      portalOverride || (isHotelPath && !saHotelActive ? 'hotel_owner' : 'super_admin');
+
+    if (targetPortal === 'hotel_owner') {
+      try {
+        await hotelOwnerApi.logout();
+      } finally {
+        clearHotelOwnerSession();
+      }
+      return;
+    }
+
     try {
       await adminApi.logout();
     } finally {
-      setUser(null);
-      setHotelAccess(null);
-      setActiveOwnerPropertyId(null);
-      setSelectedPropertyId(null);
+      clearSuperAdminSession();
+    }
+  }, [superAdminUser, hotelOwnerUser, hotelAccess, saHotelMode, clearHotelOwnerSession, clearSuperAdminSession]);
+
+  const clearMustChangePassword = useCallback(() => {
+    const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
+    if (pathname.startsWith('/hotel')) {
+      setHotelOwnerUser((prev) => (prev ? { ...prev, must_change_password: false } : prev));
+    } else {
+      setSuperAdminUser((prev) => (prev ? { ...prev, must_change_password: false } : prev));
     }
   }, []);
 
-  const clearMustChangePassword = useCallback(() => {
-    setUser((prev) => (prev ? { ...prev, must_change_password: false } : prev));
-  }, []);
-
-  const isSuperAdmin = isAuthorizedSuperAdmin(user);
-  const isHotelOwner = isAuthorizedHotelOwner(user);
-  const isHotelAdmin = isAuthorizedHotelAdmin(user);
-  const isSuperAdminHotelMode = Boolean(isSuperAdmin && hotelAccess?.is_super_admin_hotel_mode);
+  const isSuperAdmin = isAuthorizedSuperAdmin(superAdminUser);
+  const isHotelOwner = isAuthorizedHotelOwner(hotelOwnerUser);
+  const isHotelAdmin = isAuthorizedHotelAdmin(hotelOwnerUser);
+  const backendHotelAccessActive = Boolean(isSuperAdmin && hotelAccess?.is_super_admin_hotel_mode);
+  const isSuperAdminHotelMode = Boolean(
+    backendHotelAccessActive && (saHotelMode || (!isHotelOwner && !isHotelAdmin))
+  );
   const canAccessHotelPortal = Boolean(isHotelOwner || isHotelAdmin || isSuperAdminHotelMode);
+
+  const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
+  const activeUser = useMemo(() => {
+    if (pathname.startsWith('/hotel')) {
+      if (isSuperAdminHotelMode) {
+        return superAdminUser;
+      }
+      return hotelOwnerUser;
+    }
+    return superAdminUser;
+  }, [pathname, superAdminUser, hotelOwnerUser, isSuperAdminHotelMode]);
 
   const value = useMemo(
     () => ({
-      user,
+      user: activeUser,
+      superAdminUser,
+      hotelOwnerUser,
       hotelAccess,
       selectedPropertyId,
       authLoading,
@@ -271,7 +352,9 @@ export function AuthProvider({ children }) {
       clearMustChangePassword,
     }),
     [
-      user,
+      activeUser,
+      superAdminUser,
+      hotelOwnerUser,
       hotelAccess,
       selectedPropertyId,
       authLoading,

@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     jwt_secret_key: str = Field(..., alias="JWT_SECRET_KEY", min_length=32)
     jwt_algorithm: str = Field(default="HS256", alias="JWT_ALGORITHM")
     access_token_expire_minutes: int = Field(default=60, alias="ACCESS_TOKEN_EXPIRE_MINUTES")
+    refresh_token_expire_hours: int = Field(default=24, alias="REFRESH_TOKEN_EXPIRE_HOURS")
     remember_me_expire_days: int = Field(default=7, alias="REMEMBER_ME_EXPIRE_DAYS")
     cookie_secure: bool = Field(default=False, alias="COOKIE_SECURE")
     cookie_samesite: Literal["lax", "strict", "none"] | None = Field(

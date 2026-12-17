@@ -36,13 +36,15 @@ from app.models import (
 from app.security import (
     ROLE_DEFAULT_PERMISSIONS,
     cookie_security_params,
-    get_current_session,
+    get_hotel_owner_session,
     normalize_role,
     resolve_hotel_context,
 )
 
 PLATFORM_SESSION_COOKIE_NAME = "aihms_platform_session"
+PLATFORM_REFRESH_COOKIE_NAME = "aihms_platform_refresh"
 HOTEL_STAFF_SESSION_COOKIE_NAME = "aihms_hotel_staff_session"
+HOTEL_STAFF_REFRESH_COOKIE_NAME = "aihms_hotel_staff_refresh"
 
 PLATFORM_PERMISSION_CATALOG: list[tuple[str, str, str, str, str]] = [
     ("dashboard.view", "dashboard", "view", "View Platform Dashboard", "Access platform KPI overview"),
@@ -287,51 +289,99 @@ def clear_scoped_session_cookie(response: Response, request: Request, cookie_nam
     )
 
 
-def create_platform_session(
-    db: Session, sub_user: PlatformSubUser, remember_me: bool = False
-) -> tuple[str, int | None]:
-    jti = secrets.token_hex(24)
+def _scoped_session_ttls(remember_me: bool) -> tuple[datetime, datetime, datetime, int, int]:
+    """Return (now_utc, access_exp_utc, refresh_exp_utc, access_max_age, refresh_max_age)."""
     now_utc = datetime.now(timezone.utc)
-    if remember_me:
-        delta = timedelta(days=settings.remember_me_expire_days)
-        max_age: int | None = int(delta.total_seconds())
-    else:
-        delta = timedelta(minutes=settings.access_token_expire_minutes)
-        max_age = None
-    exp_utc = now_utc + delta
+    access_delta = timedelta(minutes=settings.access_token_expire_minutes)
+    refresh_delta = (
+        timedelta(days=settings.remember_me_expire_days)
+        if remember_me
+        else timedelta(hours=settings.refresh_token_expire_hours)
+    )
+    return (
+        now_utc,
+        now_utc + access_delta,
+        now_utc + refresh_delta,
+        int(access_delta.total_seconds()),
+        int(refresh_delta.total_seconds()),
+    )
+
+
+def _encode_scoped_refresh_jwt(
+    *,
+    subject_id: int,
+    jti: str,
+    token_type: str,
+    central_user: bool,
+    remember_me: bool,
+    now_utc: datetime,
+    exp_utc: datetime,
+    property_id: int | None = None,
+) -> str:
+    payload: dict[str, Any] = {
+        "sub": str(subject_id),
+        "jti": jti,
+        "purpose": "refresh_token",
+        "token_type": token_type,
+        "central_user": bool(central_user),
+        "remember_me": bool(remember_me),
+        "iat": int(now_utc.timestamp()),
+        "exp": int(exp_utc.timestamp()),
+    }
+    if property_id is not None:
+        payload["property_id"] = property_id
+    return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+
+
+def create_platform_session_pair(
+    db: Session, sub_user: PlatformSubUser, remember_me: bool = False
+) -> tuple[str, int, str, int]:
+    jti = secrets.token_hex(24)
+    now_utc, access_exp, refresh_exp, access_max_age, refresh_max_age = _scoped_session_ttls(remember_me)
     payload = {
         "sub": str(sub_user.id),
         "jti": jti,
         "token_type": "platform_sub_user",
         "role_id": sub_user.role_id,
         "iat": int(now_utc.timestamp()),
-        "exp": int(exp_utc.timestamp()),
+        "exp": int(access_exp.timestamp()),
     }
-    token = jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+    access_token = jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+    refresh_token = _encode_scoped_refresh_jwt(
+        subject_id=sub_user.id,
+        jti=jti,
+        token_type="platform_sub_user",
+        central_user=False,
+        remember_me=remember_me,
+        now_utc=now_utc,
+        exp_utc=refresh_exp,
+    )
     db.add(
         PlatformAuthSession(
             jti=jti,
             sub_user_id=sub_user.id,
-            expires_at=exp_utc.replace(tzinfo=None),
+            expires_at=refresh_exp.replace(tzinfo=None),
         )
     )
     sub_user.last_login_at = now_utc.replace(tzinfo=None)
     db.commit()
-    return token, max_age
+    return access_token, access_max_age, refresh_token, refresh_max_age
 
 
-def create_hotel_staff_session(
-    db: Session, sub_user: HotelSubUser, remember_me: bool = False
+def create_platform_session(
+    db: Session, sub_user: PlatformSubUser, remember_me: bool = False
 ) -> tuple[str, int | None]:
+    access_token, access_max_age, _refresh, _rmax = create_platform_session_pair(
+        db, sub_user, remember_me=remember_me
+    )
+    return access_token, access_max_age
+
+
+def create_hotel_staff_session_pair(
+    db: Session, sub_user: HotelSubUser, remember_me: bool = False
+) -> tuple[str, int, str, int]:
     jti = secrets.token_hex(24)
-    now_utc = datetime.now(timezone.utc)
-    if remember_me:
-        delta = timedelta(days=settings.remember_me_expire_days)
-        max_age: int | None = int(delta.total_seconds())
-    else:
-        delta = timedelta(minutes=settings.access_token_expire_minutes)
-        max_age = None
-    exp_utc = now_utc + delta
+    now_utc, access_exp, refresh_exp, access_max_age, refresh_max_age = _scoped_session_ttls(remember_me)
     payload = {
         "sub": str(sub_user.id),
         "jti": jti,
@@ -339,34 +389,46 @@ def create_hotel_staff_session(
         "property_id": sub_user.property_id,
         "role_id": sub_user.role_id,
         "iat": int(now_utc.timestamp()),
-        "exp": int(exp_utc.timestamp()),
+        "exp": int(access_exp.timestamp()),
     }
-    token = jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+    access_token = jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+    refresh_token = _encode_scoped_refresh_jwt(
+        subject_id=sub_user.id,
+        jti=jti,
+        token_type="hotel_sub_user",
+        central_user=False,
+        remember_me=remember_me,
+        now_utc=now_utc,
+        exp_utc=refresh_exp,
+        property_id=sub_user.property_id,
+    )
     db.add(
         HotelAuthSession(
             jti=jti,
             sub_user_id=sub_user.id,
             property_id=sub_user.property_id,
-            expires_at=exp_utc.replace(tzinfo=None),
+            expires_at=refresh_exp.replace(tzinfo=None),
         )
     )
     sub_user.last_login_at = now_utc.replace(tzinfo=None)
     db.commit()
-    return token, max_age
+    return access_token, access_max_age, refresh_token, refresh_max_age
 
 
-def create_central_platform_session(
-    db: Session, user: User, remember_me: bool = False
+def create_hotel_staff_session(
+    db: Session, sub_user: HotelSubUser, remember_me: bool = False
 ) -> tuple[str, int | None]:
+    access_token, access_max_age, _refresh, _rmax = create_hotel_staff_session_pair(
+        db, sub_user, remember_me=remember_me
+    )
+    return access_token, access_max_age
+
+
+def create_central_platform_session_pair(
+    db: Session, user: User, remember_me: bool = False
+) -> tuple[str, int, str, int]:
     jti = secrets.token_hex(24)
-    now_utc = datetime.now(timezone.utc)
-    if remember_me:
-        delta = timedelta(days=settings.remember_me_expire_days)
-        max_age: int | None = int(delta.total_seconds())
-    else:
-        delta = timedelta(minutes=settings.access_token_expire_minutes)
-        max_age = None
-    exp_utc = now_utc + delta
+    now_utc, access_exp, refresh_exp, access_max_age, refresh_max_age = _scoped_session_ttls(remember_me)
     payload = {
         "sub": str(user.id),
         "jti": jti,
@@ -374,35 +436,46 @@ def create_central_platform_session(
         "role_id": user.platform_role_id or 0,
         "central_user": True,
         "iat": int(now_utc.timestamp()),
-        "exp": int(exp_utc.timestamp()),
+        "exp": int(access_exp.timestamp()),
     }
-    token = jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+    access_token = jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+    refresh_token = _encode_scoped_refresh_jwt(
+        subject_id=user.id,
+        jti=jti,
+        token_type="platform_sub_user",
+        central_user=True,
+        remember_me=remember_me,
+        now_utc=now_utc,
+        exp_utc=refresh_exp,
+    )
     db.add(
         AuthSession(
             jti=jti,
             user_id=user.id,
             session_scope="platform_sub_user",
             property_id=None,
-            expires_at=exp_utc.replace(tzinfo=None),
+            expires_at=refresh_exp.replace(tzinfo=None),
         )
     )
     user.last_login_at = now_utc.replace(tzinfo=None)
     db.commit()
-    return token, max_age
+    return access_token, access_max_age, refresh_token, refresh_max_age
 
 
-def create_central_hotel_staff_session(
-    db: Session, user: User, property_id: int, remember_me: bool = False
+def create_central_platform_session(
+    db: Session, user: User, remember_me: bool = False
 ) -> tuple[str, int | None]:
+    access_token, access_max_age, _refresh, _rmax = create_central_platform_session_pair(
+        db, user, remember_me=remember_me
+    )
+    return access_token, access_max_age
+
+
+def create_central_hotel_staff_session_pair(
+    db: Session, user: User, property_id: int, remember_me: bool = False
+) -> tuple[str, int, str, int]:
     jti = secrets.token_hex(24)
-    now_utc = datetime.now(timezone.utc)
-    if remember_me:
-        delta = timedelta(days=settings.remember_me_expire_days)
-        max_age: int | None = int(delta.total_seconds())
-    else:
-        delta = timedelta(minutes=settings.access_token_expire_minutes)
-        max_age = None
-    exp_utc = now_utc + delta
+    now_utc, access_exp, refresh_exp, access_max_age, refresh_max_age = _scoped_session_ttls(remember_me)
     payload = {
         "sub": str(user.id),
         "jti": jti,
@@ -411,21 +484,345 @@ def create_central_hotel_staff_session(
         "role_id": user.hotel_role_id or 0,
         "central_user": True,
         "iat": int(now_utc.timestamp()),
-        "exp": int(exp_utc.timestamp()),
+        "exp": int(access_exp.timestamp()),
     }
-    token = jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+    access_token = jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+    refresh_token = _encode_scoped_refresh_jwt(
+        subject_id=user.id,
+        jti=jti,
+        token_type="hotel_sub_user",
+        central_user=True,
+        remember_me=remember_me,
+        now_utc=now_utc,
+        exp_utc=refresh_exp,
+        property_id=property_id,
+    )
     db.add(
         AuthSession(
             jti=jti,
             user_id=user.id,
             session_scope="hotel_sub_user",
             property_id=property_id,
-            expires_at=exp_utc.replace(tzinfo=None),
+            expires_at=refresh_exp.replace(tzinfo=None),
         )
     )
     user.last_login_at = now_utc.replace(tzinfo=None)
     db.commit()
-    return token, max_age
+    return access_token, access_max_age, refresh_token, refresh_max_age
+
+
+def create_central_hotel_staff_session(
+    db: Session, user: User, property_id: int, remember_me: bool = False
+) -> tuple[str, int | None]:
+    access_token, access_max_age, _refresh, _rmax = create_central_hotel_staff_session_pair(
+        db, user, property_id, remember_me=remember_me
+    )
+    return access_token, access_max_age
+
+
+def rotate_platform_session_refresh(
+    db: Session, refresh_token: str
+) -> tuple[str, int, str, int]:
+    """Validate and atomically rotate a Platform Sub-User refresh token (legacy or central)."""
+    try:
+        payload = jwt.decode(refresh_token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm])
+    except InvalidTokenError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Platform refresh token is invalid or expired.",
+        ) from exc
+
+    if payload.get("purpose") != "refresh_token" or payload.get("token_type") != "platform_sub_user":
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token.")
+
+    old_jti = payload.get("jti")
+    sub = payload.get("sub")
+    if not old_jti or not sub:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token.")
+
+    now_utc = datetime.now(timezone.utc)
+    now_naive = now_utc.replace(tzinfo=None)
+    remember_me = bool(payload.get("remember_me", False))
+    access_delta = timedelta(minutes=settings.access_token_expire_minutes)
+
+    if payload.get("central_user"):
+        row = db.execute(
+            select(AuthSession, User)
+            .join(User, User.id == AuthSession.user_id)
+            .where(AuthSession.jti == old_jti, AuthSession.session_scope == "platform_sub_user")
+        ).first()
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Platform session expired.")
+        old_sess, user = row
+        if old_sess.revoked_at is not None or old_sess.expires_at <= now_naive or str(user.id) != str(sub):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Platform session expired.")
+        if user.account_status != "active" or normalize_role(user.role) != "ADMIN":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is inactive.")
+        role = db.get(PlatformRole, user.platform_role_id) if user.platform_role_id is not None else None
+        if role is None or not role.is_active:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Assigned role is inactive.")
+
+        from sqlalchemy import text as sa_text
+        res = db.execute(
+            sa_text("UPDATE auth_sessions SET revoked_at = :now WHERE jti = :jti AND revoked_at IS NULL"),
+            {"now": now_naive, "jti": old_jti},
+        )
+        if res.rowcount != 1:
+            db.rollback()
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token already used.")
+
+        new_jti = secrets.token_hex(24)
+        refresh_exp = old_sess.expires_at.replace(tzinfo=timezone.utc)
+        access_exp = min(now_utc + access_delta, refresh_exp)
+        access_max_age = max(1, int((access_exp - now_utc).total_seconds()))
+        refresh_max_age = max(1, int((refresh_exp - now_utc).total_seconds()))
+        access_token = jwt.encode(
+            {
+                "sub": str(user.id),
+                "jti": new_jti,
+                "token_type": "platform_sub_user",
+                "role_id": user.platform_role_id or 0,
+                "central_user": True,
+                "iat": int(now_utc.timestamp()),
+                "exp": int(access_exp.timestamp()),
+            },
+            settings.jwt_secret_key,
+            algorithm=settings.jwt_algorithm,
+        )
+        new_refresh = _encode_scoped_refresh_jwt(
+            subject_id=user.id,
+            jti=new_jti,
+            token_type="platform_sub_user",
+            central_user=True,
+            remember_me=remember_me,
+            now_utc=now_utc,
+            exp_utc=refresh_exp,
+        )
+        db.add(
+            AuthSession(
+                jti=new_jti,
+                user_id=user.id,
+                session_scope="platform_sub_user",
+                property_id=None,
+                expires_at=old_sess.expires_at,
+            )
+        )
+        db.commit()
+        return access_token, access_max_age, new_refresh, refresh_max_age
+
+    row = db.execute(
+        select(PlatformAuthSession, PlatformSubUser, PlatformRole)
+        .join(PlatformSubUser, PlatformSubUser.id == PlatformAuthSession.sub_user_id)
+        .join(PlatformRole, PlatformRole.id == PlatformSubUser.role_id)
+        .where(PlatformAuthSession.jti == old_jti)
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Platform session expired.")
+    old_sess, sub_user, role = row
+    if old_sess.revoked_at is not None or old_sess.expires_at <= now_naive or str(sub_user.id) != str(sub):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Platform session expired.")
+    if sub_user.account_status != "active" or not role.is_active:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account or role is inactive.")
+
+    from sqlalchemy import text as sa_text
+    res = db.execute(
+        sa_text("UPDATE platform_auth_sessions SET revoked_at = :now WHERE jti = :jti AND revoked_at IS NULL"),
+        {"now": now_naive, "jti": old_jti},
+    )
+    if res.rowcount != 1:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token already used.")
+
+    new_jti = secrets.token_hex(24)
+    refresh_exp = old_sess.expires_at.replace(tzinfo=timezone.utc)
+    access_exp = min(now_utc + access_delta, refresh_exp)
+    access_max_age = max(1, int((access_exp - now_utc).total_seconds()))
+    refresh_max_age = max(1, int((refresh_exp - now_utc).total_seconds()))
+    access_token = jwt.encode(
+        {
+            "sub": str(sub_user.id),
+            "jti": new_jti,
+            "token_type": "platform_sub_user",
+            "role_id": sub_user.role_id,
+            "iat": int(now_utc.timestamp()),
+            "exp": int(access_exp.timestamp()),
+        },
+        settings.jwt_secret_key,
+        algorithm=settings.jwt_algorithm,
+    )
+    new_refresh = _encode_scoped_refresh_jwt(
+        subject_id=sub_user.id,
+        jti=new_jti,
+        token_type="platform_sub_user",
+        central_user=False,
+        remember_me=remember_me,
+        now_utc=now_utc,
+        exp_utc=refresh_exp,
+    )
+    db.add(
+        PlatformAuthSession(
+            jti=new_jti,
+            sub_user_id=sub_user.id,
+            expires_at=old_sess.expires_at,
+        )
+    )
+    db.commit()
+    return access_token, access_max_age, new_refresh, refresh_max_age
+
+
+def rotate_hotel_staff_session_refresh(
+    db: Session, refresh_token: str
+) -> tuple[str, int, str, int]:
+    """Validate and atomically rotate a Hotel Staff refresh token (legacy or central)."""
+    try:
+        payload = jwt.decode(refresh_token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm])
+    except InvalidTokenError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Hotel Staff refresh token is invalid or expired.",
+        ) from exc
+
+    if payload.get("purpose") != "refresh_token" or payload.get("token_type") != "hotel_sub_user":
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token.")
+
+    old_jti = payload.get("jti")
+    sub = payload.get("sub")
+    if not old_jti or not sub:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token.")
+
+    now_utc = datetime.now(timezone.utc)
+    now_naive = now_utc.replace(tzinfo=None)
+    remember_me = bool(payload.get("remember_me", False))
+    access_delta = timedelta(minutes=settings.access_token_expire_minutes)
+
+    if payload.get("central_user"):
+        row = db.execute(
+            select(AuthSession, User)
+            .join(User, User.id == AuthSession.user_id)
+            .where(AuthSession.jti == old_jti, AuthSession.session_scope == "hotel_sub_user")
+        ).first()
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Hotel Staff session expired.")
+        old_sess, user = row
+        if old_sess.revoked_at is not None or old_sess.expires_at <= now_naive or str(user.id) != str(sub):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Hotel Staff session expired.")
+        if user.account_status != "active" or normalize_role(user.role) != "HOTEL_USER":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is inactive.")
+        prop_id = user.property_id
+        if prop_id is None:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Property assignment missing.")
+
+        from sqlalchemy import text as sa_text
+        res = db.execute(
+            sa_text("UPDATE auth_sessions SET revoked_at = :now WHERE jti = :jti AND revoked_at IS NULL"),
+            {"now": now_naive, "jti": old_jti},
+        )
+        if res.rowcount != 1:
+            db.rollback()
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token already used.")
+
+        new_jti = secrets.token_hex(24)
+        refresh_exp = old_sess.expires_at.replace(tzinfo=timezone.utc)
+        access_exp = min(now_utc + access_delta, refresh_exp)
+        access_max_age = max(1, int((access_exp - now_utc).total_seconds()))
+        refresh_max_age = max(1, int((refresh_exp - now_utc).total_seconds()))
+        access_token = jwt.encode(
+            {
+                "sub": str(user.id),
+                "jti": new_jti,
+                "token_type": "hotel_sub_user",
+                "property_id": prop_id,
+                "role_id": user.hotel_role_id or 0,
+                "central_user": True,
+                "iat": int(now_utc.timestamp()),
+                "exp": int(access_exp.timestamp()),
+            },
+            settings.jwt_secret_key,
+            algorithm=settings.jwt_algorithm,
+        )
+        new_refresh = _encode_scoped_refresh_jwt(
+            subject_id=user.id,
+            jti=new_jti,
+            token_type="hotel_sub_user",
+            central_user=True,
+            remember_me=remember_me,
+            now_utc=now_utc,
+            exp_utc=refresh_exp,
+            property_id=prop_id,
+        )
+        db.add(
+            AuthSession(
+                jti=new_jti,
+                user_id=user.id,
+                session_scope="hotel_sub_user",
+                property_id=prop_id,
+                expires_at=old_sess.expires_at,
+            )
+        )
+        db.commit()
+        return access_token, access_max_age, new_refresh, refresh_max_age
+
+    row = db.execute(
+        select(HotelAuthSession, HotelSubUser, HotelRole)
+        .join(HotelSubUser, HotelSubUser.id == HotelAuthSession.sub_user_id)
+        .join(HotelRole, HotelRole.id == HotelSubUser.role_id)
+        .where(HotelAuthSession.jti == old_jti)
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Hotel Staff session expired.")
+    old_sess, sub_user, role = row
+    if old_sess.revoked_at is not None or old_sess.expires_at <= now_naive or str(sub_user.id) != str(sub):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Hotel Staff session expired.")
+    if sub_user.account_status != "active" or not role.is_active:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account or role is inactive.")
+
+    from sqlalchemy import text as sa_text
+    res = db.execute(
+        sa_text("UPDATE hotel_auth_sessions SET revoked_at = :now WHERE jti = :jti AND revoked_at IS NULL"),
+        {"now": now_naive, "jti": old_jti},
+    )
+    if res.rowcount != 1:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token already used.")
+
+    new_jti = secrets.token_hex(24)
+    refresh_exp = old_sess.expires_at.replace(tzinfo=timezone.utc)
+    access_exp = min(now_utc + access_delta, refresh_exp)
+    access_max_age = max(1, int((access_exp - now_utc).total_seconds()))
+    refresh_max_age = max(1, int((refresh_exp - now_utc).total_seconds()))
+    access_token = jwt.encode(
+        {
+            "sub": str(sub_user.id),
+            "jti": new_jti,
+            "token_type": "hotel_sub_user",
+            "property_id": sub_user.property_id,
+            "role_id": sub_user.role_id,
+            "iat": int(now_utc.timestamp()),
+            "exp": int(access_exp.timestamp()),
+        },
+        settings.jwt_secret_key,
+        algorithm=settings.jwt_algorithm,
+    )
+    new_refresh = _encode_scoped_refresh_jwt(
+        subject_id=sub_user.id,
+        jti=new_jti,
+        token_type="hotel_sub_user",
+        central_user=False,
+        remember_me=remember_me,
+        now_utc=now_utc,
+        exp_utc=refresh_exp,
+        property_id=sub_user.property_id,
+    )
+    db.add(
+        HotelAuthSession(
+            jti=new_jti,
+            sub_user_id=sub_user.id,
+            property_id=sub_user.property_id,
+            expires_at=old_sess.expires_at,
+        )
+    )
+    db.commit()
+    return access_token, access_max_age, new_refresh, refresh_max_age
 
 
 def decode_and_validate_platform_session(
@@ -720,7 +1117,7 @@ def require_hotel_staff_permission(permission: str) -> Callable:
 
 def get_strict_hotel_owner_property(
     property_id: int | None = Query(default=None),
-    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+    session_ctx: tuple[User, AuthSession] = Depends(get_hotel_owner_session),
     db: Session = Depends(get_db),
 ) -> tuple[User, Property]:
     """Allow ONLY the respective Hotel Owner (never Super Admin Hotel Access Mode or staff)."""

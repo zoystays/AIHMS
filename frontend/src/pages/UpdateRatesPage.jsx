@@ -1,10 +1,40 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { IndianRupee, Calendar, CheckCircle2, Save } from 'lucide-react';
+import { IndianRupee, CheckCircle2, Save } from 'lucide-react';
 import { adminApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { TableSkeleton } from '../components/common/Skeleton';
+import BookingCalendarPicker from '../components/common/BookingCalendarPicker';
 
+function parseMealAndOccupancy(rp) {
+  const rawId = (rp.id || '').trim();
+  const rawLabel = (rp.label || '').trim();
+
+  let mealPlan = '';
+  let occupancy = '';
+
+  if (rawId.includes('-')) {
+    const firstDash = rawId.indexOf('-');
+    const lastDash = rawId.lastIndexOf('-');
+    mealPlan = rawId.slice(0, firstDash).toUpperCase();
+    occupancy = rawId.slice(lastDash + 1).toUpperCase();
+  }
+
+  if (!occupancy && rawLabel.includes(',')) {
+    const commaIdx = rawLabel.lastIndexOf(',');
+    occupancy = rawLabel.slice(commaIdx + 1).trim().toUpperCase();
+    if (!mealPlan) {
+      const beforeComma = rawLabel.slice(0, commaIdx).trim();
+      const parts = beforeComma.split(/\s+/);
+      mealPlan = (parts[parts.length - 1] || '').toUpperCase();
+    }
+  }
+
+  return {
+    mealPlan: mealPlan || rawId.toUpperCase() || 'PLAN',
+    occupancy: occupancy || rawLabel || rawId,
+  };
+}
 function todayIso() {
   const d = new Date();
   const y = d.getFullYear();
@@ -53,29 +83,66 @@ export default function UpdateRatesPage() {
     loadRates(startDate);
   }, [startDate, activePropertyId, loadRates]);
 
-  const flatPlans = useMemo(() => {
+  const groupedRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const rows = [];
+    const flatRows = [];
+    const roomGroups = [];
+
     for (const rt of grid?.room_types || []) {
+      const mealMap = new Map();
       for (const rp of rt.rates || []) {
+        const { mealPlan, occupancy } = parseMealAndOccupancy(rp);
         if (
           !q ||
           rt.name.toLowerCase().includes(q) ||
           rt.id.toLowerCase().includes(q) ||
           rp.label.toLowerCase().includes(q) ||
-          rp.id.toLowerCase().includes(q)
+          rp.id.toLowerCase().includes(q) ||
+          mealPlan.toLowerCase().includes(q) ||
+          occupancy.toLowerCase().includes(q)
         ) {
-          rows.push({
+          const item = {
             roomCode: rt.id,
             roomName: rt.name,
             planCode: rp.id,
             planLabel: rp.label,
+            mealPlan,
+            occupancy,
             baseRate: rp.base,
-          });
+          };
+          if (!mealMap.has(mealPlan)) {
+            mealMap.set(mealPlan, []);
+          }
+          mealMap.get(mealPlan).push(item);
         }
       }
+
+      const mealEntries = Array.from(mealMap.entries());
+      const roomRowSpan = mealEntries.reduce((sum, [, items]) => sum + items.length, 0);
+      if (roomRowSpan === 0) continue;
+
+      const roomGroupIndex = roomGroups.length;
+      roomGroups.push(rt.id);
+
+      let roomRendered = false;
+      mealEntries.forEach(([mealPlan, items], mealGroupIdx) => {
+        items.forEach((item, idx) => {
+          const isNewRoomGroup = !roomRendered && roomGroupIndex > 0;
+          const isNewMealGroup = (idx === 0 && mealGroupIdx > 0) || isNewRoomGroup;
+          flatRows.push({
+            ...item,
+            roomRowSpan: !roomRendered ? roomRowSpan : 0,
+            mealRowSpan: idx === 0 ? items.length : 0,
+            isNewRoomGroup,
+            isNewMealGroup,
+            mealPlan,
+          });
+          roomRendered = true;
+        });
+      });
     }
-    return rows;
+
+    return flatRows;
   }, [grid, searchQuery]);
 
   const dirtyCount = Object.keys(edits).length;
@@ -93,7 +160,10 @@ export default function UpdateRatesPage() {
       setError(`Rate for ${planCode} on ${dateIso} must be an integer between 0 and 10,000,000.`);
       return;
     }
-    const orig = grid?.rates?.[`${planCode}|${dateIso}`] ?? baseRate;
+    const orig =
+      grid?.rates?.[`${roomCode}|${planCode}|${dateIso}`] ??
+      grid?.rates?.[`${planCode}|${dateIso}`] ??
+      baseRate;
     setEdits((prev) => {
       const next = { ...prev };
       if (num === orig) {
@@ -162,21 +232,16 @@ export default function UpdateRatesPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative">
-            <Calendar className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="date"
-              value={startDate}
-              onChange={(e) => {
-                if (e.target.value) {
-                  setPublishResult(null);
-                  setStartDate(e.target.value);
-                }
-              }}
-              aria-label="Rate window start date"
-              className="pl-8 pr-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 focus:outline-none focus:border-[#0E63C6]"
-            />
-          </div>
+          <BookingCalendarPicker
+            value={startDate}
+            onChange={(nextDate) => {
+              if (nextDate) {
+                setPublishResult(null);
+                setStartDate(nextDate);
+              }
+            }}
+            ariaLabel="Rate window start date"
+          />
 
           <button
             type="button"
@@ -212,10 +277,12 @@ export default function UpdateRatesPage() {
 
       <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[820px]">
+          <table className="w-full text-left border-collapse min-w-[920px]">
             <thead>
               <tr className="border-b border-slate-200 bg-[#F8FAFC] text-[11.5px] font-semibold text-slate-500 uppercase tracking-wider">
-                <th className="py-3 px-4">Room &amp; Rate Plan</th>
+                <th className="py-3 px-4 border-r border-slate-200">Room Type</th>
+                <th className="py-3 px-4 border-r border-slate-200">Meal Plan</th>
+                <th className="py-3 px-4 border-r border-slate-200">Occupancy</th>
                 <th className="py-3 px-4 text-right">Base (INR)</th>
                 {dates.map((d) => (
                   <th key={d} className="py-3 px-3 text-center">
@@ -227,41 +294,76 @@ export default function UpdateRatesPage() {
             <tbody className="divide-y divide-slate-100 text-[13px]">
               {loading ? (
                 <tr>
-                  <td colSpan={2 + Math.max(dates.length, 1)} className="p-0">
-                    <TableSkeleton rows={6} cols={Math.min(8, 2 + Math.max(dates.length, 1))} />
+                  <td colSpan={4 + Math.max(dates.length, 1)} className="p-0">
+                    <TableSkeleton rows={6} cols={Math.min(10, 4 + Math.max(dates.length, 1))} />
                   </td>
                 </tr>
-              ) : flatPlans.length === 0 ? (
+              ) : groupedRows.length === 0 ? (
                 <tr>
-                  <td colSpan={2 + Math.max(dates.length, 1)} className="py-10 text-center text-sm text-slate-500">
+                  <td colSpan={4 + Math.max(dates.length, 1)} className="py-10 text-center text-sm text-slate-500">
                     <IndianRupee className="w-6 h-6 mx-auto text-slate-300 mb-2" />
                     No rate plans found for this property.
                   </td>
                 </tr>
               ) : (
-                flatPlans.map((rp) => (
+                groupedRows.map((rp) => (
                   <tr
                     key={`${rp.roomCode}-${rp.planCode}`}
-                    className="hover:bg-slate-50/70 transition-colors"
+                    className={`hover:bg-slate-50/70 transition-colors ${
+                      rp.isNewMealGroup ? '!border-t-[1.5px] !border-t-slate-400' : ''
+                    }`}
                   >
-                    <td className="py-3.5 px-4">
-                      <div className="font-semibold text-slate-900">{rp.planLabel}</div>
-                      <div className="text-[11px] text-slate-500">
-                        {rp.roomName}{' '}
-                        <span className="font-mono text-slate-400">({rp.planCode})</span>
-                      </div>
+                    {rp.roomRowSpan > 0 && (
+                      <td
+                        rowSpan={rp.roomRowSpan}
+                        className={`py-3.5 px-4 align-middle bg-white border-r border-slate-200 ${
+                          rp.isNewRoomGroup ? '!border-t-[1.5px] !border-t-slate-400' : ''
+                        }`}
+                      >
+                        <div className="font-semibold text-slate-900">{rp.roomName}</div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">{rp.roomCode}</div>
+                      </td>
+                    )}
+                    {rp.mealRowSpan > 0 && (
+                      <td
+                        rowSpan={rp.mealRowSpan}
+                        className={`py-3.5 px-4 align-middle bg-slate-50/40 border-r border-slate-200 font-semibold text-slate-800 ${
+                          rp.isNewMealGroup ? '!border-t-[1.5px] !border-t-slate-400' : ''
+                        }`}
+                      >
+                        {rp.mealPlan}
+                      </td>
+                    )}
+                    <td
+                      className={`py-3.5 px-4 border-r border-slate-200 font-medium text-slate-700 ${
+                        rp.isNewMealGroup ? '!border-t-[1.5px] !border-t-slate-400' : ''
+                      }`}
+                    >
+                      {rp.occupancy}
                     </td>
-                    <td className="py-3.5 px-4 text-right font-semibold text-slate-700">
+                    <td
+                      className={`py-3.5 px-4 text-right font-semibold text-slate-700 ${
+                        rp.isNewMealGroup ? '!border-t-[1.5px] !border-t-slate-400' : ''
+                      }`}
+                    >
                       ₹{Number(rp.baseRate || 0).toLocaleString('en-IN')}
                     </td>
                     {dates.map((d) => {
                       const editKey = `${rp.roomCode}|${rp.planCode}|${d}`;
+                      const compositeKey = `${rp.roomCode}|${rp.planCode}|${d}`;
                       const gridKey = `${rp.planCode}|${d}`;
                       const currentVal =
-                        editKey in edits ? edits[editKey] : (grid?.rates?.[gridKey] ?? rp.baseRate);
+                        editKey in edits
+                          ? edits[editKey]
+                          : (grid?.rates?.[compositeKey] ?? grid?.rates?.[gridKey] ?? rp.baseRate);
                       const isDirty = editKey in edits;
                       return (
-                        <td key={editKey} className="py-2.5 px-2 text-center">
+                        <td
+                          key={editKey}
+                          className={`py-2.5 px-2 text-center ${
+                            rp.isNewMealGroup ? '!border-t-[1.5px] !border-t-slate-400' : ''
+                          }`}
+                        >
                           <input
                             type="number"
                             min={0}

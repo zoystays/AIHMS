@@ -18,7 +18,13 @@ from app.models import (
     RatePlan,
     RoomType,
 )
-from app.services.onboarding import extract_original_meal_plan
+from app.services.onboarding import (
+    MAX_SUPPORTED_OCCUPANCY,
+    OCCUPANCY_CODES_BY_GUESTS,
+    extract_original_meal_plan,
+    extract_rate_plan_occupancy_code,
+    extract_rate_plan_occupancy_guests,
+)
 
 router = APIRouter(prefix="/api/booking-engine", tags=["Booking Engine"])
 
@@ -29,6 +35,7 @@ class PublicRatePlanOut(BaseModel):
     id: int
     name: str
     meal_plan: str
+    occupancy_code: Optional[str] = None
     base_rate: int
 
 
@@ -60,6 +67,7 @@ class AvailableRatePlanOut(BaseModel):
     rate_plan_id: int
     name: str
     meal_plan: str
+    occupancy_code: Optional[str] = None
     avg_nightly_rate: Decimal
     total_room_price: Decimal
 
@@ -102,6 +110,7 @@ class PublicBookingOut(BaseModel):
     room_name: str
     rate_plan_id: int
     rate_plan_name: str
+    occupancy_code: Optional[str] = None
     check_in: date
     check_out: date
     nights: int
@@ -198,6 +207,7 @@ def get_public_hotel_details(property_id: int, db: Session = Depends(get_db)):
                 id=rp.id,
                 name=rp.name or rp.label or "Standard Rate",
                 meal_plan=extract_original_meal_plan(rp),
+                occupancy_code=extract_rate_plan_occupancy_code(rp),
                 base_rate=rp.base_rate if rp.base_rate is not None else int(rt.rack_rate or 0),
             )
             for rp in rt.rate_plans
@@ -233,9 +243,10 @@ def search_availability(
     check_out: date = Query(...),
     adults: int = Query(1, ge=1, le=20),
     children: int = Query(0, ge=0, le=20),
+    meal_plan: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
 ):
-    """Search available rooms and date-based pricing for a property."""
+    """Search available rooms and exact occupancy-matched date-based pricing for a property."""
     if check_out <= check_in:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -250,24 +261,53 @@ def search_availability(
     if not prop:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Hotel not found")
 
+    requested_guests = adults + children
+    if requested_guests > MAX_SUPPORTED_OCCUPANCY:
+        return []
+
+    meal_filter = meal_plan.strip().upper() if meal_plan and meal_plan.strip() else None
     nights = (check_out - check_in).days
     stay_dates = [check_in + timedelta(days=i) for i in range(nights)]
 
     results: List[AvailableRoomOut] = []
     for room in prop.room_types:
+        room_max_guests = room.max_guests if room.max_guests is not None else 2
+        if requested_guests > room_max_guests:
+            continue
+
         min_avail = min(_get_room_inventory_for_date(db, room, d) for d in stay_dates)
         if min_avail <= 0:
             continue
 
+        active_plans = sorted(
+            (rp for rp in room.rate_plans if getattr(rp, "is_active", True) is not False),
+            key=lambda p: (p.sort_order or 0, p.id),
+        )
+        has_occupancy_plans = any(
+            extract_rate_plan_occupancy_guests(rp) is not None for rp in active_plans
+        )
+
         plans_out: List[AvailableRatePlanOut] = []
-        for rp in room.rate_plans:
+        for rp in active_plans:
+            rp_meal = extract_original_meal_plan(rp)
+            if meal_filter and rp_meal != meal_filter:
+                continue
+            plan_occ = extract_rate_plan_occupancy_guests(rp)
+            if has_occupancy_plans:
+                if plan_occ != requested_guests:
+                    continue
+            elif plan_occ is not None:
+                continue
+
             total_room_price = sum((_get_rate_for_date(db, rp, room, d) for d in stay_dates), Decimal("0.00"))
             avg_nightly = (total_room_price / nights).quantize(Decimal("0.01"))
             plans_out.append(
                 AvailableRatePlanOut(
                     rate_plan_id=rp.id,
                     name=rp.name or rp.label or "Standard Rate",
-                    meal_plan=rp.meal_plan or "EP",
+                    meal_plan=rp_meal,
+                    occupancy_code=extract_rate_plan_occupancy_code(rp)
+                    or OCCUPANCY_CODES_BY_GUESTS.get(requested_guests),
                     avg_nightly_rate=avg_nightly,
                     total_room_price=total_room_price,
                 )
@@ -324,6 +364,41 @@ def create_public_booking(payload: PublicBookingCreate, db: Session = Depends(ge
         )
         if not plan:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rate plan not found")
+        if getattr(plan, "is_active", True) is False:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Selected rate plan is not active.",
+            )
+
+        requested_guests = payload.adults + payload.children
+        room_max_guests = room.max_guests if room.max_guests is not None else 2
+        effective_max = min(room_max_guests, MAX_SUPPORTED_OCCUPANCY)
+        if requested_guests > effective_max:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Requested guest count ({requested_guests}) exceeds maximum occupancy ({effective_max}) for {room.name}.",
+            )
+
+        has_occupancy_plans = any(
+            extract_rate_plan_occupancy_guests(rp) is not None
+            for rp in room.rate_plans
+            if getattr(rp, "is_active", True) is not False
+        )
+        plan_occ = extract_rate_plan_occupancy_guests(plan)
+        if plan_occ is not None and plan_occ != requested_guests:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Selected rate plan occupancy ({plan_occ} guests) does not match requested guest count ({requested_guests}).",
+            )
+        if plan_occ is None and has_occupancy_plans:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"No matching occupancy rate plan configured for {requested_guests} guests.",
+            )
+        resolved_occ_code = (
+            extract_rate_plan_occupancy_code(plan)
+            or OCCUPANCY_CODES_BY_GUESTS.get(requested_guests, "")
+        )
 
         # Lock and deduct inventory per stay date
         amount_before_tax = Decimal("0.00")
@@ -377,6 +452,7 @@ def create_public_booking(payload: PublicBookingCreate, db: Session = Depends(ge
             num_rooms=payload.num_rooms,
             pax=payload.adults + payload.children,
             meal_plan=extract_original_meal_plan(plan),
+            occupancy_code=resolved_occ_code,
             total_price=total_price,
             amount_before_tax=amount_before_tax,
             tax=tax,
@@ -400,6 +476,7 @@ def create_public_booking(payload: PublicBookingCreate, db: Session = Depends(ge
             room_name=room.name,
             rate_plan_id=plan.id,
             rate_plan_name=plan.name or plan.label or "Standard Rate",
+            occupancy_code=resolved_occ_code or None,
             check_in=booking.checkin_date,
             check_out=booking.checkout_date,
             nights=nights,
@@ -446,6 +523,11 @@ def get_public_booking(confirmation_token: str, db: Session = Depends(get_db)):
             booking.rate_plan.name or booking.rate_plan.label or "Standard Rate"
             if booking.rate_plan
             else "Standard Rate"
+        ),
+        occupancy_code=(
+            booking.occupancy_code
+            or (extract_rate_plan_occupancy_code(booking.rate_plan) if booking.rate_plan else None)
+            or None
         ),
         check_in=booking.checkin_date,
         check_out=booking.checkout_date,

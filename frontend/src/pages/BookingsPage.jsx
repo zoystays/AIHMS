@@ -222,17 +222,29 @@ export default function BookingsPage() {
                       />
                     </td>
                     <td className="py-3.5 px-4">
-                      <StatusBadge label={b.state} variant={STATE_VARIANTS[b.state] || 'gray'} />
+                      <StatusBadge
+                        label={
+                          (b.channel || '').toLowerCase() === 'booking engine' &&
+                          (b.state === 'new' || b.state === 'pending')
+                            ? 'Pending'
+                            : b.state
+                        }
+                        variant={STATE_VARIANTS[b.state] || 'gray'}
+                      />
                     </td>
                     <td className="py-3.5 px-4 text-right">
-                      {b.state !== 'cancelled' && (
-                        <button
-                          type="button"
-                          onClick={() => updateState(b.booking_id, 'cancelled')}
-                          className="text-xs font-semibold text-red-600 hover:underline cursor-pointer"
-                        >
-                          Cancel
-                        </button>
+                      {(b.channel || '').toLowerCase() === 'booking engine' ? (
+                        <span className="text-[11px] font-medium text-slate-400">Read-only</span>
+                      ) : (
+                        b.state !== 'cancelled' && (
+                          <button
+                            type="button"
+                            onClick={() => updateState(b.booking_id, 'cancelled')}
+                            className="text-xs font-semibold text-red-600 hover:underline cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        )
                       )}
                     </td>
                   </tr>

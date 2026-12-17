@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { BedDouble, Calendar, CheckCircle2, Save } from 'lucide-react';
+import { BedDouble, CheckCircle2, Save } from 'lucide-react';
 import { adminApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { TableSkeleton } from '../components/common/Skeleton';
+import BookingCalendarPicker from '../components/common/BookingCalendarPicker';
 
 function todayIso() {
   const d = new Date();
@@ -142,21 +143,16 @@ export default function UpdateRoomsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative">
-            <Calendar className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="date"
-              value={startDate}
-              onChange={(e) => {
-                if (e.target.value) {
-                  setSaveResult(null);
-                  setStartDate(e.target.value);
-                }
-              }}
-              aria-label="Start date"
-              className="pl-8 pr-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 focus:outline-none focus:border-[#0E63C6]"
-            />
-          </div>
+          <BookingCalendarPicker
+            value={startDate}
+            onChange={(nextDate) => {
+              if (nextDate) {
+                setSaveResult(null);
+                setStartDate(nextDate);
+              }
+            }}
+            ariaLabel="Start date"
+          />
 
           <button
             type="button"

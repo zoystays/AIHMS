@@ -258,8 +258,8 @@ export default function OnboardPropertyPage() {
         return `${rowLabel}: No of Rooms must be a whole number between 1 and 500.`;
       }
       const maxGuests = Number(r.max_guests);
-      if (!Number.isInteger(maxGuests) || maxGuests < 1 || maxGuests > 20) {
-        return `${rowLabel}: Max Guests must be a whole number between 1 and 20.`;
+      if (!Number.isInteger(maxGuests) || maxGuests < 1 || maxGuests > 10) {
+        return `${rowLabel}: Max Guests must be a whole number between 1 and 10.`;
       }
       if (r.included_adults !== '') {
         const inc = Number(r.included_adults);
@@ -729,7 +729,7 @@ export default function OnboardPropertyPage() {
                     type="number"
                     required
                     min={1}
-                    max={20}
+                    max={10}
                     value={row.max_guests}
                     onChange={(e) => updateRoom(idx, 'max_guests', e.target.value)}
                     placeholder="e.g. 2"

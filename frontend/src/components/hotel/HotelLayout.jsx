@@ -17,6 +17,9 @@ import {
   X,
   ChevronDown,
   Check,
+  Globe,
+  SlidersHorizontal,
+  CalendarRange,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
@@ -60,6 +63,13 @@ const HOTEL_PREFETCH_ROUTES = {
     import('../../pages/hotel/HotelPortalPages');
     prefetchGet('/hotel-admin/bookings');
   },
+  '/hotel/booking-engine': () => {
+    import('../../pages/hotel/HotelBookingEnginePage');
+    prefetchGet('/hotel-admin/booking-engine/bookings?search=&status_filter=all');
+  },
+  '/hotel/manage-rates-inventory': () => {
+    import('../../pages/hotel/ManageRatesInventoryPage');
+  },
   '/hotel/guests': () => {
     import('../../pages/hotel/HotelPortalPages');
     prefetchGet('/hotel-admin/guests');
@@ -89,6 +99,7 @@ export default function HotelLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [exiting, setExiting] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [openDropdown, setOpenDropdown] = useState('channel');
   const [ownedProperties, setOwnedProperties] = useState(() => user?.owned_properties || []);
   const switcherRef = useRef(null);
 
@@ -203,24 +214,157 @@ export default function HotelLayout() {
         </div>
 
         <nav className="flex-1 overflow-y-auto px-3 space-y-1 py-2">
-          {HOTEL_NAV.map((item) => {
-            const Icon = item.icon;
-            return (
+          {isHotelOwner && !isSuperAdminHotelMode ? (
+            <>
               <NavLink
-                key={item.to}
-                to={item.to}
+                to="/hotel/dashboard"
                 onClick={() => setSidebarOpen(false)}
-                onMouseEnter={() => HOTEL_PREFETCH_ROUTES[item.to]?.()}
-                onFocus={() => HOTEL_PREFETCH_ROUTES[item.to]?.()}
+                onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/dashboard']?.()}
+                onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/dashboard']?.()}
                 className={navClass}
               >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span>{item.label}</span>
+                <LayoutGrid className="w-4 h-4 shrink-0" />
+                <span>Dashboard</span>
               </NavLink>
-            );
-          })}
-          {isHotelOwner && !isSuperAdminHotelMode && (
-            <>
+              <NavLink
+                to="/hotel/manage-rates-inventory"
+                onClick={() => setSidebarOpen(false)}
+                onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/manage-rates-inventory']?.()}
+                onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/manage-rates-inventory']?.()}
+                className={navClass}
+              >
+                <CalendarRange className="w-4 h-4 shrink-0" />
+                <span>Manage Rates &amp; Inventory</span>
+              </NavLink>
+              <NavLink
+                to="/hotel/reservations"
+                onClick={() => setSidebarOpen(false)}
+                onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/reservations']?.()}
+                onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/reservations']?.()}
+                className={navClass}
+              >
+                <CalendarCheck className="w-4 h-4 shrink-0" />
+                <span>Reservations</span>
+              </NavLink>
+              <NavLink
+                to="/hotel/booking-engine"
+                onClick={() => setSidebarOpen(false)}
+                onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/booking-engine']?.()}
+                onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/booking-engine']?.()}
+                className={navClass}
+              >
+                <Globe className="w-4 h-4 shrink-0" />
+                <span>Booking Engine</span>
+              </NavLink>
+
+              <div className="my-3 border-t border-white/10" role="separator" />
+
+              <button
+                type="button"
+                aria-expanded={openDropdown === 'channel'}
+                onClick={() =>
+                  setOpenDropdown((prev) => (prev === 'channel' ? null : 'channel'))
+                }
+                className="w-full flex items-center justify-between px-3 py-2 text-[12px] font-medium text-[#60A5FA] hover:text-blue-300 transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>Channel Manager</span>
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${
+                    openDropdown === 'channel' ? 'rotate-0' : '-rotate-90'
+                  }`}
+                />
+              </button>
+              {openDropdown === 'channel' && (
+                <div className="space-y-1 pt-0.5">
+                  <NavLink
+                    to="/hotel/update-rooms"
+                    onClick={() => setSidebarOpen(false)}
+                    onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/update-rooms']?.()}
+                    onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/update-rooms']?.()}
+                    className={navClass}
+                  >
+                    <BedDouble className="w-4 h-4 shrink-0" />
+                    <span>Update Rooms</span>
+                  </NavLink>
+                  <NavLink
+                    to="/hotel/update-rates"
+                    onClick={() => setSidebarOpen(false)}
+                    onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/update-rates']?.()}
+                    onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/update-rates']?.()}
+                    className={navClass}
+                  >
+                    <IndianRupee className="w-4 h-4 shrink-0" />
+                    <span>Update Rates</span>
+                  </NavLink>
+                </div>
+              )}
+
+              <button
+                type="button"
+                aria-expanded={openDropdown === 'myProperty'}
+                onClick={() =>
+                  setOpenDropdown((prev) => (prev === 'myProperty' ? null : 'myProperty'))
+                }
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-[13px] font-medium text-slate-300 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-3">
+                  <Building2 className="w-4 h-4 shrink-0" />
+                  <span>My Property</span>
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${
+                    openDropdown === 'myProperty' ? 'rotate-0' : '-rotate-90'
+                  }`}
+                />
+              </button>
+              {openDropdown === 'myProperty' && (
+                <div className="space-y-1 pl-4">
+                  <NavLink
+                    to="/hotel/property"
+                    onClick={() => setSidebarOpen(false)}
+                    onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/property']?.()}
+                    onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/property']?.()}
+                    className={navClass}
+                  >
+                    <Building2 className="w-4 h-4 shrink-0" />
+                    <span>Property Details</span>
+                  </NavLink>
+                  <NavLink
+                    to="/hotel/rooms"
+                    onClick={() => setSidebarOpen(false)}
+                    onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/rooms']?.()}
+                    onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/rooms']?.()}
+                    className={navClass}
+                  >
+                    <BedDouble className="w-4 h-4 shrink-0" />
+                    <span>Rooms</span>
+                  </NavLink>
+                  <NavLink
+                    to="/hotel/rates"
+                    onClick={() => setSidebarOpen(false)}
+                    onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/rates']?.()}
+                    onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/rates']?.()}
+                    className={navClass}
+                  >
+                    <IndianRupee className="w-4 h-4 shrink-0" />
+                    <span>Rates</span>
+                  </NavLink>
+                </div>
+              )}
+
+              <NavLink
+                to="/hotel/reports"
+                onClick={() => setSidebarOpen(false)}
+                onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/reports']?.()}
+                onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/reports']?.()}
+                className={navClass}
+              >
+                <BarChart3 className="w-4 h-4 shrink-0" />
+                <span>Reports</span>
+              </NavLink>
               <NavLink
                 to="/hotel/hotels"
                 onClick={() => setSidebarOpen(false)}
@@ -237,7 +381,44 @@ export default function HotelLayout() {
                 <Users className="w-4 h-4 shrink-0" />
                 <span>Staff Management</span>
               </NavLink>
+              <NavLink
+                to="/hotel/guests"
+                onClick={() => setSidebarOpen(false)}
+                onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/guests']?.()}
+                onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/guests']?.()}
+                className={navClass}
+              >
+                <Users className="w-4 h-4 shrink-0" />
+                <span>Guests</span>
+              </NavLink>
+              <NavLink
+                to="/hotel/profile"
+                onClick={() => setSidebarOpen(false)}
+                onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/profile']?.()}
+                onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/profile']?.()}
+                className={navClass}
+              >
+                <UserCog className="w-4 h-4 shrink-0" />
+                <span>Profile / Settings</span>
+              </NavLink>
             </>
+          ) : (
+            HOTEL_NAV.map((item) => {
+              const Icon = item.icon;
+              return (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  onClick={() => setSidebarOpen(false)}
+                  onMouseEnter={() => HOTEL_PREFETCH_ROUTES[item.to]?.()}
+                  onFocus={() => HOTEL_PREFETCH_ROUTES[item.to]?.()}
+                  className={navClass}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{item.label}</span>
+                </NavLink>
+              );
+            })
           )}
         </nav>
 

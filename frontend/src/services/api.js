@@ -2,10 +2,14 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL
   ? `${import.meta.env.VITE_API_BASE_URL.replace(/\/+$/, '')}/api`
   : '/api';
 
-let unauthorizedHandler = null;
+const unauthorizedHandlers = new Map();
 
-export function setUnauthorizedHandler(fn) {
-  unauthorizedHandler = fn;
+export function setUnauthorizedHandler(fn, scope = 'super_admin') {
+  if (typeof fn === 'function') {
+    unauthorizedHandlers.set(scope, fn);
+  } else {
+    unauthorizedHandlers.delete(scope);
+  }
 }
 
 const OWNER_PROP_STORAGE_KEY = 'aihms_owner_property_id';
@@ -54,17 +58,101 @@ function withOwnerProperty(path) {
 
 const SKIP_UNAUTH_PATHS = new Set([
   '/auth/login',
+  '/auth/refresh',
   '/auth/hotel-owner/login',
+  '/auth/hotel-owner/refresh',
   '/auth/hotel-owner/me',
   '/auth/me',
   '/auth/logout',
+  '/auth/hotel-owner/logout',
   '/platform-auth/login',
+  '/platform-auth/refresh',
   '/platform-auth/me',
   '/platform-auth/logout',
   '/hotel-staff-auth/login',
+  '/hotel-staff-auth/refresh',
   '/hotel-staff-auth/me',
   '/hotel-staff-auth/logout',
 ]);
+
+const SKIP_REFRESH_PATHS = new Set([
+  '/auth/login',
+  '/auth/refresh',
+  '/auth/logout',
+  '/auth/forgot-password',
+  '/auth/reset-password',
+  '/auth/hotel-owner/login',
+  '/auth/hotel-owner/refresh',
+  '/auth/hotel-owner/logout',
+  '/auth/hotel-owner/change-password',
+  '/platform-auth/login',
+  '/platform-auth/refresh',
+  '/platform-auth/logout',
+  '/hotel-staff-auth/login',
+  '/hotel-staff-auth/refresh',
+  '/hotel-staff-auth/logout',
+]);
+
+const REFRESH_ENDPOINTS = {
+  super_admin: '/auth/refresh',
+  hotel_owner: '/auth/hotel-owner/refresh',
+  platform: '/platform-auth/refresh',
+  hotel_staff: '/hotel-staff-auth/refresh',
+};
+
+const inFlightRefreshes = new Map();
+
+function resolvePortalForRequest(endpoint) {
+  if (endpoint.startsWith('/platform-auth') || endpoint.startsWith('/platform/')) {
+    return 'platform';
+  }
+  if (endpoint.startsWith('/hotel-staff-auth') || endpoint.startsWith('/hotel-staff/')) {
+    return 'hotel_staff';
+  }
+  if (endpoint.startsWith('/auth/hotel-owner') || endpoint.startsWith('/hotel-sub-users')) {
+    return 'hotel_owner';
+  }
+  if (
+    endpoint.startsWith('/auth/login') ||
+    endpoint.startsWith('/auth/me') ||
+    endpoint.startsWith('/auth/refresh') ||
+    endpoint.startsWith('/auth/logout') ||
+    endpoint.startsWith('/super-admin')
+  ) {
+    return 'super_admin';
+  }
+  try {
+    const pathname = window.location?.pathname || '';
+    if (pathname.startsWith('/hotel')) {
+      const saHotelMode = window.sessionStorage?.getItem('aihms_sa_hotel_mode') === '1';
+      return saHotelMode ? 'super_admin' : 'hotel_owner';
+    }
+  } catch {
+    // ignore location/storage errors
+  }
+  return 'super_admin';
+}
+
+async function refreshPortalSession(portal) {
+  const refreshPath = REFRESH_ENDPOINTS[portal];
+  if (!refreshPath) return false;
+  const existing = inFlightRefreshes.get(portal);
+  if (existing) return existing;
+
+  const exec = fetch(`${API_BASE}${refreshPath}`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+  })
+    .then((res) => res.ok)
+    .catch(() => false)
+    .finally(() => {
+      inFlightRefreshes.delete(portal);
+    });
+
+  inFlightRefreshes.set(portal, exec);
+  return exec;
+}
 
 // In-memory GET cache (fresh + stale-while-revalidate), bounded LRU, and in-flight deduplication
 const CACHE_TTL_MS = 30000;
@@ -113,16 +201,33 @@ async function fetchJson(endpoint, options = {}) {
     }
   }
 
+  const portal = resolvePortalForRequest(endpoint);
+  const portalHeader =
+    portal === 'super_admin' || portal === 'hotel_owner' ? { 'X-AIHMS-Portal': portal } : {};
+
   try {
     const response = await fetch(`${API_BASE}${endpoint}`, {
       credentials: 'include',
+      ...options,
       headers: {
         'Content-Type': 'application/json',
+        ...portalHeader,
         ...(options.headers || {}),
       },
-      ...options,
       signal: controller.signal,
     });
+
+    if (
+      response.status === 401 &&
+      !options._retried &&
+      !SKIP_REFRESH_PATHS.has(endpoint) &&
+      !endpoint.startsWith('/public/')
+    ) {
+      const refreshed = await refreshPortalSession(portal);
+      if (refreshed) {
+        return fetchJson(endpoint, { ...options, _retried: true });
+      }
+    }
 
     let data = null;
     try {
@@ -134,10 +239,10 @@ async function fetchJson(endpoint, options = {}) {
     if (!response.ok) {
       if (
         response.status === 401 &&
-        !SKIP_UNAUTH_PATHS.has(endpoint) &&
-        unauthorizedHandler
+        !SKIP_UNAUTH_PATHS.has(endpoint)
       ) {
-        unauthorizedHandler();
+        const handler = unauthorizedHandlers.get(portal);
+        if (handler) handler();
       }
       const detail =
         typeof data?.detail === 'string'
@@ -461,6 +566,13 @@ export const hotelOwnerApi = {
     return request('/auth/hotel-owner/me');
   },
 
+  async logout() {
+    invalidateApiCache('/hotel-admin/');
+    invalidateApiCache('/auth/hotel-owner/');
+    invalidateApiCache('/hotel-sub-users/');
+    return request('/auth/hotel-owner/logout', { method: 'POST' });
+  },
+
   async resetPasswordWithOld({ identifier, currentPassword, newPassword, confirmNewPassword }) {
     return request('/auth/hotel-owner/change-password', {
       method: 'POST',
@@ -523,6 +635,35 @@ export const hotelOwnerApi = {
   async getBookings({ search = '', status = 'all' } = {}) {
     const params = new URLSearchParams({ search, status_filter: status });
     return request(withOwnerProperty(`/hotel-admin/bookings?${params.toString()}`));
+  },
+
+  async getBookingEngineBookings({ search = '', status = 'all' } = {}) {
+    const params = new URLSearchParams({ search, status_filter: status });
+    return request(withOwnerProperty(`/hotel-admin/booking-engine/bookings?${params.toString()}`));
+  },
+
+  async confirmBookingEngineBooking(bookingId) {
+    const res = await request(
+      withOwnerProperty(`/hotel-admin/booking-engine/bookings/${encodeURIComponent(bookingId)}/confirm`),
+      { method: 'POST' }
+    );
+    invalidateApiCache('/hotel-admin/booking-engine/bookings');
+    invalidateApiCache('/hotel-admin/bookings');
+    invalidateApiCache('/hotel-admin/dashboard');
+    invalidateApiCache('/rooms/inventory');
+    return res;
+  },
+
+  async cancelBookingEngineBooking(bookingId) {
+    const res = await request(
+      withOwnerProperty(`/hotel-admin/booking-engine/bookings/${encodeURIComponent(bookingId)}/cancel`),
+      { method: 'POST' }
+    );
+    invalidateApiCache('/hotel-admin/booking-engine/bookings');
+    invalidateApiCache('/hotel-admin/bookings');
+    invalidateApiCache('/hotel-admin/dashboard');
+    invalidateApiCache('/rooms/inventory');
+    return res;
   },
 
   async updateBookingStatus(bookingId, state) {

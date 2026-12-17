@@ -224,9 +224,9 @@ def get_rates_grid(
             )
             for d in dates:
                 cell_rate = rate_map.get((rp.id, d))
-                flat_rates[f"{rp_code}|{d.isoformat()}"] = (
-                    cell_rate if cell_rate is not None else rp_base
-                )
+                effective_rate = cell_rate if cell_rate is not None else rp_base
+                flat_rates[f"{rt_code}|{rp_code}|{d.isoformat()}"] = effective_rate
+                flat_rates[f"{rp_code}|{d.isoformat()}"] = effective_rate
 
         room_type_outputs.append(
             RoomTypeRatesOut(
@@ -310,7 +310,10 @@ def publish_rates(
 
     try:
         stmt = mysql_insert(DailyRate).values(upsert_values)
-        stmt = stmt.on_duplicate_key_update(rate=stmt.inserted.rate)
+        stmt = stmt.on_duplicate_key_update(
+            rate=stmt.inserted.rate,
+            updated_at=datetime.now(timezone.utc),
+        )
         db.execute(stmt)
 
         db.add(

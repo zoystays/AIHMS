@@ -30,7 +30,7 @@ from app.models import (
 )
 from app.routers.auth import hotel_owner_login, login
 from app.schemas import LoginRequest
-from app.security import SESSION_COOKIE_NAME, get_current_session, hash_password
+from app.security import HOTEL_OWNER_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME, get_current_session, hash_password
 from app.services.sub_users import (
     HOTEL_STAFF_SESSION_COOKIE_NAME,
     PLATFORM_SESSION_COOKIE_NAME,
@@ -329,7 +329,7 @@ class TestUnifiedRoleLogin(unittest.TestCase):
         self.assertEqual(res.redirect_to, "/hotel/dashboard")
         self.assertIsNotNone(res.user)
         cookies = _extract_cookies(resp)
-        self.assertIn(SESSION_COOKIE_NAME, cookies)
+        self.assertIn(HOTEL_OWNER_SESSION_COOKIE_NAME, cookies)
         self.assertNotIn(HOTEL_STAFF_SESSION_COOKIE_NAME, cookies)
 
     def test_hotel_staff_logs_in_via_hotel_owner_endpoint_and_is_isolated(self):

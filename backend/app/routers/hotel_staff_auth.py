@@ -19,13 +19,15 @@ from app.security import (
     verify_password,
 )
 from app.services.sub_users import (
+    HOTEL_STAFF_REFRESH_COOKIE_NAME,
     HOTEL_STAFF_SESSION_COOKIE_NAME,
     clear_scoped_session_cookie,
     compute_hotel_effective_permissions,
-    create_hotel_staff_session,
+    create_hotel_staff_session_pair,
     decode_and_validate_hotel_staff_session,
     get_current_hotel_staff_context,
     record_sub_user_audit,
+    rotate_hotel_staff_session_refresh,
     set_scoped_session_cookie,
 )
 
@@ -119,8 +121,13 @@ def hotel_staff_login(
         )
 
     clear_login_attempts(request, rate_id)
-    token, max_age = create_hotel_staff_session(db, sub_user, remember_me=payload.remember_me)
+    token, max_age, refresh_token, refresh_max_age = create_hotel_staff_session_pair(
+        db, sub_user, remember_me=payload.remember_me
+    )
     set_scoped_session_cookie(response, request, HOTEL_STAFF_SESSION_COOKIE_NAME, token, max_age)
+    set_scoped_session_cookie(
+        response, request, HOTEL_STAFF_REFRESH_COOKIE_NAME, refresh_token, refresh_max_age
+    )
     perms = compute_hotel_effective_permissions(db, sub_user.id, sub_user.role_id)
 
     record_sub_user_audit(
@@ -151,6 +158,31 @@ def hotel_staff_me(
 ) -> dict[str, Any]:
     sub_user, role, prop, _sess, perms = ctx
     return {"user": _serialize_hotel_staff(sub_user, role, prop, perms)}
+
+
+@router.post("/refresh")
+def hotel_staff_refresh(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    refresh_token = request.cookies.get(HOTEL_STAFF_REFRESH_COOKIE_NAME)
+    if not refresh_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Hotel Staff refresh token missing.",
+        )
+    access_token, access_max_age, new_refresh, refresh_max_age = rotate_hotel_staff_session_refresh(
+        db, refresh_token
+    )
+    set_scoped_session_cookie(
+        response, request, HOTEL_STAFF_SESSION_COOKIE_NAME, access_token, access_max_age
+    )
+    set_scoped_session_cookie(
+        response, request, HOTEL_STAFF_REFRESH_COOKIE_NAME, new_refresh, refresh_max_age
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return {"message": "Hotel Staff session refreshed."}
 
 
 @router.post("/logout")
@@ -188,6 +220,7 @@ def hotel_staff_logout(
             pass
 
     clear_scoped_session_cookie(response, request, HOTEL_STAFF_SESSION_COOKIE_NAME)
+    clear_scoped_session_cookie(response, request, HOTEL_STAFF_REFRESH_COOKIE_NAME)
     return {"message": "Signed out from Hotel Staff portal."}
 
 

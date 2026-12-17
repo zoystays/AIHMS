@@ -33,6 +33,7 @@ from app.routers.hotel_admin import _resolve_owner_property, owner_list_properti
 from app.routers.super_admin import get_dashboard
 from app.schemas import HotelOwnerResetPasswordRequest, LoginRequest
 from app.security import (
+    HOTEL_OWNER_SESSION_COOKIE_NAME,
     SESSION_COOKIE_NAME,
     get_current_session,
     hash_password,
@@ -289,7 +290,7 @@ class TestOptionACentralUsers(unittest.TestCase):
         self.assertEqual(res_own.account_type, "HOTEL_OWNER")
         self.assertEqual(len(res_own.user.owned_properties), 2)
         own_cookies = _extract_cookies(r_own)
-        req_own = _make_request({SESSION_COOKIE_NAME: own_cookies[SESSION_COOKIE_NAME]})
+        req_own = _make_request({HOTEL_OWNER_SESSION_COOKIE_NAME: own_cookies[HOTEL_OWNER_SESSION_COOKIE_NAME]})
         sess_ctx = get_current_session(req_own, self.db)
 
         listed = owner_list_properties(req_own, session_ctx=sess_ctx, db=self.db)
@@ -305,7 +306,7 @@ class TestOptionACentralUsers(unittest.TestCase):
         r_ha = Response()
         res_ha = hotel_owner_login(LoginRequest(identifier="hotel_admin_201", password="HAdminPass@123"), _make_request(), r_ha, self.db)
         self.assertEqual(res_ha.account_type, "HOTEL_ADMIN_USER")
-        ha_sess = get_current_session(_make_request({SESSION_COOKIE_NAME: _extract_cookies(r_ha)[SESSION_COOKIE_NAME]}), self.db)
+        ha_sess = get_current_session(_make_request({HOTEL_OWNER_SESSION_COOKIE_NAME: _extract_cookies(r_ha)[HOTEL_OWNER_SESSION_COOKIE_NAME]}), self.db)
         with self.assertRaises(HTTPException) as ctx_ha_202:
             resolve_hotel_context(self.db, ha_sess[0], ha_sess[1], requested_property_id=202)
         self.assertEqual(ctx_ha_202.exception.status_code, 403)
@@ -351,7 +352,7 @@ class TestOptionACentralUsers(unittest.TestCase):
         r_own = Response()
         res_force = hotel_owner_login(LoginRequest(identifier="multi_owner", password="OwnerPass@123"), _make_request(), r_own, self.db)
         self.assertEqual(res_force.redirect_to, "/hotel/dashboard")
-        req_own = _make_request({SESSION_COOKIE_NAME: _extract_cookies(r_own)[SESSION_COOKIE_NAME]})
+        req_own = _make_request({HOTEL_OWNER_SESSION_COOKIE_NAME: _extract_cookies(r_own)[HOTEL_OWNER_SESSION_COOKIE_NAME]})
         resolved_user, _resolved_prop = _resolve_owner_property(
             req_own, None, get_current_session(req_own, self.db), self.db
         )
@@ -537,7 +538,7 @@ class TestUnmigratedProductionSchemaCompat(unittest.TestCase):
         res = hotel_owner_login(LoginRequest(identifier="owner_unmig@example.com", password="OwnerPass@123"), _make_request(), resp, self.db)
         self.assertEqual(res.account_type, "HOTEL_OWNER")
         cookies = _extract_cookies(resp)
-        req = _make_request({SESSION_COOKIE_NAME: cookies[SESSION_COOKIE_NAME]})
+        req = _make_request({HOTEL_OWNER_SESSION_COOKIE_NAME: cookies[HOTEL_OWNER_SESSION_COOKIE_NAME]})
         sess_ctx = get_current_session(req, self.db)
 
         listed = owner_list_properties(req, session_ctx=sess_ctx, db=self.db)

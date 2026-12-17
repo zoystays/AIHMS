@@ -19,13 +19,15 @@ from app.security import (
     verify_password,
 )
 from app.services.sub_users import (
+    PLATFORM_REFRESH_COOKIE_NAME,
     PLATFORM_SESSION_COOKIE_NAME,
     clear_scoped_session_cookie,
     compute_platform_effective_permissions,
-    create_platform_session,
+    create_platform_session_pair,
     decode_and_validate_platform_session,
     get_current_platform_context,
     record_sub_user_audit,
+    rotate_platform_session_refresh,
     set_scoped_session_cookie,
 )
 
@@ -109,8 +111,13 @@ def platform_login(
         )
 
     clear_login_attempts(request, rate_id)
-    token, max_age = create_platform_session(db, sub_user, remember_me=payload.remember_me)
+    token, max_age, refresh_token, refresh_max_age = create_platform_session_pair(
+        db, sub_user, remember_me=payload.remember_me
+    )
     set_scoped_session_cookie(response, request, PLATFORM_SESSION_COOKIE_NAME, token, max_age)
+    set_scoped_session_cookie(
+        response, request, PLATFORM_REFRESH_COOKIE_NAME, refresh_token, refresh_max_age
+    )
     perms = compute_platform_effective_permissions(db, sub_user.id, sub_user.role_id)
 
     record_sub_user_audit(
@@ -140,6 +147,31 @@ def platform_me(
 ) -> dict[str, Any]:
     sub_user, role, _sess, perms = ctx
     return {"user": _serialize_platform_sub_user(sub_user, role, perms)}
+
+
+@router.post("/refresh")
+def platform_refresh(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    refresh_token = request.cookies.get(PLATFORM_REFRESH_COOKIE_NAME)
+    if not refresh_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Platform refresh token missing.",
+        )
+    access_token, access_max_age, new_refresh, refresh_max_age = rotate_platform_session_refresh(
+        db, refresh_token
+    )
+    set_scoped_session_cookie(
+        response, request, PLATFORM_SESSION_COOKIE_NAME, access_token, access_max_age
+    )
+    set_scoped_session_cookie(
+        response, request, PLATFORM_REFRESH_COOKIE_NAME, new_refresh, refresh_max_age
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return {"message": "Platform session refreshed."}
 
 
 @router.post("/logout")
@@ -174,6 +206,7 @@ def platform_logout(
             pass
 
     clear_scoped_session_cookie(response, request, PLATFORM_SESSION_COOKIE_NAME)
+    clear_scoped_session_cookie(response, request, PLATFORM_REFRESH_COOKIE_NAME)
     return {"message": "Signed out from Platform Sub-User portal."}
 
 

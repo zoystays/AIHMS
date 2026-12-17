@@ -35,7 +35,11 @@ from app.security import (
     revoke_onboard_entry_token,
     verify_onboard_entry_token,
 )
-from app.services.onboarding import complete_property_onboarding, extract_original_meal_plan
+from app.services.onboarding import (
+    complete_property_onboarding,
+    extract_original_meal_plan,
+    extract_rate_plan_occupancy_code,
+)
 
 router = APIRouter(prefix="/api/hotel-admin", tags=["Hotel Owner Admin"])
 
@@ -691,6 +695,243 @@ def owner_update_booking_status(
         return {"booking_id": booking_id, "state": payload.state}
 
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found.")
+
+
+def _normalize_booking_engine_status(raw_state: str | None) -> str:
+    s = (raw_state or "").strip().lower()
+    if s in ("new", "pending"):
+        return "pending"
+    if s in ("confirmed", "cancelled"):
+        return s
+    return s or "pending"
+
+
+def _serialize_booking_engine_row(b: Booking, prop: Property) -> dict[str, Any]:
+    norm_status = _normalize_booking_engine_status(b.state)
+    today = date.today()
+    can_confirm = norm_status == "pending"
+    can_cancel = norm_status == "pending" or (
+        norm_status == "confirmed" and b.checkout_date >= today
+    )
+    return {
+        "id": f"bk-{b.id}",
+        "booking_id": b.booking_id,
+        "property_id": prop.id,
+        "property_name": prop.name,
+        "channel": b.channel,
+        "customer_name": b.customer_name,
+        "customer_email": b.customer_email,
+        "customer_phone": b.customer_phone,
+        "room_name": b.room_type.name if b.room_type else "",
+        "room_code": (b.room_type.code or b.room_type.room_type_code or "") if b.room_type else "",
+        "rate_plan_name": (b.rate_plan.name or b.rate_plan.label or "") if b.rate_plan else "",
+        "meal_plan": b.meal_plan or (extract_original_meal_plan(b.rate_plan) if b.rate_plan else ""),
+        "occupancy_code": b.occupancy_code
+        or (extract_rate_plan_occupancy_code(b.rate_plan) if b.rate_plan else "")
+        or "",
+        "checkin_date": b.checkin_date.isoformat(),
+        "checkout_date": b.checkout_date.isoformat(),
+        "num_rooms": b.num_rooms,
+        "num_room_nights": b.num_room_nights,
+        "pax": b.pax,
+        "amount_before_tax": float(b.amount_before_tax),
+        "tax": float(b.tax),
+        "amount_after_tax": float(b.amount_after_tax),
+        "total_price": float(b.total_price),
+        "payment_mode": b.payment_mode,
+        "payment_status": b.payment_status,
+        "state": b.state,
+        "status": norm_status,
+        "booked_on": b.booked_on.isoformat() if b.booked_on else "",
+        "can_confirm": can_confirm,
+        "can_cancel": can_cancel,
+    }
+
+
+@router.get("/booking-engine/bookings")
+def owner_booking_engine_bookings(
+    search: str = Query(default=""),
+    status_filter: str = Query(default="all"),
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return Booking Engine bookings strictly for the selected authorized property."""
+    from app.routers.bookings import expire_tentative_bookings
+
+    user, prop = ctx
+    expire_tentative_bookings(db)
+
+    orm_rows = list(
+        db.scalars(
+            select(Booking)
+            .where(
+                Booking.property_id == prop.id,
+                func.lower(Booking.channel) == "booking engine",
+            )
+            .options(selectinload(Booking.room_type), selectinload(Booking.rate_plan))
+            .order_by(Booking.booked_on.desc(), Booking.id.desc())
+        )
+    )
+    items = [_serialize_booking_engine_row(b, prop) for b in orm_rows]
+
+    sf = status_filter.strip().lower()
+    if sf != "all":
+        items = [b for b in items if b["status"] == sf]
+
+    q = search.strip().lower()
+    if q:
+        items = [
+            b
+            for b in items
+            if q in b["booking_id"].lower()
+            or q in b["customer_name"].lower()
+            or q in b["customer_email"].lower()
+            or q in b["room_name"].lower()
+        ]
+
+    return {
+        "property_id": prop.id,
+        "property_name": prop.name,
+        "read_only": normalize_role(user.role) != "HOTEL_OWNER",
+        "total": len(items),
+        "bookings": items,
+    }
+
+
+def _get_owned_booking_engine_booking(
+    db: Session,
+    user: User,
+    prop: Property,
+    booking_id: str,
+) -> Booking:
+    if normalize_role(user.role) != "HOTEL_OWNER":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the authenticated Hotel Owner can confirm or cancel Booking Engine bookings.",
+        )
+    booking = db.scalar(
+        select(Booking)
+        .where(Booking.booking_id == booking_id)
+        .options(selectinload(Booking.room_type), selectinload(Booking.rate_plan))
+        .with_for_update()
+    )
+    if booking is None or (booking.channel or "").strip().lower() != "booking engine":
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Booking Engine booking not found.",
+        )
+    if booking.property_id != prop.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied for requested property booking.",
+        )
+    return booking
+
+
+@router.post("/booking-engine/bookings/{booking_id}/confirm")
+def owner_confirm_booking_engine_booking(
+    booking_id: str,
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Confirm an eligible Pending Booking Engine booking for the owner's selected property."""
+    from app.routers.bookings import _adjust_inventory_for_stay, expire_tentative_bookings
+
+    user, prop = ctx
+    expire_tentative_bookings(db)
+    booking = _get_owned_booking_engine_booking(db, user, prop, booking_id)
+
+    norm_status = _normalize_booking_engine_status(booking.state)
+    if norm_status == "confirmed":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Booking is already confirmed.",
+        )
+    if norm_status in ("cancelled", "void", "expired") or booking.state in ("cancelled", "void", "expired"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Cancelled or expired bookings cannot be confirmed.",
+        )
+    if norm_status != "pending":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Booking in '{booking.state}' state cannot be confirmed.",
+        )
+
+    try:
+        if not booking.inventory_deducted and booking.room_type is not None:
+            nights = (booking.checkout_date - booking.checkin_date).days
+            stay_dates = [
+                booking.checkin_date + timedelta(days=i) for i in range(max(0, nights))
+            ]
+            _adjust_inventory_for_stay(db, booking.room_type, stay_dates, -booking.num_rooms)
+            booking.inventory_deducted = True
+        booking.state = "confirmed"
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to confirm booking.",
+        ) from exc
+
+    return {"booking_id": booking.booking_id, "state": booking.state, "status": "confirmed"}
+
+
+@router.post("/booking-engine/bookings/{booking_id}/cancel")
+def owner_cancel_booking_engine_booking(
+    booking_id: str,
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Cancel an eligible Booking Engine booking and atomically restore inventory once."""
+    from app.routers.bookings import _adjust_inventory_for_stay, expire_tentative_bookings
+
+    user, prop = ctx
+    expire_tentative_bookings(db)
+    booking = _get_owned_booking_engine_booking(db, user, prop, booking_id)
+
+    norm_status = _normalize_booking_engine_status(booking.state)
+    if norm_status in ("cancelled", "void", "expired") or booking.state in ("cancelled", "void", "expired"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Booking is already cancelled.",
+        )
+    if norm_status == "confirmed" and booking.checkout_date < date.today():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Completed stays cannot be cancelled.",
+        )
+    if norm_status not in ("pending", "confirmed"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Booking in '{booking.state}' state cannot be cancelled.",
+        )
+
+    try:
+        if booking.inventory_deducted and not booking.inventory_restored and booking.room_type is not None:
+            nights = (booking.checkout_date - booking.checkin_date).days
+            stay_dates = [
+                booking.checkin_date + timedelta(days=i) for i in range(max(0, nights))
+            ]
+            _adjust_inventory_for_stay(db, booking.room_type, stay_dates, booking.num_rooms)
+            booking.inventory_restored = True
+        booking.state = "cancelled"
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to cancel booking.",
+        ) from exc
+
+    return {"booking_id": booking.booking_id, "state": booking.state, "status": "cancelled"}
 
 
 @router.get("/guests")

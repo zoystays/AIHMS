@@ -43,34 +43,44 @@ from app.schemas import (
     UnifiedLoginResponse,
 )
 from app.services.sub_users import (
+    HOTEL_STAFF_REFRESH_COOKIE_NAME,
     HOTEL_STAFF_SESSION_COOKIE_NAME,
+    PLATFORM_REFRESH_COOKIE_NAME,
     PLATFORM_SESSION_COOKIE_NAME,
+    clear_scoped_session_cookie,
     compute_central_hotel_effective_permissions,
     compute_central_platform_effective_permissions,
     compute_hotel_effective_permissions,
     compute_platform_effective_permissions,
-    create_central_hotel_staff_session,
-    create_central_platform_session,
-    create_hotel_staff_session,
-    create_platform_session,
+    create_central_hotel_staff_session_pair,
+    create_central_platform_session_pair,
+    create_hotel_staff_session_pair,
+    create_platform_session_pair,
     record_sub_user_audit,
     set_scoped_session_cookie,
 )
 from app.security import (
     ALL_PERMISSIONS,
     HOTEL_ACCESS_COOKIE_NAME,
+    HOTEL_OWNER_REFRESH_COOKIE_NAME,
+    HOTEL_OWNER_SESSION_COOKIE_NAME,
+    ONBOARD_ENTRY_COOKIE_NAME,
+    REFRESH_COOKIE_NAME,
     ROLE_DEFAULT_PERMISSIONS,
     SESSION_COOKIE_NAME,
     check_login_rate_limit,
     clear_login_attempts,
     cookie_security_params,
-    create_access_session,
+    create_hotel_access_token,
+    create_session_pair,
     decode_and_validate_session,
     extract_token_from_request,
     get_active_hotel_access_property_id,
+    get_core_session,
     get_current_session,
     get_current_user,
     get_effective_permissions,
+    get_hotel_owner_session,
     get_owner_properties,
     get_property_approval_status,
     hash_password,
@@ -78,6 +88,7 @@ from app.security import (
     normalize_role,
     record_failed_login,
     require_roles,
+    rotate_auth_session_refresh,
     validate_password_strength,
     verify_password,
 )
@@ -178,10 +189,11 @@ def _set_session_cookie(
     response: Response,
     token: str,
     max_age: int | None,
+    cookie_name: str = SESSION_COOKIE_NAME,
 ) -> None:
     secure, samesite = _cookie_security_params(request)
     response.set_cookie(
-        key=SESSION_COOKIE_NAME,
+        key=cookie_name,
         value=token,
         max_age=max_age,
         httponly=True,
@@ -189,6 +201,21 @@ def _set_session_cookie(
         secure=secure,
         path="/",
     )
+
+
+def _set_auth_cookie_pair(
+    request: Request,
+    response: Response,
+    *,
+    access_cookie_name: str,
+    refresh_cookie_name: str,
+    access_token: str,
+    access_max_age: int,
+    refresh_token: str,
+    refresh_max_age: int,
+) -> None:
+    _set_session_cookie(request, response, access_token, access_max_age, cookie_name=access_cookie_name)
+    _set_session_cookie(request, response, refresh_token, refresh_max_age, cookie_name=refresh_cookie_name)
 
 
 @router.get("/setup-status", response_model=SetupStatusResponse)
@@ -394,10 +421,19 @@ def login(
                     detail="Your assigned platform role is inactive.",
                 )
             clear_login_attempts(request, identifier)
-            token, max_age = create_central_platform_session(
+            token, max_age, refresh_token, refresh_max_age = create_central_platform_session_pair(
                 db, user, remember_me=payload.remember_me
             )
-            set_scoped_session_cookie(response, request, PLATFORM_SESSION_COOKIE_NAME, token, max_age)
+            _set_auth_cookie_pair(
+                request,
+                response,
+                access_cookie_name=PLATFORM_SESSION_COOKIE_NAME,
+                refresh_cookie_name=PLATFORM_REFRESH_COOKIE_NAME,
+                access_token=token,
+                access_max_age=max_age,
+                refresh_token=refresh_token,
+                refresh_max_age=refresh_max_age,
+            )
             perms = compute_central_platform_effective_permissions(db, user.id, platform_role.id)
             record_sub_user_audit(
                 db,
@@ -438,8 +474,19 @@ def login(
             )
 
         clear_login_attempts(request, identifier)
-        token, max_age = create_access_session(db, user, remember_me=payload.remember_me)
-        _set_session_cookie(request, response, token, max_age)
+        token, max_age, refresh_token, refresh_max_age, _jti = create_session_pair(
+            db, user, remember_me=payload.remember_me, session_scope="core"
+        )
+        _set_auth_cookie_pair(
+            request,
+            response,
+            access_cookie_name=SESSION_COOKIE_NAME,
+            refresh_cookie_name=REFRESH_COOKIE_NAME,
+            access_token=token,
+            access_max_age=max_age,
+            refresh_token=refresh_token,
+            refresh_max_age=refresh_max_age,
+        )
         response.headers["Cache-Control"] = "no-store"
         return UnifiedLoginResponse(
             message="Login successful.",
@@ -465,8 +512,19 @@ def login(
         )
 
     clear_login_attempts(request, identifier)
-    token, max_age = create_platform_session(db, sub_user, remember_me=payload.remember_me)
-    set_scoped_session_cookie(response, request, PLATFORM_SESSION_COOKIE_NAME, token, max_age)
+    token, max_age, refresh_token, refresh_max_age = create_platform_session_pair(
+        db, sub_user, remember_me=payload.remember_me
+    )
+    _set_auth_cookie_pair(
+        request,
+        response,
+        access_cookie_name=PLATFORM_SESSION_COOKIE_NAME,
+        refresh_cookie_name=PLATFORM_REFRESH_COOKIE_NAME,
+        access_token=token,
+        access_max_age=max_age,
+        refresh_token=refresh_token,
+        refresh_max_age=refresh_max_age,
+    )
     perms = compute_platform_effective_permissions(db, sub_user.id, sub_user.role_id)
 
     record_sub_user_audit(
@@ -494,10 +552,10 @@ def login(
 def get_me(
     request: Request,
     response: Response,
-    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+    session_ctx: tuple[User, AuthSession] = Depends(get_core_session),
     db: Session = Depends(get_db),
 ) -> AuthSessionResponse:
-    """Return currently authenticated user profile, permissions, and active hotel access context."""
+    """Return currently authenticated Super Admin profile and active hotel access context."""
     user, session_row = session_ctx
     hotel_access: HotelAccessContextOut | None = None
     active_prop_id = get_active_hotel_access_property_id(request, user, session_row)
@@ -626,10 +684,19 @@ def hotel_owner_login(
                     created_by_user_id=user.id,
                 )
             clear_login_attempts(request, identifier)
-            token, max_age = create_central_hotel_staff_session(
+            token, max_age, refresh_token, refresh_max_age = create_central_hotel_staff_session_pair(
                 db, user, prop.id, remember_me=payload.remember_me
             )
-            set_scoped_session_cookie(response, request, HOTEL_STAFF_SESSION_COOKIE_NAME, token, max_age)
+            _set_auth_cookie_pair(
+                request,
+                response,
+                access_cookie_name=HOTEL_STAFF_SESSION_COOKIE_NAME,
+                refresh_cookie_name=HOTEL_STAFF_REFRESH_COOKIE_NAME,
+                access_token=token,
+                access_max_age=max_age,
+                refresh_token=refresh_token,
+                refresh_max_age=refresh_max_age,
+            )
             perms = compute_central_hotel_effective_permissions(db, user.id, user.hotel_role_id)
             record_sub_user_audit(
                 db,
@@ -678,8 +745,19 @@ def hotel_owner_login(
             )
 
         clear_login_attempts(request, identifier)
-        token, max_age = create_access_session(db, user, remember_me=payload.remember_me)
-        _set_session_cookie(request, response, token, max_age)
+        token, max_age, refresh_token, refresh_max_age, _jti = create_session_pair(
+            db, user, remember_me=payload.remember_me, session_scope="hotel_owner"
+        )
+        _set_auth_cookie_pair(
+            request,
+            response,
+            access_cookie_name=HOTEL_OWNER_SESSION_COOKIE_NAME,
+            refresh_cookie_name=HOTEL_OWNER_REFRESH_COOKIE_NAME,
+            access_token=token,
+            access_max_age=max_age,
+            refresh_token=refresh_token,
+            refresh_max_age=refresh_max_age,
+        )
         response.headers["Cache-Control"] = "no-store"
         redirect_to = "/hotel/dashboard"
         return UnifiedLoginResponse(
@@ -713,8 +791,19 @@ def hotel_owner_login(
         )
 
     clear_login_attempts(request, identifier)
-    token, max_age = create_hotel_staff_session(db, staff_user, remember_me=payload.remember_me)
-    set_scoped_session_cookie(response, request, HOTEL_STAFF_SESSION_COOKIE_NAME, token, max_age)
+    token, max_age, refresh_token, refresh_max_age = create_hotel_staff_session_pair(
+        db, staff_user, remember_me=payload.remember_me
+    )
+    _set_auth_cookie_pair(
+        request,
+        response,
+        access_cookie_name=HOTEL_STAFF_SESSION_COOKIE_NAME,
+        refresh_cookie_name=HOTEL_STAFF_REFRESH_COOKIE_NAME,
+        access_token=token,
+        access_max_age=max_age,
+        refresh_token=refresh_token,
+        refresh_max_age=refresh_max_age,
+    )
     perms = compute_hotel_effective_permissions(db, staff_user.id, staff_user.role_id)
 
     record_sub_user_audit(
@@ -753,39 +842,194 @@ def get_hotel_owner_me(
     )
 
 
+@router.post("/refresh", response_model=AuthSessionResponse)
+def refresh_super_admin_session(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> AuthSessionResponse:
+    """Rotate Super Admin refresh token and issue fresh access + refresh cookies."""
+    refresh_token = request.cookies.get(REFRESH_COOKIE_NAME)
+    if not refresh_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token missing.",
+        )
+    user, new_session, access_token, access_max_age, new_refresh, refresh_max_age, old_jti = (
+        rotate_auth_session_refresh(db, refresh_token, expected_scope="core")
+    )
+    _set_auth_cookie_pair(
+        request,
+        response,
+        access_cookie_name=SESSION_COOKIE_NAME,
+        refresh_cookie_name=REFRESH_COOKIE_NAME,
+        access_token=access_token,
+        access_max_age=access_max_age,
+        refresh_token=new_refresh,
+        refresh_max_age=refresh_max_age,
+    )
+
+    hotel_access: HotelAccessContextOut | None = None
+    if normalize_role(user.role) == "SUPER_ADMIN":
+        # Preserve Super Admin Hotel Access Mode across access-token rotation.
+        raw_access_cookie = request.cookies.get(HOTEL_ACCESS_COOKIE_NAME)
+        if raw_access_cookie:
+            import jwt as pyjwt
+            from jwt import InvalidTokenError
+            from app.config import settings
+
+            try:
+                ha_payload = pyjwt.decode(
+                    raw_access_cookie,
+                    settings.jwt_secret_key,
+                    algorithms=[settings.jwt_algorithm],
+                )
+                if (
+                    ha_payload.get("purpose") == "super_admin_hotel_access"
+                    and str(ha_payload.get("sub", "")) == str(user.id)
+                    and ha_payload.get("jti") == old_jti
+                    and isinstance(ha_payload.get("active_property_id"), int)
+                ):
+                    prop = db.scalar(
+                        select(Property).where(Property.id == ha_payload["active_property_id"])
+                    )
+                    if prop is not None:
+                        ha_token, ha_max_age = create_hotel_access_token(user, new_session, prop.id)
+                        _set_session_cookie(
+                            request, response, ha_token, ha_max_age, cookie_name=HOTEL_ACCESS_COOKIE_NAME
+                        )
+                        hotel_access = HotelAccessContextOut(
+                            is_super_admin_hotel_mode=True,
+                            property_id=prop.id,
+                            property_name=prop.name,
+                            city=prop.city or "",
+                        )
+            except InvalidTokenError:
+                pass
+
+    response.headers["Cache-Control"] = "no-store"
+    return AuthSessionResponse(
+        message="Session refreshed.",
+        user=_serialize_user(user, db=db),
+        hotel_access=hotel_access,
+    )
+
+
+@router.post("/hotel-owner/refresh", response_model=AuthSessionResponse)
+def refresh_hotel_owner_session(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> AuthSessionResponse:
+    """Rotate Hotel Owner / Hotel Admin refresh token and issue fresh scoped cookies."""
+    refresh_token = request.cookies.get(HOTEL_OWNER_REFRESH_COOKIE_NAME)
+    if not refresh_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Hotel refresh token missing.",
+        )
+    user, _new_session, access_token, access_max_age, new_refresh, refresh_max_age, _old_jti = (
+        rotate_auth_session_refresh(db, refresh_token, expected_scope="hotel_owner")
+    )
+    if normalize_role(user.role) not in ("HOTEL_OWNER", "HOTEL_ADMIN_USER"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to refresh a hotel owner session.",
+        )
+    _set_auth_cookie_pair(
+        request,
+        response,
+        access_cookie_name=HOTEL_OWNER_SESSION_COOKIE_NAME,
+        refresh_cookie_name=HOTEL_OWNER_REFRESH_COOKIE_NAME,
+        access_token=access_token,
+        access_max_age=access_max_age,
+        refresh_token=new_refresh,
+        refresh_max_age=refresh_max_age,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return AuthSessionResponse(
+        message="Hotel session refreshed.",
+        user=_serialize_user(user, db=db),
+    )
+
+
+def _revoke_auth_session_by_tokens(
+    db: Session,
+    *,
+    access_token: str | None,
+    refresh_token: str | None,
+    expected_scope: str,
+) -> None:
+    import jwt as pyjwt
+    from jwt import InvalidTokenError
+    from sqlalchemy import update as sa_update
+    from app.config import settings
+
+    now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+    jtis: set[str] = set()
+    for raw_tok in (access_token, refresh_token):
+        if not raw_tok:
+            continue
+        try:
+            payload = pyjwt.decode(
+                raw_tok,
+                settings.jwt_secret_key,
+                algorithms=[settings.jwt_algorithm],
+                options={"verify_exp": False},
+            )
+            if payload.get("scope", "core") == expected_scope and payload.get("jti"):
+                jtis.add(str(payload["jti"]))
+        except InvalidTokenError:
+            continue
+    if jtis:
+        db.execute(
+            sa_update(AuthSession)
+            .where(AuthSession.jti.in_(list(jtis)), AuthSession.revoked_at.is_(None))
+            .values(revoked_at=now_naive)
+        )
+        db.commit()
+
+
 @router.post("/logout", response_model=AuthMessageResponse)
 def logout(
     request: Request,
     response: Response,
     db: Session = Depends(get_db),
 ) -> AuthMessageResponse:
-    """Revoke server-side session in MySQL and clear the HttpOnly session cookie."""
-    token = extract_token_from_request(request)
-    if token:
-        try:
-            _, session_row = decode_and_validate_session(token, db)
-            session_row.revoked_at = datetime.now(timezone.utc).replace(tzinfo=None)
-            db.commit()
-        except HTTPException:
-            pass
+    """Revoke Super Admin server-side session and clear ONLY Super Admin cookies."""
+    _revoke_auth_session_by_tokens(
+        db,
+        access_token=extract_token_from_request(request, SESSION_COOKIE_NAME),
+        refresh_token=request.cookies.get(REFRESH_COOKIE_NAME),
+        expected_scope="core",
+    )
 
-    secure, samesite = _cookie_security_params(request)
-    response.delete_cookie(
-        key=SESSION_COOKIE_NAME,
-        path="/",
-        httponly=True,
-        samesite=samesite,  # type: ignore[arg-type]
-        secure=secure,
-    )
-    response.delete_cookie(
-        key=HOTEL_ACCESS_COOKIE_NAME,
-        path="/",
-        httponly=True,
-        samesite=samesite,  # type: ignore[arg-type]
-        secure=secure,
-    )
+    clear_scoped_session_cookie(response, request, SESSION_COOKIE_NAME)
+    clear_scoped_session_cookie(response, request, REFRESH_COOKIE_NAME)
+    clear_scoped_session_cookie(response, request, HOTEL_ACCESS_COOKIE_NAME)
     response.headers["Cache-Control"] = "no-store"
     return AuthMessageResponse(message="Logged out successfully.")
+
+
+@router.post("/hotel-owner/logout", response_model=AuthMessageResponse)
+def hotel_owner_logout(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> AuthMessageResponse:
+    """Revoke Hotel Owner / Hotel Admin session and clear ONLY hotel owner cookies."""
+    _revoke_auth_session_by_tokens(
+        db,
+        access_token=extract_token_from_request(request, HOTEL_OWNER_SESSION_COOKIE_NAME),
+        refresh_token=request.cookies.get(HOTEL_OWNER_REFRESH_COOKIE_NAME),
+        expected_scope="hotel_owner",
+    )
+
+    clear_scoped_session_cookie(response, request, HOTEL_OWNER_SESSION_COOKIE_NAME)
+    clear_scoped_session_cookie(response, request, HOTEL_OWNER_REFRESH_COOKIE_NAME)
+    clear_scoped_session_cookie(response, request, ONBOARD_ENTRY_COOKIE_NAME)
+    response.headers["Cache-Control"] = "no-store"
+    return AuthMessageResponse(message="Hotel session logged out successfully.")
 
 
 @router.post("/forgot-password", response_model=AuthMessageResponse)
@@ -878,7 +1122,7 @@ def auth_change_password(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> AuthMessageResponse:
-    """Change password for the currently logged-in user and revoke older sessions."""
+    """Change password for the currently logged-in user and revoke older sessions in the same scope."""
     if payload.new_password != payload.confirm_new_password:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -900,24 +1144,39 @@ def auth_change_password(
 
     user.password_hash = hash_password(payload.new_password)
     user.must_change_password = False
-    current_token = extract_token_from_request(request)
+    portal_hint = (request.headers.get("X-AIHMS-Portal") or "").strip().lower()
+    if portal_hint == "hotel_owner":
+        current_token = extract_token_from_request(request, HOTEL_OWNER_SESSION_COOKIE_NAME)
+        scopes: tuple[str, ...] = ("hotel_owner",)
+    elif portal_hint == "super_admin":
+        current_token = extract_token_from_request(request, SESSION_COOKIE_NAME)
+        scopes = ("core",)
+    else:
+        current_token = (
+            extract_token_from_request(request, SESSION_COOKIE_NAME)
+            or extract_token_from_request(request, HOTEL_OWNER_SESSION_COOKIE_NAME)
+        )
+        scopes = ("core", "hotel_owner")
+
     current_jti = None
+    current_scope = None
     if current_token:
         try:
-            _, current_sess = decode_and_validate_session(current_token, db)
+            _, current_sess = decode_and_validate_session(current_token, db, allowed_scopes=scopes)
             current_jti = current_sess.jti
+            if get_schema_capabilities(db).has_session_scope:
+                current_scope = current_sess.session_scope
         except HTTPException:
             pass
 
     now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
-    other_sessions = list(
-        db.scalars(
-            select(AuthSession).where(
-                AuthSession.user_id == user.id,
-                AuthSession.revoked_at.is_(None),
-            )
-        )
+    stmt = select(AuthSession).where(
+        AuthSession.user_id == user.id,
+        AuthSession.revoked_at.is_(None),
     )
+    if current_scope is not None:
+        stmt = stmt.where(AuthSession.session_scope == current_scope)
+    other_sessions = list(db.scalars(stmt))
     for sess in other_sessions:
         if sess.jti != current_jti:
             sess.revoked_at = now_naive

@@ -859,15 +859,103 @@ def list_all_bookings(
     return {"total": total, "page": page, "page_size": page_size, "bookings": paged}
 
 
+@router.get("/booking-engine/bookings")
+def list_booking_engine_bookings_readonly(
+    search: str = Query(default=""),
+    property_id: int | None = Query(default=None),
+    status_filter: str = Query(default="all"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Read-only Super Admin view of ALL Booking Engine bookings (Pending, Confirmed, Cancelled)."""
+    stmt = (
+        select(Booking)
+        .where(func.lower(Booking.channel) == "booking engine")
+        .options(
+            selectinload(Booking.property),
+            selectinload(Booking.room_type),
+            selectinload(Booking.rate_plan),
+        )
+        .order_by(Booking.booked_on.desc(), Booking.id.desc())
+    )
+    if property_id is not None:
+        stmt = stmt.where(Booking.property_id == property_id)
+
+    orm_rows = list(db.scalars(stmt))
+    items: list[dict[str, Any]] = []
+    for b in orm_rows:
+        raw_s = (b.state or "").strip().lower()
+        norm_status = "pending" if raw_s in ("new", "pending") else raw_s
+        items.append(
+            {
+                "id": f"bk-{b.id}",
+                "booking_id": b.booking_id,
+                "property_id": b.property_id,
+                "property_name": b.property.name if b.property else "",
+                "channel": b.channel,
+                "customer_name": b.customer_name,
+                "customer_email": b.customer_email,
+                "customer_phone": b.customer_phone,
+                "room_name": b.room_type.name if b.room_type else "",
+                "meal_plan": b.meal_plan or "",
+                "occupancy_code": b.occupancy_code or "",
+                "checkin_date": b.checkin_date.isoformat(),
+                "checkout_date": b.checkout_date.isoformat(),
+                "num_rooms": b.num_rooms,
+                "num_room_nights": b.num_room_nights,
+                "pax": b.pax,
+                "amount_after_tax": float(b.amount_after_tax),
+                "total_price": float(b.total_price),
+                "payment_status": b.payment_status,
+                "state": b.state,
+                "status": norm_status,
+                "booked_on": b.booked_on.isoformat() if b.booked_on else "",
+            }
+        )
+
+    sf = status_filter.strip().lower()
+    if sf != "all":
+        items = [b for b in items if b["status"] == sf]
+
+    q = search.strip().lower()
+    if q:
+        items = [
+            b
+            for b in items
+            if q in b["booking_id"].lower()
+            or q in b["customer_name"].lower()
+            or q in b["property_name"].lower()
+            or q in b["room_name"].lower()
+        ]
+
+    total = len(items)
+    start = (page - 1) * page_size
+    paged = items[start : start + page_size]
+
+    return {
+        "read_only": True,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "bookings": paged,
+    }
+
+
 @router.patch("/bookings/{booking_id}/status")
 def update_booking_status(
     booking_id: str,
     payload: SuperAdminBookingStatusRequest,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Update booking status in bookings or reservations table."""
+    """Update booking status in bookings or reservations table (Booking Engine is read-only for Super Admin)."""
     orm_booking = db.scalar(select(Booking).where(Booking.booking_id == booking_id))
     if orm_booking is not None:
+        if (orm_booking.channel or "").strip().lower() == "booking engine":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Booking Engine bookings are read-only for Super Admin and must be managed by the Hotel Owner.",
+            )
         orm_booking.state = "noshow" if payload.state == "no_show" else payload.state
         db.commit()
         return {"booking_id": orm_booking.booking_id, "state": orm_booking.state}

@@ -151,18 +151,18 @@ class TestOnboardingEnhancements(unittest.TestCase):
                 select(RatePlan).where(RatePlan.room_type_id == room_type.id).order_by(RatePlan.sort_order)
             )
         )
-        # 3 meal plans x (single + double) = 6 rate plans
-        self.assertEqual(len(plans), 6)
-        ep_s = next(p for p in plans if p.code == "ep-s")
-        cp_s = next(p for p in plans if p.code == "cp-s")
-        ai_s = next(p for p in plans if p.code == "ai-s")
+        # 3 meal plans x 4 occupancies (SGL, DBL, TPL, QDPL) = 12 rate plans
+        self.assertEqual(len(plans), 12)
+        ep_s = next(p for p in plans if p.code == "ep-sgl")
+        cp_s = next(p for p in plans if p.code == "cp-sgl")
+        ai_s = next(p for p in plans if p.code == "ai-sgl")
         self.assertEqual(ep_s.base_rate, 3000)
         self.assertEqual(cp_s.base_rate, 3600)
         self.assertEqual(ai_s.base_rate, 6500)
         self.assertEqual(ai_s.meal_inclusions, "All Meals + Selected House Beverages")
         self.assertIn(ai_s.meal_plan, ("EP", "CP", "MAP", "AP"))
-        self.assertIn("_AI_S", ai_s.rate_plan_code or "")
-        self.assertIn("AI,", ai_s.label or "")
+        self.assertIn("_AI_SGL", ai_s.rate_plan_code or "")
+        self.assertIn("AI, SGL", ai_s.label or "")
         from app.services.onboarding import extract_original_meal_plan
 
         self.assertEqual(extract_original_meal_plan(ai_s), "AI")
@@ -409,7 +409,7 @@ class TestOnboardingEnhancements(unittest.TestCase):
                 payload=CreateBookingRequest(
                     property_id=res.property_id,
                     room_type_id=rt.code,
-                    rate_plan_id="ep-s",
+                    rate_plan_id="ep-sgl",
                     checkin_date=checkin,
                     checkout_date=checkout,
                     num_rooms=1,
