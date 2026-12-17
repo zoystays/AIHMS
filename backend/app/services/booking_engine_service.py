@@ -289,7 +289,7 @@ def search_room_availability(
 def _generate_booking_reference(db: Session, created_date: date | None = None) -> str:
     """Generate sequential global booking reference in BE-YYYY/MM/DD-001 format."""
     ref_date = created_date or date.today()
-    prefix = f"BE-{ref_date.strftime('%Y/%m/%d')}-"
+    prefix = f"BE-{ref_date.strftime('%d/%m/%Y')}-"
     existing_refs = (
         db.query(Booking.booking_id)
         .filter(Booking.booking_id.like(f"{prefix}%"))
