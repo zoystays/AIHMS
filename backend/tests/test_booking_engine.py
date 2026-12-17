@@ -251,3 +251,128 @@ def test_sequential_booking_reference_format():
     with TestingSessionLocal() as db:
         stored = {b.booking_id for b in db.query(Booking).all()}
         assert ref1 in stored and ref2 in stored
+
+
+def test_children_occupancy_filtering():
+    from app.models import RoomType
+    from app.services import booking_engine_service
+
+    booking_engine_service.clear_metadata_cache()
+    prop_id, room_id, _ = _seed_property()
+    with TestingSessionLocal() as db:
+        rt = db.query(RoomType).filter(RoomType.id == room_id).first()
+        rt.max_adults = 2
+        rt.max_children = 1
+        db.commit()
+
+    # 2 Adults + 0 Children -> available
+    r1 = client.get(
+        f"/api/booking-engine/availability?property_id={prop_id}&check_in=2026-12-20&check_out=2026-12-22&adults=2&children=0&num_rooms=1"
+    )
+    assert r1.status_code == 200 and len(r1.json()) == 1
+
+    # 2 Adults + 1 Child -> available (within max_adults=2, max_children=1)
+    r2 = client.get(
+        f"/api/booking-engine/availability?property_id={prop_id}&check_in=2026-12-20&check_out=2026-12-22&adults=2&children=1&num_rooms=1"
+    )
+    assert r2.status_code == 200 and len(r2.json()) == 1
+
+    # 2 Adults + 2 Children -> rejected (exceeds max_children=1)
+    r3 = client.get(
+        f"/api/booking-engine/availability?property_id={prop_id}&check_in=2026-12-20&check_out=2026-12-22&adults=2&children=2&num_rooms=1"
+    )
+    assert r3.status_code == 200 and len(r3.json()) == 0
+
+
+def test_two_children_allowed_when_configured():
+    from app.models import RoomType
+    from app.services import booking_engine_service
+
+    booking_engine_service.clear_metadata_cache()
+    prop_id, room_id, _ = _seed_property()
+    with TestingSessionLocal() as db:
+        rt = db.query(RoomType).filter(RoomType.id == room_id).first()
+        rt.max_adults = 2
+        rt.max_children = 2
+        rt.max_guests = 2
+        db.commit()
+
+    for children_count, expected_len in [(0, 1), (1, 1), (2, 1), (3, 0)]:
+        res = client.get(
+            f"/api/booking-engine/availability?property_id={prop_id}&check_in=2026-12-20&check_out=2026-12-22&adults=2&children={children_count}&num_rooms=1"
+        )
+        assert res.status_code == 200
+        assert len(res.json()) == expected_len
+
+
+def test_confirmation_email_db_deduplication_and_retry(monkeypatch):
+    from app.models import BookingConfirmationEmailLog
+    from app.services import booking_engine_service
+
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
+    monkeypatch.setenv("SMTP_PORT", "587")
+    monkeypatch.setenv("SMTP_USER", "noreply@example.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "secret")
+    monkeypatch.setenv("SMTP_FROM", "noreply@example.com")
+
+    sent_calls = []
+    should_fail = [True]
+
+    class FakeSMTP:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def starttls(self):
+            pass
+
+        def login(self, user, pwd):
+            pass
+
+        def send_message(self, msg):
+            if should_fail[0]:
+                raise RuntimeError("temporary smtp error")
+            sent_calls.append(msg["To"])
+
+    monkeypatch.setattr(booking_engine_service.smtplib, "SMTP", FakeSMTP)
+
+    booking_data = {
+        "confirmation_token": "BE-17/12/2026-999",
+        "property_name": "Grand Horizon Hotel",
+        "room_name": "DELUXE",
+        "rate_plan_name": "DELUXE EP, S",
+        "check_in": "2026-12-20",
+        "check_out": "2026-12-22",
+        "num_rooms": 1,
+        "pax": 2,
+        "customer_name": "Test Guest",
+        "customer_email": "guest@example.com",
+        "customer_phone": "+919876543210",
+        "total_price": "5600.00",
+        "payment_status": "unpaid",
+        "payment_mode": "Postpaid",
+    }
+
+    with TestingSessionLocal() as db:
+        # 1. Failed send records status='failed' and allows retry
+        ok1 = booking_engine_service._send_booking_confirmation_email(db, booking_data)
+        assert ok1 is False
+        row = db.query(BookingConfirmationEmailLog).filter_by(booking_id="BE-17/12/2026-999").first()
+        assert row is not None and row.status == "failed" and row.attempts == 1
+
+        # 2. Retry succeeds and marks status='sent'
+        should_fail[0] = False
+        ok2 = booking_engine_service._send_booking_confirmation_email(db, booking_data)
+        assert ok2 is True
+        db.refresh(row)
+        assert row.status == "sent" and row.attempts == 2 and len(sent_calls) == 1
+
+        # 3. Duplicate send for already-sent booking is blocked
+        ok3 = booking_engine_service._send_booking_confirmation_email(db, booking_data)
+        assert ok3 is False
+        assert len(sent_calls) == 1

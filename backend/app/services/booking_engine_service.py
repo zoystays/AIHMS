@@ -3,6 +3,7 @@
 from datetime import date, timedelta
 from decimal import Decimal
 from email.message import EmailMessage
+import logging
 import os
 import smtplib
 import threading
@@ -25,7 +26,9 @@ from app.models import (
 TAX_RATE = Decimal("0.12")
 _METADATA_CACHE_TTL = 30.0
 _METADATA_CACHE: dict[int, tuple[float, dict[str, Any]]] = {}
+_SLUG_CACHE: dict[str, tuple[float, int]] = {}
 _METADATA_LOCK = threading.Lock()
+logger = logging.getLogger(__name__)
 
 
 def clear_metadata_cache(property_id: int | None = None) -> None:
@@ -33,8 +36,33 @@ def clear_metadata_cache(property_id: int | None = None) -> None:
     with _METADATA_LOCK:
         if property_id is None:
             _METADATA_CACHE.clear()
+            _SLUG_CACHE.clear()
         else:
             _METADATA_CACHE.pop(property_id, None)
+
+
+def resolve_hotel_slug(db: Session, slug: str) -> int:
+    """Resolve an active hotel slug to property_id with a 30s in-memory cache."""
+    key = slug.strip().lower()
+    now = time.monotonic()
+    with _METADATA_LOCK:
+        cached = _SLUG_CACHE.get(key)
+        if cached is not None:
+            expires_at, pid = cached
+            if now < expires_at:
+                return pid
+            _SLUG_CACHE.pop(key, None)
+
+    prop = (
+        db.query(Property.id)
+        .filter(Property.slug == slug, Property.is_active.is_(True))
+        .first()
+    )
+    if not prop:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Hotel not found")
+    with _METADATA_LOCK:
+        _SLUG_CACHE[key] = (time.monotonic() + _METADATA_CACHE_TTL, prop[0])
+    return prop[0]
 
 
 def _get_property_metadata(db: Session, property_id: int) -> dict[str, Any]:
@@ -77,6 +105,8 @@ def _get_property_metadata(db: Session, property_id: int) -> dict[str, Any]:
                 "total_inventory": inv,
                 "rack_rate": rt.rack_rate or Decimal("0.00"),
                 "max_guests": getattr(rt, "max_guests", None),
+                "max_adults": getattr(rt, "max_adults", None),
+                "max_children": getattr(rt, "max_children", None),
                 "rate_plans": plans_meta,
             }
         )
@@ -241,8 +271,13 @@ def search_room_availability(
 
     results: list[dict[str, Any]] = []
     for room in meta["room_types"]:
-        max_guests = room["max_guests"]
-        if max_guests is not None and total_guests > int(max_guests) * num_rooms:
+        max_adults = room.get("max_adults")
+        max_children = room.get("max_children")
+        max_guests = room.get("max_guests")
+        if max_adults is not None and max_children is not None:
+            if adults > int(max_adults) * num_rooms or children > int(max_children) * num_rooms:
+                continue
+        elif max_guests is not None and total_guests > int(max_guests) * num_rooms:
             continue
 
         default_inv = room["total_inventory"]
@@ -305,41 +340,107 @@ def _generate_booking_reference(db: Session, created_date: date | None = None) -
     return f"{prefix}{max_seq + 1:03d}"
 
 
-def _send_booking_confirmation_email(booking_data: dict[str, Any]) -> None:
-    """Send booking confirmation email to the guest if SMTP is configured."""
+def _send_booking_confirmation_email(db: Session, booking_data: dict[str, Any]) -> bool:
+    """Send HTML + text booking confirmation email with DB-backed deduplication."""
+    from datetime import datetime
+    from app.models import BookingConfirmationEmailLog
+
+    booking_ref = booking_data.get("confirmation_token", "")
+    if not booking_ref:
+        return False
+
+    BookingConfirmationEmailLog.__table__.create(bind=db.get_bind(), checkfirst=True)
+    log_row = (
+        db.query(BookingConfirmationEmailLog)
+        .filter(BookingConfirmationEmailLog.booking_id == booking_ref)
+        .first()
+    )
+    if log_row and log_row.status == "sent":
+        return False
+
     smtp_host = os.getenv("SMTP_HOST", "").strip()
     smtp_user = os.getenv("SMTP_USER", "").strip()
     smtp_password = os.getenv("SMTP_PASSWORD", "").strip()
     if not (smtp_host and smtp_user and smtp_password):
-        return
+        return False
 
     smtp_port = int(os.getenv("SMTP_PORT", "587"))
     smtp_from = os.getenv("SMTP_FROM", smtp_user).strip()
+    now = datetime.utcnow()
+
+    if log_row is None:
+        log_row = BookingConfirmationEmailLog(
+            booking_id=booking_ref,
+            recipient_email=booking_data["customer_email"],
+            status="pending",
+            attempts=0,
+            updated_at=now,
+        )
+        db.add(log_row)
+        db.flush()
 
     msg = EmailMessage()
-    msg["Subject"] = f"Booking Confirmed - {booking_data['confirmation_token']} | {booking_data['property_name']}"
+    msg["Subject"] = f"Booking Confirmed - {booking_ref} | {booking_data['property_name']}"
     msg["From"] = smtp_from
     msg["To"] = booking_data["customer_email"]
     msg.set_content(
         f"Dear {booking_data['customer_name']},\n\n"
         f"Your booking is confirmed!\n\n"
-        f"Booking Reference: {booking_data['confirmation_token']}\n"
+        f"Booking ID: {booking_ref}\n"
         f"Hotel: {booking_data['property_name']}\n"
         f"Room: {booking_data['room_name']} ({booking_data['rate_plan_name']})\n"
         f"Check-in: {booking_data['check_in']}\n"
         f"Check-out: {booking_data['check_out']}\n"
         f"Rooms: {booking_data['num_rooms']} | Guests: {booking_data['pax']}\n"
-        f"Total Amount: INR {booking_data['total_price']}\n\n"
+        f"Total Amount: INR {booking_data['total_price']}\n"
+        f"Payment Status: {booking_data['payment_status']}\n\n"
         f"Thank you for booking with us!\n"
+    )
+    msg.add_alternative(
+        f"""
+        <html>
+          <body style="font-family: Arial, sans-serif; background:#faf7f2; padding:24px; color:#1c1917;">
+            <div style="max-width:600px; margin:0 auto; background:#ffffff; border:1px solid #e8d5a7; border-radius:10px; padding:24px;">
+              <h2 style="margin:0 0 8px; color:#1c1917;">Booking Confirmed</h2>
+              <p style="margin:0 0 16px; color:#57534e;">Dear <strong>{booking_data['customer_name']}</strong>, thank you for your reservation at <strong>{booking_data['property_name']}</strong>.</p>
+              <div style="background:#fdf7ea; border:1px solid #e8d5a7; border-radius:6px; padding:10px 14px; margin-bottom:16px;">
+                <strong>Booking ID:</strong> {booking_ref} &nbsp;|&nbsp; <strong>Status:</strong> Confirmed
+              </div>
+              <table style="width:100%; border-collapse:collapse; font-size:14px;">
+                <tr><td style="padding:6px 0; color:#57534e;">Room Type</td><td style="padding:6px 0; font-weight:600;">{booking_data['room_name']} ({booking_data['rate_plan_name']})</td></tr>
+                <tr><td style="padding:6px 0; color:#57534e;">Check-in</td><td style="padding:6px 0; font-weight:600;">{booking_data['check_in']}</td></tr>
+                <tr><td style="padding:6px 0; color:#57534e;">Check-out</td><td style="padding:6px 0; font-weight:600;">{booking_data['check_out']}</td></tr>
+                <tr><td style="padding:6px 0; color:#57534e;">Rooms / Guests</td><td style="padding:6px 0;">{booking_data['num_rooms']} Room(s) · {booking_data['pax']} Guest(s)</td></tr>
+                <tr><td style="padding:6px 0; color:#57534e;">Mobile</td><td style="padding:6px 0;">{booking_data['customer_phone']}</td></tr>
+                <tr><td style="padding:6px 0; color:#57534e;">Total Amount</td><td style="padding:6px 0; font-weight:700;">INR {booking_data['total_price']}</td></tr>
+                <tr><td style="padding:6px 0; color:#57534e;">Payment Status</td><td style="padding:6px 0;">{booking_data['payment_status']} ({booking_data['payment_mode']})</td></tr>
+              </table>
+            </div>
+          </body>
+        </html>
+        """,
+        subtype="html",
     )
     try:
         with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as server:
             server.starttls()
             server.login(smtp_user, smtp_password)
             server.send_message(msg)
-    except Exception:
-        # Do not fail confirmed booking if email delivery fails
-        pass
+        log_row.status = "sent"
+        log_row.attempts += 1
+        log_row.last_error = None
+        log_row.sent_at = datetime.utcnow()
+        log_row.updated_at = datetime.utcnow()
+        db.commit()
+        return True
+    except Exception as exc:
+        logger.exception("Failed to send booking confirmation email for %s", booking_ref)
+        log_row.status = "failed"
+        log_row.attempts += 1
+        log_row.last_error = str(exc)[:500]
+        log_row.updated_at = datetime.utcnow()
+        db.commit()
+        return False
 
 
 def create_booking(db: Session, payload: Any) -> dict[str, Any]:
@@ -492,7 +593,7 @@ def create_booking(db: Session, payload: Any) -> dict[str, Any]:
             "payment_status": booking.payment_status,
             "payment_mode": booking.payment_mode,
         }
-        _send_booking_confirmation_email(result)
+        _send_booking_confirmation_email(db, result)
         return result
 
     except HTTPException:
@@ -540,3 +641,131 @@ def get_booking_by_token(db: Session, confirmation_token: str) -> dict[str, Any]
         "payment_status": booking.payment_status,
         "payment_mode": booking.payment_mode,
     }
+
+
+OTP_EXPIRY_MINUTES = 5
+OTP_RESEND_COOLDOWN_SECONDS = 60
+OTP_MAX_ATTEMPTS = 5
+
+
+def _hash_otp(email: str, otp: str) -> str:
+    import hashlib
+    from app.config import settings
+
+    raw = f"{email.strip().lower()}:{otp}:{settings.jwt_secret_key}".encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _ensure_otp_table(db: Session) -> None:
+    from app.models import EmailOtpVerification
+
+    EmailOtpVerification.__table__.create(bind=db.get_bind(), checkfirst=True)
+
+
+def send_email_otp(db: Session, email: str) -> dict[str, Any]:
+    """Generate a 6-digit OTP, store its hash with 5-minute expiry, and send via SMTP."""
+    from datetime import datetime
+    import secrets
+    from app.models import EmailOtpVerification
+
+    _ensure_otp_table(db)
+    norm_email = email.strip().lower()
+    now = datetime.utcnow()
+
+    existing = (
+        db.query(EmailOtpVerification)
+        .filter(EmailOtpVerification.email == norm_email)
+        .order_by(EmailOtpVerification.id.desc())
+        .first()
+    )
+    if existing and (now - existing.last_sent_at).total_seconds() < OTP_RESEND_COOLDOWN_SECONDS:
+        remaining = int(OTP_RESEND_COOLDOWN_SECONDS - (now - existing.last_sent_at).total_seconds())
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Please wait {max(1, remaining)} seconds before requesting a new OTP.",
+        )
+
+    smtp_host = os.getenv("SMTP_HOST", "").strip()
+    smtp_user = os.getenv("SMTP_USER", "").strip()
+    smtp_password = os.getenv("SMTP_PASSWORD", "").strip()
+    if not (smtp_host and smtp_user and smtp_password):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Email OTP service is not configured (missing SMTP settings).",
+        )
+
+    otp = f"{secrets.randbelow(900000) + 100000}"
+    otp_hash = _hash_otp(norm_email, otp)
+    expires_at = now + timedelta(minutes=OTP_EXPIRY_MINUTES)
+
+    record = EmailOtpVerification(
+        email=norm_email,
+        otp_hash=otp_hash,
+        expires_at=expires_at,
+        attempts=0,
+        last_sent_at=now,
+        verified_at=None,
+        created_at=now,
+    )
+    db.add(record)
+    db.commit()
+
+    smtp_port = int(os.getenv("SMTP_PORT", "587"))
+    smtp_from = os.getenv("SMTP_FROM", smtp_user).strip()
+    msg = EmailMessage()
+    msg["Subject"] = "Your AIHMS Booking Verification OTP"
+    msg["From"] = smtp_from
+    msg["To"] = norm_email
+    msg.set_content(
+        f"Your 6-digit verification code is: {otp}\n\n"
+        f"This code expires in {OTP_EXPIRY_MINUTES} minutes.\n"
+    )
+    try:
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as server:
+            server.starttls()
+            server.login(smtp_user, smtp_password)
+            server.send_message(msg)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to send OTP email. Please check SMTP configuration.",
+        ) from exc
+
+    return {"sent": True, "expires_in_seconds": OTP_EXPIRY_MINUTES * 60}
+
+
+def verify_email_otp(db: Session, email: str, otp: str) -> dict[str, Any]:
+    """Verify a 6-digit OTP against the latest hashed record."""
+    from datetime import datetime
+    from app.models import EmailOtpVerification
+
+    _ensure_otp_table(db)
+    norm_email = email.strip().lower()
+    now = datetime.utcnow()
+
+    record = (
+        db.query(EmailOtpVerification)
+        .filter(EmailOtpVerification.email == norm_email)
+        .order_by(EmailOtpVerification.id.desc())
+        .first()
+    )
+    if not record:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No OTP requested for this email.")
+
+    if record.attempts >= OTP_MAX_ATTEMPTS:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed attempts. Please request a new OTP.",
+        )
+
+    if now > record.expires_at:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="OTP has expired. Please request a new one.")
+
+    if _hash_otp(norm_email, otp.strip()) != record.otp_hash:
+        record.attempts += 1
+        db.commit()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid OTP code.")
+
+    record.verified_at = now
+    db.commit()
+    return {"verified": True}

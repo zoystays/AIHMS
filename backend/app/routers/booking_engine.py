@@ -118,15 +118,9 @@ def list_public_hotels(db: Session = Depends(get_db)):
 
 @router.get("/hotels/by-slug/{slug}", response_model=PublicHotelDetailOut)
 def get_public_hotel_by_slug(slug: str, db: Session = Depends(get_db)):
-    """Resolve hotel slug to property_id via MySQL, then fetch hotel details via service."""
-    prop = (
-        db.query(Property)
-        .filter(Property.slug == slug, Property.is_active.is_(True))
-        .first()
-    )
-    if not prop:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Hotel not found")
-    return booking_engine_service.get_hotel_details(db, prop.id)
+    """Resolve hotel slug to property_id, then fetch hotel details via service."""
+    property_id = booking_engine_service.resolve_hotel_slug(db, slug)
+    return booking_engine_service.get_hotel_details(db, property_id)
 
 
 @router.get("/hotels/{property_id}", response_model=PublicHotelDetailOut)
@@ -167,3 +161,24 @@ def create_public_booking(payload: PublicBookingCreate, db: Session = Depends(ge
 def get_public_booking(confirmation_token: str, db: Session = Depends(get_db)):
     """Fetch booking confirmation details using the unguessable confirmation token."""
     return booking_engine_service.get_booking_by_token(db, confirmation_token)
+
+
+class OtpSendRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=160)
+
+
+class OtpVerifyRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=160)
+    otp: str = Field(..., min_length=6, max_length=6)
+
+
+@router.post("/otp/send")
+def send_booking_otp(payload: OtpSendRequest, db: Session = Depends(get_db)):
+    """Send a 6-digit email verification OTP."""
+    return booking_engine_service.send_email_otp(db, payload.email)
+
+
+@router.post("/otp/verify")
+def verify_booking_otp(payload: OtpVerifyRequest, db: Session = Depends(get_db)):
+    """Verify a 6-digit email verification OTP."""
+    return booking_engine_service.verify_email_otp(db, payload.email, payload.otp)

@@ -75,3 +75,18 @@ export function createPublicBooking(payload) {
 export function fetchBookingConfirmation(confirmationToken) {
   return request(`/api/booking-engine/bookings/${encodeURIComponent(confirmationToken)}`);
 }
+
+
+export function sendBookingOtp(email) {
+  return request("/api/booking-engine/otp/send", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
+export function verifyBookingOtp(email, otp) {
+  return request("/api/booking-engine/otp/verify", {
+    method: "POST",
+    body: JSON.stringify({ email, otp }),
+  });
+}

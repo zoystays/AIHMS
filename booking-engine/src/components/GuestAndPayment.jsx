@@ -1,8 +1,9 @@
-import React, { useState } from "react";
-import { ArrowLeft, Lock } from "lucide-react";
+import React, { useState, useEffect } from "react";
+import { ArrowLeft, Lock, CheckCircle2, Mail } from "lucide-react";
 import { PhoneInput } from "react-international-phone";
 import "react-international-phone/style.css";
 import { isValidPhoneNumber } from "libphonenumber-js";
+import { sendBookingOtp, verifyBookingOtp } from "../api/bookingEngineApi";
 
 export default function GuestAndPayment({
   guestInfo,
@@ -17,14 +18,35 @@ export default function GuestAndPayment({
   const [title, setTitle] = useState("Mr");
   const [phoneCountry, setPhoneCountry] = useState("IN");
   const [errors, setErrors] = useState({});
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpCode, setOtpCode] = useState("");
+  const [emailVerified, setEmailVerified] = useState(false);
+  const [otpLoading, setOtpLoading] = useState(false);
+  const [otpStatus, setOtpStatus] = useState({ type: "", text: "" });
+  const [cooldown, setCooldown] = useState(0);
 
-  const fullName = `${guestInfo.firstName || ""}${guestInfo.lastName ? ` ${guestInfo.lastName}` : ""}`.trim();
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const t = setTimeout(() => setCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [cooldown]);
+  const [nameInput, setNameInput] = useState(() =>
+    `${guestInfo.firstName || ""}${guestInfo.lastName ? ` ${guestInfo.lastName}` : ""}`
+  );
 
   const handleNameChange = (value) => {
-    const parts = value.trimStart().split(/\s+/);
-    const firstName = parts[0] || "";
-    const lastName = parts.slice(1).join(" ");
-    onChangeGuestInfo({ ...guestInfo, firstName, lastName });
+    setNameInput(value);
+    const trimmed = value.trimStart();
+    const idx = trimmed.indexOf(" ");
+    if (idx === -1) {
+      onChangeGuestInfo({ ...guestInfo, firstName: trimmed, lastName: "" });
+    } else {
+      onChangeGuestInfo({
+        ...guestInfo,
+        firstName: trimmed.slice(0, idx),
+        lastName: trimmed.slice(idx + 1).trim(),
+      });
+    }
     if (errors.name) {
       setErrors((prev) => ({ ...prev, name: "" }));
     }
@@ -37,6 +59,8 @@ export default function GuestAndPayment({
     }
     if (!guestInfo.email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(guestInfo.email.trim())) {
       next.email = "Valid email address is required";
+    } else if (!emailVerified) {
+      next.email = "Please verify your email with OTP before confirming";
     }
     if (!guestInfo.phone || !isValidPhoneNumber(guestInfo.phone, phoneCountry)) {
       next.phone = "Enter a valid phone number for the selected country";
@@ -101,7 +125,7 @@ export default function GuestAndPayment({
                 type="text"
                 className="field-input"
                 placeholder="Name"
-                value={fullName}
+                value={nameInput}
                 onChange={(e) => handleNameChange(e.target.value)}
               />
             </div>
@@ -150,29 +174,109 @@ export default function GuestAndPayment({
             <label className="field-label" htmlFor="email">
               Email *
             </label>
-            <input
-              id="email"
-              type="email"
-              className="field-input"
-              placeholder="Email"
-              value={guestInfo.email}
-              onChange={(e) => updateField("email", e.target.value)}
-            />
+            <div style={{ display: "flex", gap: 8 }}>
+              <input
+                id="email"
+                type="email"
+                className="field-input"
+                placeholder="Email"
+                value={guestInfo.email}
+                onChange={(e) => {
+                  updateField("email", e.target.value);
+                  setEmailVerified(false);
+                  setOtpSent(false);
+                  setOtpCode("");
+                  setOtpStatus({ type: "", text: "" });
+                }}
+              />
+              {!emailVerified ? (
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  disabled={otpLoading || cooldown > 0}
+                  onClick={async () => {
+                    const email = guestInfo.email.trim();
+                    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                      setErrors((prev) => ({ ...prev, email: "Enter a valid email first" }));
+                      return;
+                    }
+                    setOtpLoading(true);
+                    setOtpStatus({ type: "", text: "" });
+                    try {
+                      await sendBookingOtp(email);
+                      setOtpSent(true);
+                      setCooldown(60);
+                      setOtpStatus({ type: "success", text: "6-digit OTP sent to your email." });
+                    } catch (err) {
+                      setOtpStatus({ type: "error", text: err.message || "Failed to send OTP." });
+                    } finally {
+                      setOtpLoading(false);
+                    }
+                  }}
+                  style={{ whiteSpace: "nowrap", flexShrink: 0 }}
+                >
+                  <Mail size={14} /> {cooldown > 0 ? `Resend (${cooldown}s)` : otpSent ? "Resend OTP" : "Send OTP"}
+                </button>
+              ) : (
+                <span
+                  className="badge badge-success"
+                  style={{ display: "inline-flex", alignItems: "center", gap: 4, whiteSpace: "nowrap", padding: "0 10px" }}
+                >
+                  <CheckCircle2 size={14} /> Verified
+                </span>
+              )}
+            </div>
             {errors.email && <span className="error-text">{errors.email}</span>}
+            {otpSent && !emailVerified && (
+              <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  className="field-input"
+                  placeholder="Enter 6-digit OTP"
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                />
+                <button
+                  type="button"
+                  className="btn btn-gold"
+                  disabled={otpLoading || otpCode.length !== 6}
+                  onClick={async () => {
+                    setOtpLoading(true);
+                    setOtpStatus({ type: "", text: "" });
+                    try {
+                      await verifyBookingOtp(guestInfo.email.trim(), otpCode);
+                      setEmailVerified(true);
+                      setErrors((prev) => ({ ...prev, email: "" }));
+                      setOtpStatus({ type: "success", text: "Email verified successfully." });
+                    } catch (err) {
+                      setOtpStatus({ type: "error", text: err.message || "Invalid OTP." });
+                    } finally {
+                      setOtpLoading(false);
+                    }
+                  }}
+                  style={{ whiteSpace: "nowrap", flexShrink: 0 }}
+                >
+                  Verify OTP
+                </button>
+              </div>
+            )}
+            {otpStatus.text && (
+              <span
+                style={{
+                  display: "block",
+                  marginTop: 6,
+                  fontSize: 12,
+                  color: otpStatus.type === "error" ? "#b91c1c" : "#15803d",
+                  fontWeight: 500,
+                }}
+              >
+                {otpStatus.text}
+              </span>
+            )}
           </div>
 
-          <div className="field-group form-full">
-            <label className="field-label" htmlFor="specialRequests">
-              Special Requests
-            </label>
-            <textarea
-              id="specialRequests"
-              className="field-textarea"
-              placeholder="Special Requests"
-              value={guestInfo.specialRequests}
-              onChange={(e) => updateField("specialRequests", e.target.value)}
-            />
-          </div>
         </div>
 
         <div style={{ display: "flex", gap: "24px", flexWrap: "wrap", marginTop: "18px", marginBottom: "18px" }}>

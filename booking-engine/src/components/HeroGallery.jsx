@@ -6,7 +6,7 @@ export default function HeroGallery({ hotel }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const gallery = HOTEL_INFO.gallery;
-  const hotelName = hotel?.name || HOTEL_INFO.name;
+  const hotelName = hotel?.name || "";
   const hotelAddress = hotel
     ? [hotel.address_line1, hotel.city, hotel.state, hotel.postal_code].filter(Boolean).join(", ")
     : HOTEL_INFO.address;

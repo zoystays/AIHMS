@@ -69,6 +69,9 @@ class RoomType(Base):
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     total_rooms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     total_inventory: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_adults: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_children: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_guests: Mapped[int | None] = mapped_column(Integer, nullable=True)
     max_guests: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
     included_adults: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
     extra_adult_rate: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -874,3 +877,33 @@ class SubUserAuditLog(Base):
     details_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     ip_address: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
+
+
+class EmailOtpVerification(Base):
+    """Stores hashed 6-digit email OTPs with expiry and rate-limiting metadata."""
+
+    __tablename__ = "email_otp_verifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    email: Mapped[str] = mapped_column(String(160), nullable=False, index=True)
+    otp_hash: Mapped[str] = mapped_column(String(128), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_sent_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class BookingConfirmationEmailLog(Base):
+    """Database-backed tracking for booking confirmation email delivery."""
+
+    __tablename__ = "booking_confirmation_email_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    booking_id: Mapped[str] = mapped_column(String(80), nullable=False, unique=True, index=True)
+    recipient_email: Mapped[str] = mapped_column(String(160), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)

@@ -209,11 +209,7 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (selectedHotel?.name) {
-      document.title = `${selectedHotel.name} — Direct Booking Engine`;
-    } else {
-      document.title = "Direct Booking Engine";
-    }
+    document.title = "Direct Booking Engine";
   }, [selectedHotel]);
 
   const handleDatesChange = (nextIn, nextOut) => {

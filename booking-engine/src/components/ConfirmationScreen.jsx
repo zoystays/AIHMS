@@ -1,6 +1,7 @@
-import React from "react";
-import { CheckCircle2, Printer, CalendarPlus } from "lucide-react";
+import React, { useState } from "react";
+import { CheckCircle2, Printer, CalendarPlus, FileText } from "lucide-react";
 import { HOTEL_INFO, PAYMENT_METHODS } from "../data/hotelData";
+import BookingVoucher from "./BookingVoucher";
 
 export default function ConfirmationScreen({
   bookingRef,
@@ -15,6 +16,7 @@ export default function ConfirmationScreen({
   paymentMethod,
   onNewBooking,
 }) {
+  const [showVoucher, setShowVoucher] = useState(false);
   const roomItems = Object.values(selectedRooms);
   const addonItems = Object.values(selectedAddons);
   const paymentLabel =
@@ -42,11 +44,30 @@ export default function ConfirmationScreen({
           Thank you, <strong>{guestInfo.firstName} {guestInfo.lastName}</strong>. A confirmation
           has been prepared for <strong>{guestInfo.email}</strong>.
         </p>
-        <div
+        <button
+          type="button"
           className="badge badge-primary"
-          style={{ marginTop: 12, fontSize: "0.9rem", padding: "6px 14px" }}
+          onClick={() => setShowVoucher(true)}
+          title="Click to view booking voucher"
+          style={{
+            marginTop: 12,
+            fontSize: "0.9rem",
+            padding: "6px 14px",
+            cursor: "pointer",
+            border: "none",
+          }}
         >
           Booking ID: {bookingRef}
+        </button>
+        <div style={{ marginTop: 10 }}>
+          <button
+            type="button"
+            className="btn btn-outline"
+            onClick={() => setShowVoucher(true)}
+            style={{ fontSize: "0.85rem", padding: "6px 14px" }}
+          >
+            <FileText size={15} /> View Voucher
+          </button>
         </div>
       </div>
 
@@ -165,6 +186,19 @@ export default function ConfirmationScreen({
           <CalendarPlus size={16} /> Book Another Stay
         </button>
       </div>
+      <BookingVoucher
+        open={showVoucher}
+        onClose={() => setShowVoucher(false)}
+        bookingRef={bookingRef}
+        guestInfo={guestInfo}
+        checkIn={checkIn}
+        checkOut={checkOut}
+        nights={nights}
+        guests={guests}
+        selectedRooms={selectedRooms}
+        pricing={pricing}
+        paymentMethod={paymentMethod}
+      />
     </div>
   );
 }

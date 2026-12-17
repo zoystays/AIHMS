@@ -136,7 +136,8 @@ export default function BookingSummary({
           <hr className="summary-divider" />
 
           {/* Promo code */}
-          <div style={{ marginBottom: 10 }}>
+          {false && (
+            <div style={{ marginBottom: 10 }}>
             {!promoCode ? (
               <div style={{ display: "flex", gap: 6 }}>
                 <input
@@ -181,6 +182,7 @@ export default function BookingSummary({
             )}
             {promoError && <div className="error-text" style={{ marginTop: 4 }}>{promoError}</div>}
           </div>
+          )}
 
           <div className="summary-row">
             <span style={{ color: "var(--text-muted)" }}>Subtotal</span>

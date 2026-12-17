@@ -228,3 +228,30 @@
   border-radius: 999px;
   padding: 4px 8px;
 }
+
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+  body * {
+    visibility: hidden;
+  }
+  .voucher-overlay,
+  .voucher-overlay * {
+    visibility: visible;
+  }
+  .voucher-overlay {
+    position: static !important;
+    background: #fff !important;
+    padding: 0 !important;
+  }
+  .voucher-sheet {
+    box-shadow: none !important;
+    padding: 0 !important;
+    max-width: 100% !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+}
