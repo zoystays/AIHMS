@@ -42,12 +42,6 @@ export default function ConfirmationScreen({
           Thank you, <strong>{guestInfo.firstName} {guestInfo.lastName}</strong>. A confirmation
           has been prepared for <strong>{guestInfo.email}</strong>.
         </p>
-        <div
-          className="badge badge-primary"
-          style={{ marginTop: 12, fontSize: "0.9rem", padding: "6px 14px" }}
-        >
-          Booking Reference: {bookingRef}
-        </div>
       </div>
 
       <div
