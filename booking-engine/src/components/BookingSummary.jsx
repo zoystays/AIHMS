@@ -228,7 +228,7 @@ export default function BookingSummary({
           disabled={!hasRooms}
           onClick={onProceed}
         >
-          {currentStep === 1 ? "Continue to Add-ons" : "Proceed to Guest Details"}
+          Proceed to Guest Details
           <ArrowRight size={16} />
         </button>
       )}
@@ -254,7 +254,7 @@ export default function BookingSummary({
           disabled={!hasRooms}
           onClick={onProceed}
         >
-          {currentStep === 1 ? "Add-ons" : "Guest Details"}
+          Guest Details
           <ArrowRight size={15} />
         </button>
       </div>

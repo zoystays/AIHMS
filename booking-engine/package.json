@@ -10,9 +10,11 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "libphonenumber-js": "^1.13.18",
     "lucide-react": "^1.92.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "react-international-phone": "^4.8.0"
   },
   "devDependencies": {
     "@types/react": "^19.3.3",

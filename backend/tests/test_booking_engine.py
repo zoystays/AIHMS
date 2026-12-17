@@ -156,3 +156,98 @@ def test_get_hotel_by_slug_and_not_found():
 
     res_404 = client.get("/api/booking-engine/hotels/by-slug/unknown-hotel-slug")
     assert res_404.status_code == 404
+
+
+def test_metadata_cache_expiry_and_live_inventory():
+    from datetime import date
+    from app.models import DailyInventory, Property
+    from app.services import booking_engine_service
+
+    booking_engine_service.clear_metadata_cache()
+    prop_id, room_id, _ = _seed_property()
+
+    # 1. Populate cache
+    res1 = client.get(
+        f"/api/booking-engine/availability?property_id={prop_id}&check_in=2026-12-20&check_out=2026-12-22"
+    )
+    assert res1.status_code == 200
+    assert res1.json()[0]["available_rooms"] == 2
+
+    # 2. Update DailyInventory directly -> must be reflected immediately (not cached)
+    with TestingSessionLocal() as db:
+        inv = (
+            db.query(DailyInventory)
+            .filter(DailyInventory.room_type_id == room_id, DailyInventory.stay_date == date(2026, 12, 20))
+            .first()
+        )
+        if inv is None:
+            db.add(DailyInventory(room_type_id=room_id, stay_date=date(2026, 12, 20), available_rooms=1))
+        else:
+            inv.available_rooms = 1
+        db.commit()
+
+    res2 = client.get(
+        f"/api/booking-engine/availability?property_id={prop_id}&check_in=2026-12-20&check_out=2026-12-22"
+    )
+    assert res2.status_code == 200
+    assert res2.json()[0]["available_rooms"] == 1
+
+    # 3. Simulate cache expiry + inactive hotel -> must return 404 after expiry
+    with TestingSessionLocal() as db:
+        prop = db.query(Property).filter(Property.id == prop_id).first()
+        prop.is_active = False
+        db.commit()
+
+    with booking_engine_service._METADATA_LOCK:
+        exp, data = booking_engine_service._METADATA_CACHE[prop_id]
+        booking_engine_service._METADATA_CACHE[prop_id] = (0.0, data)
+
+    res3 = client.get(
+        f"/api/booking-engine/availability?property_id={prop_id}&check_in=2026-12-20&check_out=2026-12-22"
+    )
+    assert res3.status_code == 404
+    booking_engine_service.clear_metadata_cache()
+
+
+def test_sequential_booking_reference_format():
+    from datetime import date
+    from app.models import Booking
+
+    prop_id, room_id, plan_id = _seed_property()
+    today_prefix = f"BE-{date.today().strftime('%d/%m/%Y')}-"
+
+    base_payload = {
+        "property_id": prop_id,
+        "room_type_id": room_id,
+        "rate_plan_id": plan_id,
+        "check_in": "2026-12-20",
+        "check_out": "2026-12-22",
+        "num_rooms": 1,
+        "adults": 2,
+        "children": 0,
+        "customer_name": "Test Guest",
+        "customer_email": "guest@example.com",
+        "customer_phone": "+919876543210",
+        "payment_mode": "Postpaid",
+    }
+
+    res1 = client.post("/api/booking-engine/bookings", json=base_payload)
+    assert res1.status_code == 201
+    ref1 = res1.json()["confirmation_token"]
+    assert ref1.startswith(today_prefix)
+    seq1 = int(ref1.rsplit("-", 1)[1])
+
+    res2 = client.post("/api/booking-engine/bookings", json=base_payload)
+    assert res2.status_code == 201
+    ref2 = res2.json()["confirmation_token"]
+    assert ref2 == f"{today_prefix}{seq1 + 1:03d}"
+
+    # Verify confirmation lookup & DB storage
+    conf1 = client.get(f"/api/booking-engine/bookings/{ref1}")
+    conf2 = client.get(f"/api/booking-engine/bookings/{ref2}")
+    assert conf1.status_code == 200 and conf1.json()["confirmation_token"] == ref1
+    assert conf2.status_code == 200 and conf2.json()["confirmation_token"] == ref2
+
+    with TestingSessionLocal() as db:
+        stored = {b.booking_id for b in db.query(Booking).all()}
+        assert ref1 in stored and ref2 in stored
