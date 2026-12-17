@@ -201,6 +201,9 @@ export default function BookingVoucher({
                 <td style={{ padding: "5px 8px", border: "1px solid #d6d3d1" }}>Guests</td>
                 <td style={{ padding: "5px 8px", border: "1px solid #d6d3d1" }}>
                   {guests?.adults || 1} Adult(s), {guests?.children || 0} Child(ren)
+                  {guests?.children > 0 && Array.isArray(guests?.childAges) && guests.childAges.length > 0
+                    ? ` (Ages: ${guests.childAges.slice(0, guests.children).join(", ")} yrs)`
+                    : ""}
                 </td>
               </tr>
             </tbody>

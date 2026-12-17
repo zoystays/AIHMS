@@ -74,11 +74,7 @@ export default function BookingSummary({
                 <div key={key} className="summary-row">
                   <div>
                     <div style={{ fontWeight: 600 }}>
-                      {qty}x {room.name}
-                    </div>
-                    <div style={{ fontSize: "0.76rem", color: "var(--text-light)" }}>
-                      {plan.name} &middot; {HOTEL_INFO.currency}
-                      {plan.pricePerNight.toLocaleString()} &times; {nights}n
+                      {room.name} * {qty}
                     </div>
                   </div>
                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
