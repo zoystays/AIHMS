@@ -1,5 +1,6 @@
 import React from "react";
 import { Printer, Download, X } from "lucide-react";
+import voucherLogo from "../assets/hotel-voucher-logo.png";
 
 export default function BookingVoucher({
   open,
@@ -107,13 +108,20 @@ export default function BookingVoucher({
             marginBottom: 16,
           }}
         >
-          <div>
-            <div style={{ fontSize: 20, fontWeight: 700, fontFamily: "var(--font-display)" }}>
-              {hotelName}
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <img
+              src={hotel?.logo_url || voucherLogo}
+              alt={hotelName || "Hotel Logo"}
+              style={{ height: 80, width: "auto", maxWidth: 230, objectFit: "contain" }}
+            />
+            <div>
+              <div style={{ fontSize: 20, fontWeight: 700, fontFamily: "var(--font-display)" }}>
+                {hotelName}
+              </div>
+              {hotelAddress && (
+                <div style={{ color: "#57534e", fontSize: 12, marginTop: 4 }}>{hotelAddress}</div>
+              )}
             </div>
-            {hotelAddress && (
-              <div style={{ color: "#57534e", fontSize: 12, marginTop: 4 }}>{hotelAddress}</div>
-            )}
           </div>
           <div style={{ textAlign: "right", fontSize: 12 }}>
             <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>Booking Confirmation</div>
@@ -273,6 +281,81 @@ export default function BookingVoucher({
             </tr>
           </tbody>
         </table>
+
+        {/* Room-wise Guest Details */}
+        {(() => {
+          const totalAdults = guests?.adults || confirmedBooking?.pax || 1;
+          const totalChildren = guests?.children || 0;
+          const allChildAges = Array.isArray(guests?.childAges) ? guests.childAges : [];
+          const roomCards = [];
+          let childOffset = 0;
+
+          for (let rIdx = 0; rIdx < totalRooms; rIdx++) {
+            const baseAdults = Math.floor(totalAdults / totalRooms);
+            const extraAdult = rIdx < (totalAdults % totalRooms) ? 1 : 0;
+            const roomAdults = baseAdults + extraAdult;
+
+            const baseChildren = Math.floor(totalChildren / totalRooms);
+            const extraChild = rIdx < (totalChildren % totalRooms) ? 1 : 0;
+            const roomChildren = baseChildren + extraChild;
+            const roomChildAges = [];
+            for (let c = 0; c < roomChildren; c++) {
+              roomChildAges.push(allChildAges[childOffset + c]);
+            }
+            childOffset += roomChildren;
+
+            const roomTitle = items[0]?.room?.name || confirmedBooking?.room_name || "Room";
+            roomCards.push({
+              roomNumber: rIdx + 1,
+              roomTitle,
+              adults: roomAdults,
+              children: roomChildren,
+              childAges: roomChildAges,
+            });
+          }
+
+          return (
+            <div style={{ marginBottom: 16 }}>
+              <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 6 }}>
+                Room-wise Guest Details
+              </div>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                <thead>
+                  <tr style={{ background: "#f5f5f4" }}>
+                    <th style={{ padding: "6px 8px", border: "1px solid #d6d3d1", textAlign: "left" }}>Room</th>
+                    <th style={{ padding: "6px 8px", border: "1px solid #d6d3d1", textAlign: "left" }}>Room Category</th>
+                    <th style={{ padding: "6px 8px", border: "1px solid #d6d3d1", textAlign: "right" }}>Adults</th>
+                    <th style={{ padding: "6px 8px", border: "1px solid #d6d3d1", textAlign: "right" }}>Children</th>
+                    <th style={{ padding: "6px 8px", border: "1px solid #d6d3d1", textAlign: "left" }}>Child Ages</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {roomCards.map((rc) => (
+                    <tr key={rc.roomNumber}>
+                      <td style={{ padding: "6px 8px", border: "1px solid #d6d3d1", fontWeight: 600 }}>
+                        Room {rc.roomNumber}
+                      </td>
+                      <td style={{ padding: "6px 8px", border: "1px solid #d6d3d1" }}>{rc.roomTitle}</td>
+                      <td style={{ padding: "6px 8px", border: "1px solid #d6d3d1", textAlign: "right" }}>{rc.adults}</td>
+                      <td style={{ padding: "6px 8px", border: "1px solid #d6d3d1", textAlign: "right" }}>{rc.children}</td>
+                      <td style={{ padding: "6px 8px", border: "1px solid #d6d3d1" }}>
+                        {rc.children > 0
+                          ? rc.childAges
+                              .map((age, idx) =>
+                                age !== undefined && age !== null && age !== ""
+                                  ? `Child ${idx + 1}: ${age} ${Number(age) === 1 ? "year" : "years"}`
+                                  : `Child ${idx + 1}: Age not provided`
+                              )
+                              .join(", ")
+                          : "-"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
+        })()}
 
         {/* Footer */}
         <div style={{ borderTop: "1px solid #d6d3d1", paddingTop: 12, fontSize: 12, color: "#44403c" }}>

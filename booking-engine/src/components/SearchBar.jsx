@@ -26,6 +26,12 @@ export default function SearchBar({
 
   const updateCount = (key, delta, min, max) => {
     const nextVal = Math.min(max, Math.max(min, guests[key] + delta));
+    if (key === "children") {
+      const prevAges = guests.childAges || [];
+      const nextAges = Array.from({ length: nextVal }, (_, i) => prevAges[i] ?? 5);
+      onChangeGuests({ ...guests, children: nextVal, childAges: nextAges });
+      return;
+    }
     onChangeGuests({ ...guests, [key]: nextVal });
   };
 
@@ -161,7 +167,7 @@ export default function SearchBar({
                             const nextAges = Array.from({ length: guests.children }, (__, i) =>
                               i === idx ? Number(e.target.value) : (ages[i] ?? 5)
                             );
-                            onGuestsChange({ ...guests, childAges: nextAges });
+                            onChangeGuests({ ...guests, childAges: nextAges });
                           }}
                         >
                           {Array.from({ length: 13 }).map((__, age) => (

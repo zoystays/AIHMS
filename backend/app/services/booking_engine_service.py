@@ -215,6 +215,27 @@ def get_hotel_details(db: Session, property_id: int) -> dict[str, Any]:
     }
 
 
+def _room_accommodates_guests(
+    adults: int,
+    children: int,
+    num_rooms: int,
+    max_adults: int | None,
+    max_children: int | None,
+    max_guests: int | None,
+) -> bool:
+    """Validate whether guests can be allocated across num_rooms within room capacity."""
+    if max_adults is not None and max_children is not None:
+        if adults > int(max_adults) * num_rooms or children > int(max_children) * num_rooms:
+            return False
+        if max_guests is not None and int(max_guests) >= int(max_adults) + int(max_children):
+            if (adults + children) > int(max_guests) * num_rooms:
+                return False
+        return True
+    if max_guests is not None:
+        return (adults + children) <= int(max_guests) * num_rooms
+    return True
+
+
 def search_room_availability(
     db: Session,
     property_id: int,
@@ -271,13 +292,14 @@ def search_room_availability(
 
     results: list[dict[str, Any]] = []
     for room in meta["room_types"]:
-        max_adults = room.get("max_adults")
-        max_children = room.get("max_children")
-        max_guests = room.get("max_guests")
-        if max_adults is not None and max_children is not None:
-            if adults > int(max_adults) * num_rooms or children > int(max_children) * num_rooms:
-                continue
-        elif max_guests is not None and total_guests > int(max_guests) * num_rooms:
+        if not _room_accommodates_guests(
+            adults,
+            children,
+            num_rooms,
+            room.get("max_adults"),
+            room.get("max_children"),
+            room.get("max_guests"),
+        ):
             continue
 
         default_inv = room["total_inventory"]
@@ -475,6 +497,19 @@ def create_booking(db: Session, payload: Any) -> dict[str, Any]:
         if not room:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Room type not found"
+            )
+
+        if not _room_accommodates_guests(
+            payload.adults,
+            payload.children,
+            payload.num_rooms,
+            getattr(room, "max_adults", None),
+            getattr(room, "max_children", None),
+            getattr(room, "max_guests", None),
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Selected guest count exceeds room capacity",
             )
 
         plan = (

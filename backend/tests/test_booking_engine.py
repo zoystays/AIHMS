@@ -418,3 +418,43 @@ def test_dynamic_max_adults_occupancy():
         )
         assert res.status_code == 200
         assert len(res.json()) == expected_len
+
+
+def test_multi_room_allocation_and_booking_occupancy_guard():
+    from app.models import RoomType
+    from app.services import booking_engine_service
+
+    booking_engine_service.clear_metadata_cache()
+    prop_id, room_id, plan_id = _seed_property()
+    with TestingSessionLocal() as db:
+        rt = db.query(RoomType).filter(RoomType.id == room_id).first()
+        rt.max_adults = 2
+        rt.max_children = 1
+        rt.total_inventory = 3
+        db.commit()
+
+    # 4 adults + 2 children across 2 rooms -> fits (2A+1C per room)
+    res_ok = client.get(
+        f"/api/booking-engine/availability?property_id={prop_id}&check_in=2026-12-20&check_out=2026-12-22&adults=4&children=2&num_rooms=2&child_ages=4,9"
+    )
+    assert res_ok.status_code == 200 and len(res_ok.json()) == 1
+
+    # Direct API bypass on POST /bookings exceeding capacity (5 adults in 1 room) -> 422
+    res_bypass = client.post(
+        "/api/booking-engine/bookings",
+        json={
+            "property_id": prop_id,
+            "room_type_id": room_id,
+            "rate_plan_id": plan_id,
+            "check_in": "2026-12-20",
+            "check_out": "2026-12-22",
+            "num_rooms": 1,
+            "adults": 5,
+            "children": 0,
+            "customer_name": "Bypass Test",
+            "customer_email": "bypass@example.com",
+            "customer_phone": "+919876543210",
+            "payment_mode": "Postpaid",
+        },
+    )
+    assert res_bypass.status_code == 422

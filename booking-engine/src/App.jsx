@@ -59,8 +59,22 @@ export default function App() {
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
   const [currentStep, setCurrentStep] = useState(1);
-  const [hotels, setHotels] = useState([]);
-  const [selectedHotelId, setSelectedHotelId] = useState(null);
+  const [hotels, setHotels] = useState(() => {
+    try {
+      const cached = sessionStorage.getItem(`be_hotel_${urlSlug}`);
+      return cached ? [JSON.parse(cached)] : [];
+    } catch {
+      return [];
+    }
+  });
+  const [selectedHotelId, setSelectedHotelId] = useState(() => {
+    try {
+      const cached = sessionStorage.getItem(`be_hotel_${urlSlug}`);
+      return cached ? JSON.parse(cached).id : null;
+    } catch {
+      return null;
+    }
+  });
   const [loadingHotels, setLoadingHotels] = useState(true);
   const [loadingRooms, setLoadingRooms] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -105,6 +119,11 @@ export default function App() {
         if (!active) return;
         setHotels([hotel]);
         setSelectedHotelId(hotel.id);
+        try {
+          sessionStorage.setItem(`be_hotel_${urlSlug}`, JSON.stringify(hotel));
+        } catch {
+          // ignore storage errors
+        }
       })
       .catch((err) => {
         if (!active) return;
@@ -349,14 +368,25 @@ export default function App() {
   };
 
   const handleNewBooking = () => {
+    setCheckIn(getDefaultCheckIn());
+    setCheckOut(getDefaultCheckOut());
+    setGuests({ adults: 2, children: 0, rooms: 1, childAges: [] });
+    setGuestInfo({
+      firstName: "",
+      lastName: "",
+      email: "",
+      phone: "",
+      specialRequests: "",
+    });
+    setPaymentMethod("hotel");
     setSelectedRooms({});
     setSelectedAddons({});
     setPromoCode(null);
     setPromoError("");
+    setApiError("");
     setConfirmedBooking(null);
     setBookingRef("");
     setCurrentStep(1);
-    loadAvailability();
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -580,7 +610,7 @@ export default function App() {
                       ))
                     )}
 
-                    {Object.keys(selectedRooms).length > 0 && (
+                    {false && Object.keys(selectedRooms).length > 0 && (
                       <div
                         className="card"
                         style={{
