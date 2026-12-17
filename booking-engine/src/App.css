@@ -182,3 +182,49 @@
     border-right-color: var(--border);
   }
 }
+
+@media (max-width: 900px) {
+  .search-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+
+@media (max-width: 640px) {
+  .search-bar {
+    grid-template-columns: 1fr !important;
+  }
+
+  .stepper {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    gap: 6px !important;
+    overflow-x: visible !important;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+
+  .step-pill {
+    font-size: 12px !important;
+    padding: 6px 10px !important;
+    white-space: nowrap;
+  }
+
+  .header-select {
+    white-space: nowrap;
+  }
+}
+
+.badge-success,
+.badge-warning {
+  background: #f5df9d;
+  color: #2b2110;
+  border: 1px solid #e2c26b;
+  font-weight: 600;
+}
+
+.counter-controls {
+  background: #fdf7ea;
+  border: 1px solid #e8d5a7;
+  border-radius: 999px;
+  padding: 4px 8px;
+}

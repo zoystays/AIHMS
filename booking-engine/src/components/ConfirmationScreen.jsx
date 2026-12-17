@@ -46,7 +46,7 @@ export default function ConfirmationScreen({
           className="badge badge-primary"
           style={{ marginTop: 12, fontSize: "0.9rem", padding: "6px 14px" }}
         >
-          Booking Reference: {bookingRef}
+          Booking ID: {bookingRef}
         </div>
       </div>
 

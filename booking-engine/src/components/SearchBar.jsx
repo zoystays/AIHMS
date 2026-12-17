@@ -20,7 +20,8 @@ export default function SearchBar({
       }
     };
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    const today = new Date().toISOString().split("T")[0];
+  return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
   const updateCount = (key, delta, min, max) => {
@@ -28,6 +29,7 @@ export default function SearchBar({
     onChangeGuests({ ...guests, [key]: nextVal });
   };
 
+  const today = new Date().toISOString().split("T")[0];
   return (
     <div className="search-bar-card">
       <div className="search-grid">
@@ -38,6 +40,7 @@ export default function SearchBar({
           <input
             id="checkin-input"
             type="date"
+            min={today}
             className="field-input"
             value={checkIn}
             onChange={(e) => onChangeDates(e.target.value, checkOut)}
@@ -51,6 +54,7 @@ export default function SearchBar({
           <input
             id="checkout-input"
             type="date"
+            min={today}
             className="field-input"
             value={checkOut}
             min={checkIn}

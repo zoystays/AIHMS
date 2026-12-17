@@ -2,10 +2,15 @@ import React, { useState } from "react";
 import { Star, MapPin, Images, CheckCircle2, X, ChevronLeft, ChevronRight } from "lucide-react";
 import { HOTEL_INFO } from "../data/hotelData";
 
-export default function HeroGallery() {
+export default function HeroGallery({ hotel }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const gallery = HOTEL_INFO.gallery;
+  const hotelName = hotel?.name || HOTEL_INFO.name;
+  const hotelAddress = hotel
+    ? [hotel.address_line1, hotel.city, hotel.state, hotel.postal_code].filter(Boolean).join(", ")
+    : HOTEL_INFO.address;
+  const hotelCategory = hotel?.category || "5-Star Luxury Resort";
 
   const openAt = (idx) => {
     setActiveIndex(idx);
@@ -24,17 +29,17 @@ export default function HeroGallery() {
               <Star key={idx} size={15} fill="#f59e0b" color="#f59e0b" />
             ))}
             <span style={{ fontSize: "0.8rem", color: "var(--text-light)", fontWeight: 600 }}>
-              5-Star Luxury Resort
+              {hotelCategory}
             </span>
           </div>
-          <h1 className="hotel-title">{HOTEL_INFO.name}</h1>
+          <h1 className="hotel-title">{hotelName}</h1>
           <div className="hotel-meta">
             <span className="rating-pill">
               {HOTEL_INFO.rating} / 5
             </span>
             <span>({HOTEL_INFO.reviewCount.toLocaleString()} verified reviews)</span>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-              <MapPin size={15} /> {HOTEL_INFO.address}
+              <MapPin size={15} /> {hotelAddress}
             </span>
           </div>
         </div>
@@ -60,7 +65,10 @@ export default function HeroGallery() {
       </div>
 
       <p style={{ margin: "14px 0 0", color: "var(--text-muted)", fontSize: "0.94rem" }}>
-        {HOTEL_INFO.description}
+        {hotel?.description ||
+          (hotel
+            ? `Welcome to ${hotelName}, located at ${hotelAddress}. Book directly for best available rates and instant confirmation.`
+            : HOTEL_INFO.description)}
       </p>
 
       <div className="highlights-bar">

@@ -47,7 +47,7 @@ export default function RoomCard({ room, selectedRooms, onUpdateRoomQty }) {
         </div>
 
         <div className="rate-plans-list">
-          {room.ratePlans.map((plan) => {
+          {room.ratePlans.slice(0, 1).map((plan) => {
             const key = `${room.id}__${plan.id}`;
             const qty = selectedRooms[key]?.qty || 0;
             const totalSelectedForRoom = Object.values(selectedRooms)
@@ -57,15 +57,9 @@ export default function RoomCard({ room, selectedRooms, onUpdateRoomQty }) {
 
             return (
               <div key={plan.id} className={`rate-plan-row ${qty > 0 ? "selected" : ""}`}>
-                <div>
-                  <div style={{ fontWeight: 700, fontSize: "0.94rem" }}>{plan.name}</div>
-                  <ul className="rate-perks">
-                    {plan.perks.map((perk) => (
-                      <li key={perk}>{perk}</li>
-                    ))}
-                  </ul>
+                <div style={{ fontWeight: 700, fontSize: "0.94rem" }}>
+                  {room.name.toUpperCase().includes("ROOM") ? room.name : `${room.name} ROOM`}
                 </div>
-
                 <div className="rate-price-box">
                   <div style={{ textAlign: "right" }}>
                     <div className="price-strike">
@@ -86,7 +80,7 @@ export default function RoomCard({ room, selectedRooms, onUpdateRoomQty }) {
                       disabled={!canAddMore}
                       onClick={() => onUpdateRoomQty(room, plan, 1)}
                     >
-                      Select
+                      Select Rooms
                     </button>
                   ) : (
                     <div className="counter-controls">
