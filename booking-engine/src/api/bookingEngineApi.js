@@ -53,7 +53,7 @@ export function fetchHotelBySlug(slug) {
   return request(`/api/booking-engine/hotels/by-slug/${encodeURIComponent(slug)}`);
 }
 
-export function searchAvailability({ propertyId, checkIn, checkOut, adults, children, numRooms = 1 }) {
+export function searchAvailability({ propertyId, checkIn, checkOut, adults, children, numRooms = 1, childAges = [] }) {
   const params = new URLSearchParams({
     property_id: String(propertyId),
     check_in: checkIn,
@@ -62,6 +62,9 @@ export function searchAvailability({ propertyId, checkIn, checkOut, adults, chil
     children: String(children),
     num_rooms: String(numRooms),
   });
+  if (Array.isArray(childAges) && childAges.length > 0) {
+    params.set("child_ages", childAges.join(","));
+  }
   return request(`/api/booking-engine/availability?${params.toString()}`);
 }
 

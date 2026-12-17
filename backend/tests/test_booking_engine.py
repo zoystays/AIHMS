@@ -273,13 +273,13 @@ def test_children_occupancy_filtering():
 
     # 2 Adults + 1 Child -> available (within max_adults=2, max_children=1)
     r2 = client.get(
-        f"/api/booking-engine/availability?property_id={prop_id}&check_in=2026-12-20&check_out=2026-12-22&adults=2&children=1&num_rooms=1"
+        f"/api/booking-engine/availability?property_id={prop_id}&check_in=2026-12-20&check_out=2026-12-22&adults=2&children=1&num_rooms=1&child_ages=5"
     )
     assert r2.status_code == 200 and len(r2.json()) == 1
 
     # 2 Adults + 2 Children -> rejected (exceeds max_children=1)
     r3 = client.get(
-        f"/api/booking-engine/availability?property_id={prop_id}&check_in=2026-12-20&check_out=2026-12-22&adults=2&children=2&num_rooms=1"
+        f"/api/booking-engine/availability?property_id={prop_id}&check_in=2026-12-20&check_out=2026-12-22&adults=2&children=2&num_rooms=1&child_ages=5,8"
     )
     assert r3.status_code == 200 and len(r3.json()) == 0
 
@@ -298,8 +298,9 @@ def test_two_children_allowed_when_configured():
         db.commit()
 
     for children_count, expected_len in [(0, 1), (1, 1), (2, 1), (3, 0)]:
+        ages_param = f"&child_ages={','.join(['5'] * children_count)}" if children_count > 0 else ""
         res = client.get(
-            f"/api/booking-engine/availability?property_id={prop_id}&check_in=2026-12-20&check_out=2026-12-22&adults=2&children={children_count}&num_rooms=1"
+            f"/api/booking-engine/availability?property_id={prop_id}&check_in=2026-12-20&check_out=2026-12-22&adults=2&children={children_count}&num_rooms=1{ages_param}"
         )
         assert res.status_code == 200
         assert len(res.json()) == expected_len
@@ -376,3 +377,44 @@ def test_confirmation_email_db_deduplication_and_retry(monkeypatch):
         ok3 = booking_engine_service._send_booking_confirmation_email(db, booking_data)
         assert ok3 is False
         assert len(sent_calls) == 1
+
+
+def test_child_ages_validation():
+    prop_id, _, _ = _seed_property()
+    base = f"/api/booking-engine/availability?property_id={prop_id}&check_in=2026-12-20&check_out=2026-12-22&adults=2&num_rooms=1"
+
+    # Valid: children=0 without child_ages
+    assert client.get(f"{base}&children=0").status_code == 200
+    # Invalid: children=0 with child_ages
+    assert client.get(f"{base}&children=0&child_ages=5").status_code == 422
+
+    # Valid: children=2 with 2 valid ages
+    assert client.get(f"{base}&children=2&child_ages=5,8").status_code == 200
+    # Invalid: children=2 with missing child_ages
+    assert client.get(f"{base}&children=2").status_code == 422
+    # Invalid: children=2 with mismatched count
+    assert client.get(f"{base}&children=2&child_ages=5").status_code == 422
+    # Invalid: non-integer, negative, > 12
+    assert client.get(f"{base}&children=1&child_ages=abc").status_code == 422
+    assert client.get(f"{base}&children=1&child_ages=-1").status_code == 422
+    assert client.get(f"{base}&children=1&child_ages=13").status_code == 422
+
+
+def test_dynamic_max_adults_occupancy():
+    from app.models import RoomType
+    from app.services import booking_engine_service
+
+    booking_engine_service.clear_metadata_cache()
+    prop_id, room_id, _ = _seed_property()
+    with TestingSessionLocal() as db:
+        rt = db.query(RoomType).filter(RoomType.id == room_id).first()
+        rt.max_adults = 7
+        rt.max_children = 3
+        db.commit()
+
+    for adults_count, expected_len in [(2, 1), (4, 1), (5, 1), (7, 1), (8, 0)]:
+        res = client.get(
+            f"/api/booking-engine/availability?property_id={prop_id}&check_in=2026-12-20&check_out=2026-12-22&adults={adults_count}&children=0&num_rooms=1"
+        )
+        assert res.status_code == 200
+        assert len(res.json()) == expected_len

@@ -2,10 +2,11 @@
 
 from datetime import date
 from decimal import Decimal
+import re
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -77,6 +78,14 @@ class PublicBookingCreate(BaseModel):
     payment_mode: str = Field("Postpaid", max_length=30)
     special_requests: Optional[str] = None
 
+    @field_validator("customer_email")
+    @classmethod
+    def validate_email_format(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", cleaned):
+            raise ValueError("Please enter a valid email address.")
+        return cleaned
+
     @model_validator(mode="after")
     def validate_dates(self):
         if self.check_in < date.today():
@@ -137,9 +146,42 @@ def search_availability(
     adults: int = Query(1, ge=1, le=20),
     children: int = Query(0, ge=0, le=20),
     num_rooms: int = Query(1, ge=1, le=10),
+    child_ages: Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
     """Search available rooms and date-based pricing for a property."""
+    raw_ages = (child_ages or "").strip()
+    if children == 0:
+        if raw_ages:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="child_ages must be empty when children is 0",
+            )
+    else:
+        if not raw_ages:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="child_ages is required when children > 0",
+            )
+        parts = [p.strip() for p in raw_ages.split(",")]
+        if len(parts) != children:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Expected {children} child age(s), got {len(parts)}",
+            )
+        for p in parts:
+            if not re.fullmatch(r"\d+", p):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Each child age must be an integer between 0 and 12",
+                )
+            age = int(p)
+            if age < 0 or age > 12:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Each child age must be an integer between 0 and 12",
+                )
+
     return booking_engine_service.search_room_availability(
         db,
         property_id,

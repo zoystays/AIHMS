@@ -340,6 +340,17 @@ def _generate_booking_reference(db: Session, created_date: date | None = None) -
     return f"{prefix}{max_seq + 1:03d}"
 
 
+def _get_smtp_config() -> tuple[str, int, str, str, str]:
+    from app.config import settings
+
+    host = (os.getenv("SMTP_HOST") or settings.smtp_host or "").strip()
+    port = int(os.getenv("SMTP_PORT") or settings.smtp_port or 587)
+    user = (os.getenv("SMTP_USER") or settings.smtp_user or "").strip()
+    password = (os.getenv("SMTP_PASSWORD") or settings.smtp_password or "").strip()
+    sender = (os.getenv("SMTP_FROM") or settings.smtp_from or user).strip()
+    return host, port, user, password, sender
+
+
 def _send_booking_confirmation_email(db: Session, booking_data: dict[str, Any]) -> bool:
     """Send HTML + text booking confirmation email with DB-backed deduplication."""
     from datetime import datetime
@@ -358,14 +369,9 @@ def _send_booking_confirmation_email(db: Session, booking_data: dict[str, Any]) 
     if log_row and log_row.status == "sent":
         return False
 
-    smtp_host = os.getenv("SMTP_HOST", "").strip()
-    smtp_user = os.getenv("SMTP_USER", "").strip()
-    smtp_password = os.getenv("SMTP_PASSWORD", "").strip()
+    smtp_host, smtp_port, smtp_user, smtp_password, smtp_from = _get_smtp_config()
     if not (smtp_host and smtp_user and smtp_password):
         return False
-
-    smtp_port = int(os.getenv("SMTP_PORT", "587"))
-    smtp_from = os.getenv("SMTP_FROM", smtp_user).strip()
     now = datetime.utcnow()
 
     if log_row is None:

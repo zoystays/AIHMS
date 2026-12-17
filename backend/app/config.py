@@ -47,6 +47,11 @@ class Settings(BaseSettings):
     aiosell_rateplan_map: str = Field(default="{}", alias="AIOSELL_RATEPLAN_MAP")
     aiosell_timeout_seconds: int = Field(default=20, alias="AIOSELL_TIMEOUT_SECONDS")
     external_api_token: str = Field(default="", alias="EXTERNAL_API_TOKEN")
+    smtp_host: str = Field(default="", alias="SMTP_HOST")
+    smtp_port: int = Field(default=587, alias="SMTP_PORT")
+    smtp_user: str = Field(default="", alias="SMTP_USER")
+    smtp_password: str = Field(default="", alias="SMTP_PASSWORD")
+    smtp_from: str = Field(default="", alias="SMTP_FROM")
 
     model_config = SettingsConfigDict(
         env_file=BASE_DIR / ".env",

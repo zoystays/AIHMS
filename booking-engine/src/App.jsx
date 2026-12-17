@@ -141,6 +141,24 @@ export default function App() {
       setAvailableRooms([]);
       return;
     }
+    if (guests.children > 0) {
+      const ages = guests.childAges || [];
+      if (ages.length !== guests.children) {
+        setApiError("Please select an age for each child.");
+        return;
+      }
+      for (let i = 0; i < guests.children; i++) {
+        const age = Number(ages[i]);
+        if (ages[i] === undefined || ages[i] === null || ages[i] === "") {
+          setApiError(`Please select the age of Child ${i + 1}.`);
+          return;
+        }
+        if (!Number.isInteger(age) || age < 0 || age > 12) {
+          setApiError("Please select a valid age between 0 and 12.");
+          return;
+        }
+      }
+    }
     setLoadingRooms(true);
     setApiError("");
     try {
@@ -151,6 +169,7 @@ export default function App() {
         adults: guests.adults,
         children: guests.children,
         numRooms: guests.rooms,
+        childAges: guests.childAges || [],
       });
       // Map backend AvailableRoomOut to RoomCard shape
       const mapped = data.map((r) => ({
@@ -194,7 +213,7 @@ export default function App() {
     } finally {
       setLoadingRooms(false);
     }
-  }, [selectedHotelId, checkIn, checkOut, guests.adults, guests.children, guests.rooms]);
+  }, [selectedHotelId, checkIn, checkOut, guests.adults, guests.children, guests.rooms, guests.childAges]);
 
   useEffect(() => {
     const timer = setTimeout(() => {

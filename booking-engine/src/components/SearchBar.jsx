@@ -137,6 +137,45 @@ export default function SearchBar({
                 </div>
               </div>
 
+              {guests.children > 0 && (
+                <div
+                  style={{
+                    padding: "8px 0 12px",
+                    borderBottom: "1px solid var(--border)",
+                    display: "grid",
+                    gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+                    gap: 8,
+                  }}
+                >
+                  {Array.from({ length: guests.children }).map((_, idx) => {
+                    const ages = guests.childAges || [];
+                    const val = ages[idx] ?? 5;
+                    return (
+                      <label key={idx} style={{ fontSize: "0.75rem", color: "var(--text-light)", display: "flex", flexDirection: "column", gap: 4 }}>
+                        Child {idx + 1} Age
+                        <select
+                          className="field-input"
+                          style={{ height: 34, fontSize: "0.82rem", padding: "0 8px" }}
+                          value={val}
+                          onChange={(e) => {
+                            const nextAges = Array.from({ length: guests.children }, (__, i) =>
+                              i === idx ? Number(e.target.value) : (ages[i] ?? 5)
+                            );
+                            onGuestsChange({ ...guests, childAges: nextAges });
+                          }}
+                        >
+                          {Array.from({ length: 13 }).map((__, age) => (
+                            <option key={age} value={age}>
+                              {age} {age === 1 ? "yr" : "yrs"}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+
               <div className="counter-row">
                 <div>
                   <div style={{ fontWeight: 600, fontSize: "0.9rem" }}>Rooms</div>
