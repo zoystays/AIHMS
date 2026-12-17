@@ -11,6 +11,7 @@ from app.models import Property
 from app.schemas import OnboardPropertyRequest, OnboardPropertyResponse
 from app.services.onboarding import (
     HOTEL_CATEGORIES,
+    RATE_TYPES_CATALOG,
     complete_property_onboarding,
     ensure_unique_slug,
     generate_short_slug,
@@ -23,6 +24,12 @@ router = APIRouter(prefix="/api/public/onboarding", tags=["Public Onboarding"])
 def list_hotel_categories() -> dict[str, list[str]]:
     """Return supported hotel categories for the public onboarding form."""
     return {"categories": list(HOTEL_CATEGORIES)}
+
+
+@router.get("/rate-types")
+def list_rate_types() -> dict[str, list[dict[str, object]]]:
+    """Return the 8 supported meal-plan rate types for onboarding."""
+    return {"rate_types": list(RATE_TYPES_CATALOG)}
 
 
 @router.get("/slug-preview")
@@ -47,6 +54,27 @@ def submit_public_onboarding(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Owner account details are required for hotel onboarding.",
         )
+    country = (payload.country_code or "IN").strip().upper()
+    if country != "IN":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Only India (IN) is supported for hotel onboarding.",
+        )
+    currency = (payload.currency or "INR").strip().upper()
+    if currency != "INR":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Only INR currency is supported for hotel onboarding.",
+        )
+    timezone_val = (payload.timezone or "Asia/Kolkata").strip()
+    if timezone_val != "Asia/Kolkata":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Only Asia/Kolkata timezone is supported for hotel onboarding.",
+        )
+    payload.country_code = "IN"
+    payload.currency = "INR"
+    payload.timezone = "Asia/Kolkata"
     return complete_property_onboarding(
         db=db,
         payload=payload,

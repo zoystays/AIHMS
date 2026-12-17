@@ -17,11 +17,44 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.database import get_db
-from app.models import AuthSession, Property, User
+from app.database import get_db, get_schema_capabilities
+from app.models import AuthSession, HotelOwnership, Property, User
 
 SESSION_COOKIE_NAME = "aihms_session"
 HOTEL_ACCESS_COOKIE_NAME = "aihms_hotel_access"
+ONBOARD_ENTRY_COOKIE_NAME = "aihms_onboard_entry"
+ONBOARD_ENTRY_TTL_SECONDS = 30 * 60
+_ONBOARD_ENTRY_NONCES: dict[str, tuple[int, int, float]] = {}
+_ONBOARD_ENTRY_LOCK = Lock()
+
+CANONICAL_ROLES = (
+    "SUPER_ADMIN",
+    "ADMIN",
+    "HOTEL_OWNER",
+    "HOTEL_ADMIN_USER",
+    "HOTEL_USER",
+)
+
+ROLE_ALIASES: dict[str, str] = {
+    "super_admin": "SUPER_ADMIN",
+    "SUPER_ADMIN": "SUPER_ADMIN",
+    "ADMIN": "ADMIN",
+    "hotel_owner": "HOTEL_OWNER",
+    "HOTEL_OWNER": "HOTEL_OWNER",
+    "hotel_admin": "HOTEL_ADMIN_USER",
+    "HOTEL_ADMIN_USER": "HOTEL_ADMIN_USER",
+    "staff": "HOTEL_USER",
+    "HOTEL_USER": "HOTEL_USER",
+}
+
+
+def normalize_role(role: str | None) -> str:
+    """Normalize a known legacy or canonical role; preserve unknown/unresolved roles unchanged."""
+    cleaned = (role or "").strip()
+    if cleaned in ROLE_ALIASES:
+        return ROLE_ALIASES[cleaned]
+    return cleaned
+
 
 ALL_PERMISSIONS = (
     "update_rates",
@@ -34,29 +67,31 @@ ALL_PERMISSIONS = (
     "manage_users",
 )
 
+_HOTEL_ADMIN_PERMS = [
+    "update_rates",
+    "update_rooms",
+    "bulk_update",
+    "live_bookings",
+    "create_reservation",
+    "settings",
+]
+_HOTEL_USER_PERMS = [
+    "update_rooms",
+    "live_bookings",
+    "create_reservation",
+]
+
 ROLE_DEFAULT_PERMISSIONS: dict[str, list[str]] = {
+    "SUPER_ADMIN": list(ALL_PERMISSIONS),
+    "ADMIN": [],
+    "HOTEL_OWNER": list(_HOTEL_ADMIN_PERMS),
+    "HOTEL_ADMIN_USER": list(_HOTEL_ADMIN_PERMS),
+    "HOTEL_USER": list(_HOTEL_USER_PERMS),
+    # Legacy lowercase aliases kept for backward compatibility
     "super_admin": list(ALL_PERMISSIONS),
-    "hotel_admin": [
-        "update_rates",
-        "update_rooms",
-        "bulk_update",
-        "live_bookings",
-        "create_reservation",
-        "settings",
-    ],
-    "hotel_owner": [
-        "update_rates",
-        "update_rooms",
-        "bulk_update",
-        "live_bookings",
-        "create_reservation",
-        "settings",
-    ],
-    "staff": [
-        "update_rooms",
-        "live_bookings",
-        "create_reservation",
-    ],
+    "hotel_admin": list(_HOTEL_ADMIN_PERMS),
+    "hotel_owner": list(_HOTEL_ADMIN_PERMS),
+    "staff": list(_HOTEL_USER_PERMS),
 }
 
 _ph = PasswordHasher()
@@ -106,15 +141,16 @@ def hash_reset_token(raw_token: str) -> str:
 
 
 def get_effective_permissions(user: User) -> list[str]:
-    """Compute effective permission list for a user based on role and assigned overrides."""
-    if user.role == "super_admin":
+    """Compute effective permission list for a user based on canonical role and overrides."""
+    role_norm = normalize_role(user.role)
+    if role_norm == "SUPER_ADMIN":
         return list(ALL_PERMISSIONS)
-    if user.role in ("hotel_admin", "hotel_owner"):
-        return list(ROLE_DEFAULT_PERMISSIONS[user.role])
+    if role_norm in ("HOTEL_ADMIN_USER", "HOTEL_OWNER"):
+        return list(ROLE_DEFAULT_PERMISSIONS[role_norm])
     if isinstance(user.permissions_json, list):
-        allowed = set(ROLE_DEFAULT_PERMISSIONS["hotel_admin"])
+        allowed = set(ROLE_DEFAULT_PERMISSIONS["HOTEL_ADMIN_USER"])
         return [p for p in user.permissions_json if p in allowed]
-    return list(ROLE_DEFAULT_PERMISSIONS["staff"])
+    return list(ROLE_DEFAULT_PERMISSIONS["HOTEL_USER"])
 
 
 def _rate_key(request: Request, identifier: str) -> str:
@@ -180,13 +216,26 @@ def create_access_session(
     }
     token = jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
 
-    db.add(
-        AuthSession(
-            jti=jti,
-            user_id=user.id,
-            expires_at=exp_utc.replace(tzinfo=None),
+    caps = get_schema_capabilities(db)
+    if caps.has_session_scope:
+        db.add(
+            AuthSession(
+                jti=jti,
+                user_id=user.id,
+                session_scope="core",
+                expires_at=exp_utc.replace(tzinfo=None),
+            )
         )
-    )
+    else:
+        from sqlalchemy import text
+
+        db.execute(
+            text(
+                "INSERT INTO auth_sessions (jti, user_id, expires_at) "
+                "VALUES (:jti, :user_id, :expires_at)"
+            ),
+            {"jti": jti, "user_id": user.id, "expires_at": exp_utc.replace(tzinfo=None)},
+        )
     db.commit()
     return token, max_age
 
@@ -236,6 +285,11 @@ def decode_and_validate_session(token: str, db: Session) -> tuple[User, AuthSess
             detail="Session has expired or been logged out.",
         )
     session_row, user = row
+    if get_schema_capabilities(db).has_session_scope and session_row.session_scope != "core":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid session scope for this portal.",
+        )
     if (
         session_row.revoked_at is not None
         or session_row.expires_at <= now_naive
@@ -321,7 +375,7 @@ def get_active_hotel_access_property_id(
     session_row: AuthSession,
 ) -> int | None:
     """Decode and verify the signed HttpOnly hotel access cookie against the current AuthSession."""
-    if user.role != "super_admin":
+    if normalize_role(user.role) != "SUPER_ADMIN":
         return None
     raw_token = request.cookies.get(HOTEL_ACCESS_COOKIE_NAME)
     if not raw_token:
@@ -349,6 +403,143 @@ def get_active_hotel_access_property_id(
     return None
 
 
+def _prune_expired_onboard_nonces(now_ts: float) -> None:
+    expired = [k for k, (_uid, _jti, exp_ts) in _ONBOARD_ENTRY_NONCES.items() if exp_ts <= now_ts]
+    for k in expired:
+        _ONBOARD_ENTRY_NONCES.pop(k, None)
+
+
+def create_onboard_entry_token(user: User, session_row: AuthSession) -> tuple[str, int]:
+    """Issue a short-lived, single-use JWT bound to the authenticated HOTEL_OWNER session."""
+    now_utc = datetime.now(timezone.utc)
+    now_ts = now_utc.timestamp()
+    exp_ts = now_ts + ONBOARD_ENTRY_TTL_SECONDS
+    nonce = secrets.token_urlsafe(24)
+    with _ONBOARD_ENTRY_LOCK:
+        _prune_expired_onboard_nonces(now_ts)
+        _ONBOARD_ENTRY_NONCES[nonce] = (int(user.id), session_row.jti, exp_ts)
+    payload = {
+        "sub": str(user.id),
+        "jti": session_row.jti,
+        "nonce": nonce,
+        "purpose": "hotel_owner_add_property_entry",
+        "iat": int(now_ts),
+        "exp": int(exp_ts),
+    }
+    token = jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+    return token, ONBOARD_ENTRY_TTL_SECONDS
+
+
+def verify_onboard_entry_token(
+    request: Request,
+    user: User,
+    session_row: AuthSession,
+    consume: bool = False,
+) -> bool:
+    """Verify (and optionally consume) the signed HttpOnly Add Hotel entry token."""
+    if normalize_role(user.role) != "HOTEL_OWNER":
+        return False
+    raw_token = request.cookies.get(ONBOARD_ENTRY_COOKIE_NAME)
+    if not raw_token:
+        return False
+    try:
+        payload = jwt.decode(
+            raw_token,
+            settings.jwt_secret_key,
+            algorithms=[settings.jwt_algorithm],
+        )
+    except InvalidTokenError:
+        return False
+
+    if payload.get("purpose") != "hotel_owner_add_property_entry":
+        return False
+    if str(payload.get("sub", "")) != str(user.id):
+        return False
+    token_jti = str(payload.get("jti", ""))
+    if not token_jti or not secrets.compare_digest(token_jti, session_row.jti):
+        return False
+    nonce = str(payload.get("nonce", ""))
+    if not nonce:
+        return False
+
+    now_ts = datetime.now(timezone.utc).timestamp()
+    with _ONBOARD_ENTRY_LOCK:
+        _prune_expired_onboard_nonces(now_ts)
+        entry = _ONBOARD_ENTRY_NONCES.get(nonce)
+        if entry is None:
+            return False
+        stored_uid, stored_jti, exp_ts = entry
+        if exp_ts <= now_ts or stored_uid != int(user.id) or not secrets.compare_digest(stored_jti, session_row.jti):
+            _ONBOARD_ENTRY_NONCES.pop(nonce, None)
+            return False
+        if consume:
+            _ONBOARD_ENTRY_NONCES.pop(nonce, None)
+        return True
+
+
+def revoke_onboard_entry_token(
+    request: Request,
+    user: User,
+    session_row: AuthSession,
+) -> None:
+    """Consume/revoke any active Add Hotel entry token for the current session."""
+    verify_onboard_entry_token(request, user, session_row, consume=True)
+
+
+def get_property_approval_status(db: Session, prop: Property) -> str:
+    """Return normalized property approval status ('pending', 'approved', or 'rejected')."""
+    if get_schema_capabilities(db).has_property_approval_status:
+        row_val = db.scalar(
+            text("SELECT approval_status FROM properties WHERE property_id = :pid"),
+            {"pid": prop.id},
+        )
+        val = (row_val or "").strip().lower()
+        if val in ("pending", "approved", "rejected"):
+            return val
+    if bool(prop.is_active):
+        return "approved"
+    if (getattr(prop, "onboarding_status", "") or "").strip().lower() == "rejected":
+        return "rejected"
+    return "pending"
+
+
+def get_owner_properties(db: Session, user: User) -> list[Property]:
+    """Return all active Property records owned by a HOTEL_OWNER via hotel_ownerships and legacy links."""
+    caps = get_schema_capabilities(db)
+    prop_ids: list[int] = []
+    seen: set[int] = set()
+    if caps.has_hotel_ownerships:
+        ownerships = list(
+            db.scalars(
+                select(HotelOwnership)
+                .where(HotelOwnership.user_id == user.id, HotelOwnership.status == "active")
+                .order_by(HotelOwnership.is_primary.desc(), HotelOwnership.id.asc())
+            )
+        )
+        for row in ownerships:
+            pid = getattr(row, "property_id", None)
+            if isinstance(pid, int) and pid not in seen:
+                seen.add(pid)
+                prop_ids.append(pid)
+    if user.property_id is not None and user.property_id not in seen:
+        seen.add(user.property_id)
+        prop_ids.append(user.property_id)
+    legacy_owned = list(
+        db.scalars(select(Property.id).where(Property.owner_id == user.id).order_by(Property.id.asc()))
+    )
+    for pid in legacy_owned:
+        if isinstance(pid, int) and pid not in seen:
+            seen.add(pid)
+            prop_ids.append(pid)
+    if not prop_ids:
+        return []
+    if len(prop_ids) == 1:
+        single = db.scalar(select(Property).where(Property.id == prop_ids[0]))
+        return [single] if single is not None else []
+    props_by_id = {p.id: p for p in db.scalars(select(Property).where(Property.id.in_(prop_ids)))}
+    return [props_by_id[pid] for pid in prop_ids if pid in props_by_id]
+
+
 def resolve_hotel_context(
     db: Session,
     user: User,
@@ -356,8 +547,9 @@ def resolve_hotel_context(
     requested_property_id: int | None = None,
     active_property_id: int | None = None,
 ) -> Property:
-    """Resolve the single authorized Property for Hotel Admin or Super Admin Hotel Access Mode."""
-    if user.role == "super_admin":
+    """Resolve the single authorized Property for Hotel roles or Super Admin Hotel Access Mode."""
+    role_norm = normalize_role(user.role)
+    if role_norm == "SUPER_ADMIN":
         if active_property_id is None:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -376,30 +568,76 @@ def resolve_hotel_context(
             )
         return prop
 
-    prop = None
-    if user.property_id is not None:
+    if role_norm == "HOTEL_OWNER":
+        owned = get_owner_properties(db, user)
+        if not owned:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="No property is assigned to this account.",
+            )
+        if requested_property_id is not None:
+            matched = next((p for p in owned if p.id == requested_property_id), None)
+            if matched is None:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Access denied for requested property.",
+                )
+            approval = get_property_approval_status(db, matched)
+            if approval != "approved":
+                detail = (
+                    "This property is pending Super Admin approval and cannot open the operational dashboard yet."
+                    if approval == "pending"
+                    else "This property has been rejected and cannot open the operational dashboard."
+                )
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+            return matched
+        approved_owned = [p for p in owned if get_property_approval_status(db, p) == "approved"]
+        if not approved_owned:
+            first_status = get_property_approval_status(db, owned[0])
+            detail = (
+                "This property is pending Super Admin approval and cannot open the operational dashboard yet."
+                if first_status == "pending"
+                else "No approved property is available for operational access."
+            )
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+        return approved_owned[0]
+
+    if role_norm in ("HOTEL_ADMIN_USER", "HOTEL_USER"):
+        needs_assign = (
+            bool(getattr(user, "needs_property_assignment", False))
+            if get_schema_capabilities(db).has_option_a_user_cols
+            else False
+        )
+        if needs_assign or user.property_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This account requires a valid property assignment before accessing hotel resources.",
+            )
         prop = db.scalar(select(Property).where(Property.id == user.property_id))
-    if prop is None and user.role == "hotel_owner":
-        prop = db.scalar(select(Property).where(Property.owner_id == user.id))
-    if prop is None:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="No property is assigned to this account.",
-        )
-    if requested_property_id is not None and requested_property_id != prop.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access denied for requested property.",
-        )
-    return prop
+        if prop is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Assigned property is unavailable.",
+            )
+        if requested_property_id is not None and requested_property_id != prop.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied for requested property.",
+            )
+        return prop
+
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="You do not have permission to access hotel resources.",
+    )
 
 
 def require_roles(*roles: str) -> Callable[[User], User]:
     """Dependency enforcing that the authenticated user holds one of the given roles."""
-    allowed = set(roles)
+    allowed = {normalize_role(r) for r in roles}
 
     def _checker(user: User = Depends(get_current_user)) -> User:
-        if user.role not in allowed:
+        if normalize_role(user.role) not in allowed:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You do not have permission to perform this action.",

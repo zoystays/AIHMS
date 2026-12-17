@@ -124,7 +124,9 @@ def _seed_initial_admin_from_env(db: Session) -> None:
     """Optionally seed initial active Super Admin if configured via environment variables."""
     if not settings.initial_admin_email or not settings.initial_admin_password:
         return
-    existing_admin = db.scalar(select(User).where(User.role == "super_admin").limit(1))
+    existing_admin = db.scalar(
+        select(User).where(User.role.in_(("SUPER_ADMIN", "super_admin"))).limit(1)
+    )
     if existing_admin is not None:
         return
     email_clean = settings.initial_admin_email.strip().lower()
@@ -138,8 +140,8 @@ def _seed_initial_admin_from_env(db: Session) -> None:
             email=email_clean,
             phone_number="",
             password_hash=hash_password(settings.initial_admin_password),
-            role="super_admin",
-            permissions_json=ROLE_DEFAULT_PERMISSIONS["super_admin"],
+            role="SUPER_ADMIN",
+            permissions_json=ROLE_DEFAULT_PERMISSIONS["SUPER_ADMIN"],
             account_status="active",
         )
     )

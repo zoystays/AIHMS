@@ -13,6 +13,11 @@ export default function HotelStaffManagementPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [creatingRole, setCreatingRole] = useState(false);
+  const [deletingRoleId, setDeletingRoleId] = useState(null);
+  const [creatingStaff, setCreatingStaff] = useState(false);
+  const [updatingStaffId, setUpdatingStaffId] = useState(null);
+  const [togglingPermKey, setTogglingPermKey] = useState('');
 
   const [roleForm, setRoleForm] = useState({ name: '', description: '', permission_codes: [] });
   const [staffForm, setStaffForm] = useState({
@@ -79,8 +84,10 @@ export default function HotelStaffManagementPage() {
 
   const handleCreateRole = async (e) => {
     e.preventDefault();
+    if (creatingRole) return;
     setError('');
     setNotice('');
+    setCreatingRole(true);
     try {
       const res = await hotelOwnerApi.createStaffRole(roleForm);
       setRoles((prev) => [...prev, res.role]);
@@ -88,25 +95,33 @@ export default function HotelStaffManagementPage() {
       setNotice(`Hotel role "${res.role.name}" created.`);
     } catch (err) {
       setError(err?.message || 'Failed to create hotel role.');
+    } finally {
+      setCreatingRole(false);
     }
   };
 
   const handleDeleteRole = async (roleId) => {
+    if (deletingRoleId !== null) return;
     setError('');
     setNotice('');
+    setDeletingRoleId(roleId);
     try {
       await hotelOwnerApi.deleteStaffRole(roleId);
       setRoles((prev) => prev.filter((r) => r.id !== roleId));
       setNotice('Hotel role deleted.');
     } catch (err) {
       setError(err?.message || 'Failed to delete role.');
+    } finally {
+      setDeletingRoleId(null);
     }
   };
 
   const handleCreateStaff = async (e) => {
     e.preventDefault();
+    if (creatingStaff) return;
     setError('');
     setNotice('');
+    setCreatingStaff(true);
     try {
       const res = await hotelOwnerApi.createStaffMember({
         ...staffForm,
@@ -126,21 +141,34 @@ export default function HotelStaffManagementPage() {
       );
     } catch (err) {
       setError(err?.message || 'Failed to create hotel staff member.');
+    } finally {
+      setCreatingStaff(false);
     }
   };
 
   const handleStatusChange = async (member, nextStatus) => {
+    if (updatingStaffId !== null) return;
     setError('');
+    setNotice('');
+    setUpdatingStaffId(member.id);
     try {
       const res = await hotelOwnerApi.updateStaffMember(member.id, { account_status: nextStatus });
       setStaff((prev) => prev.map((row) => (row.id === member.id ? res.staff : row)));
+      setNotice(
+        `Staff member "${member.full_name}" is now ${res.staff?.account_status || nextStatus}.`
+      );
     } catch (err) {
       setError(err?.message || 'Failed to update staff status.');
+    } finally {
+      setUpdatingStaffId(null);
     }
   };
 
   const handleToggleOverride = async (member, permCode, mode) => {
+    const permKey = `${member.id}:${permCode}`;
+    if (togglingPermKey) return;
     setError('');
+    setNotice('');
     const grants = new Set(member.grants || []);
     const revokes = new Set(member.revokes || []);
     if (mode === 'grant') {
@@ -156,14 +184,18 @@ export default function HotelStaffManagementPage() {
         grants.delete(permCode);
       }
     }
+    setTogglingPermKey(permKey);
     try {
       const res = await hotelOwnerApi.updateStaffMember(member.id, {
         grants: Array.from(grants),
         revokes: Array.from(revokes),
       });
       setStaff((prev) => prev.map((row) => (row.id === member.id ? res.staff : row)));
+      setNotice(`Updated "${permCode}" permission for ${member.full_name}.`);
     } catch (err) {
       setError(err?.message || 'Failed to update staff permission override.');
+    } finally {
+      setTogglingPermKey('');
     }
   };
 
@@ -175,7 +207,7 @@ export default function HotelStaffManagementPage() {
         </h1>
         <p className="text-[12.5px] text-slate-500 mt-0.5">
           Create property-scoped roles and staff accounts. Staff Login URL:{' '}
-          <code>/hotel/staff/login</code>
+          <code>/hotel/login</code>
         </p>
       </div>
 
@@ -237,10 +269,11 @@ export default function HotelStaffManagementPage() {
           </div>
           <button
             type="submit"
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0E63C6] text-white text-xs font-semibold cursor-pointer"
+            disabled={creatingRole}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0E63C6] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
-            Save Hotel Role
+            {creatingRole ? 'Saving...' : 'Save Hotel Role'}
           </button>
 
           {roles.length > 0 && (
@@ -259,11 +292,12 @@ export default function HotelStaffManagementPage() {
                   </div>
                   <button
                     type="button"
+                    disabled={deletingRoleId === r.id}
                     onClick={() => handleDeleteRole(r.id)}
-                    className="text-red-500 hover:text-red-700 cursor-pointer"
+                    className="inline-flex items-center gap-1 text-red-500 hover:text-red-700 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer text-[11px] font-medium"
                     title="Delete role"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    {deletingRoleId === r.id ? 'Deleting...' : <Trash2 className="w-3.5 h-3.5" />}
                   </button>
                 </div>
               ))}
@@ -328,11 +362,11 @@ export default function HotelStaffManagementPage() {
           </div>
           <button
             type="submit"
-            disabled={roles.length === 0}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0E63C6] disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+            disabled={roles.length === 0 || creatingStaff}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0E63C6] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer"
           >
             <UserPlus className="w-3.5 h-3.5" />
-            Create Staff (Pending Activation)
+            {creatingStaff ? 'Creating...' : 'Create Staff (Pending Activation)'}
           </button>
         </form>
       </div>
@@ -373,20 +407,23 @@ export default function HotelStaffManagementPage() {
                         <div className="flex flex-wrap gap-1">
                           {permissions.map((perm) => {
                             const active = (m.effective_permissions || []).includes(perm.code);
+                            const permKey = `${m.id}:${perm.code}`;
+                            const isToggling = togglingPermKey === permKey;
                             return (
                               <button
                                 key={perm.code}
                                 type="button"
+                                disabled={Boolean(togglingPermKey)}
                                 onClick={() =>
                                   handleToggleOverride(m, perm.code, active ? 'revoke' : 'grant')
                                 }
-                                className={`px-2 py-0.5 rounded text-[10.5px] font-medium cursor-pointer ${
+                                className={`px-2 py-0.5 rounded text-[10.5px] font-medium disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
                                   active
                                     ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                                     : 'bg-slate-50 text-slate-400 border border-slate-200'
                                 }`}
                               >
-                                {perm.code}
+                                {isToggling ? 'Updating...' : perm.code}
                               </button>
                             );
                           })}
@@ -402,18 +439,20 @@ export default function HotelStaffManagementPage() {
                         {m.account_status !== 'active' ? (
                           <button
                             type="button"
+                            disabled={updatingStaffId === m.id}
                             onClick={() => handleStatusChange(m, 'active')}
-                            className="px-2.5 py-1 rounded bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
+                            className="px-2.5 py-1 rounded bg-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer"
                           >
-                            Activate
+                            {updatingStaffId === m.id ? 'Processing...' : 'Activate'}
                           </button>
                         ) : (
                           <button
                             type="button"
+                            disabled={updatingStaffId === m.id}
                             onClick={() => handleStatusChange(m, 'inactive')}
-                            className="px-2.5 py-1 rounded bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                            className="px-2.5 py-1 rounded bg-slate-200 disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 text-xs font-semibold cursor-pointer"
                           >
-                            Deactivate
+                            {updatingStaffId === m.id ? 'Processing...' : 'Deactivate'}
                           </button>
                         )}
                       </td>

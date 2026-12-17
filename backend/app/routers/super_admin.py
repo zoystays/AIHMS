@@ -11,9 +11,10 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel
 from sqlalchemy import case, func, select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
-from app.database import get_db
+from app.database import get_db, get_schema_capabilities
 from app.models import (
     AuthSession,
     Booking,
@@ -26,12 +27,16 @@ from app.models import (
     RoomType,
     User,
 )
+from app.schemas import HotelApprovalUpdateRequest
+from app.services.onboarding import extract_original_meal_plan
 from app.security import (
     HOTEL_ACCESS_COOKIE_NAME,
     cookie_security_params,
     create_hotel_access_token,
     get_active_hotel_access_property_id,
     get_current_session,
+    get_property_approval_status,
+    normalize_role,
     require_roles,
 )
 
@@ -342,16 +347,40 @@ def get_dashboard(
         core_user_stmt = core_user_stmt.where(User.property_id == property_id)
     core_users = int(db.scalar(core_user_stmt) or 0)
 
+    # Count only unmigrated legacy sub-users so migrated accounts in `users` are never double-counted
+    caps = get_schema_capabilities(db)
     platform_sub_users_count = 0
     if property_id is None:
         try:
-            platform_sub_users_count = int(db.scalar(select(func.count(PlatformSubUser.id))) or 0)
+            if caps.has_option_a_user_cols:
+                migrated_psu_ids = select(User.legacy_source_id).where(
+                    User.legacy_source_table == "platform_sub_users",
+                    User.legacy_source_id.is_not(None),
+                )
+                platform_sub_users_count = int(
+                    db.scalar(
+                        select(func.count(PlatformSubUser.id)).where(
+                            ~PlatformSubUser.id.in_(migrated_psu_ids)
+                        )
+                    )
+                    or 0
+                )
+            else:
+                platform_sub_users_count = int(
+                    db.scalar(select(func.count(PlatformSubUser.id))) or 0
+                )
         except SQLAlchemyError:
             platform_sub_users_count = 0
 
     hotel_sub_users_count = 0
     try:
         hs_stmt = select(func.count(HotelSubUser.id))
+        if caps.has_option_a_user_cols:
+            migrated_hsu_ids = select(User.legacy_source_id).where(
+                User.legacy_source_table == "hotel_sub_users",
+                User.legacy_source_id.is_not(None),
+            )
+            hs_stmt = hs_stmt.where(~HotelSubUser.id.in_(migrated_hsu_ids))
         if property_id is not None:
             hs_stmt = hs_stmt.where(HotelSubUser.property_id == property_id)
         hotel_sub_users_count = int(db.scalar(hs_stmt) or 0)
@@ -574,6 +603,7 @@ def list_hotels(
                 "slug": p.slug,
                 "category": getattr(p, "category", "") or "Hotel",
                 "onboarding_status": getattr(p, "onboarding_status", "") or "completed",
+                "approval_status": get_property_approval_status(db, p),
                 "city": p.city,
                 "user_initial": p.user_initial,
                 "is_active": bool(p.is_active),
@@ -645,7 +675,7 @@ def get_hotel_details(
                         "id": rp.id,
                         "code": rp.code or rp.rate_plan_code or f"RP-{rp.id}",
                         "label": rp.label or rp.name or rp.meal_plan or f"Plan #{rp.id}",
-                        "meal_plan": rp.meal_plan or "",
+                        "meal_plan": extract_original_meal_plan(rp),
                         "base_rate": rp.base_rate if rp.base_rate is not None else int(rt.rack_rate or 0),
                     }
                     for rp in sorted(rt.rate_plans, key=lambda p: (p.sort_order or 0, p.id))
@@ -661,6 +691,7 @@ def get_hotel_details(
         "slug": prop.slug,
         "category": getattr(prop, "category", "") or "Hotel",
         "onboarding_status": getattr(prop, "onboarding_status", "") or "completed",
+        "approval_status": get_property_approval_status(db, prop),
         "city": prop.city,
         "user_initial": prop.user_initial or (prop.name[0].upper() if prop.name else "H"),
         "is_active": bool(prop.is_active),
@@ -693,6 +724,31 @@ def update_hotel_status(
     prop.is_active = payload.is_active
     db.commit()
     return {"hotel_id": prop.id, "is_active": bool(prop.is_active)}
+
+
+@router.patch("/hotels/{property_id}/approval")
+def update_hotel_approval(
+    property_id: int,
+    payload: HotelApprovalUpdateRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Independently approve, reject, or mark pending a single property."""
+    prop = db.scalar(select(Property).where(Property.id == property_id))
+    if prop is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Property not found.")
+    prop.is_active = payload.approval_status == "approved"
+    prop.onboarding_status = "rejected" if payload.approval_status == "rejected" else "completed"
+    if get_schema_capabilities(db).has_property_approval_status:
+        db.execute(
+            text("UPDATE properties SET approval_status = :st WHERE property_id = :pid"),
+            {"st": payload.approval_status, "pid": prop.id},
+        )
+    db.commit()
+    return {
+        "hotel_id": prop.id,
+        "approval_status": get_property_approval_status(db, prop),
+        "is_active": bool(prop.is_active),
+    }
 
 
 @router.get("/rooms")
@@ -885,7 +941,7 @@ def enter_hotel_access_mode(
 ) -> dict[str, Any]:
     """Activate backend-validated Super Admin Hotel Access Mode via signed HttpOnly cookie."""
     user, session_row = session_ctx
-    if user.role != "super_admin":
+    if normalize_role(user.role) != "SUPER_ADMIN":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only Super Admin can enter Hotel Access Mode.",
@@ -937,7 +993,7 @@ def exit_hotel_access_mode(
 ) -> dict[str, Any]:
     """Exit Super Admin Hotel Access Mode by clearing the signed HttpOnly cookie."""
     user, session_row = session_ctx
-    if user.role != "super_admin":
+    if normalize_role(user.role) != "SUPER_ADMIN":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only Super Admin can exit Hotel Access Mode.",

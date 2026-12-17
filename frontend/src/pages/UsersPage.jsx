@@ -90,7 +90,7 @@ export default function UsersPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {['all', 'super_admin', 'hotel_admin', 'staff'].map((tab) => (
+          {['all', 'SUPER_ADMIN', 'ADMIN', 'HOTEL_OWNER', 'HOTEL_ADMIN_USER', 'HOTEL_USER'].map((tab) => (
             <button
               key={tab}
               type="button"
@@ -171,10 +171,12 @@ export default function UsersPage() {
                             <button
                               key={p.key}
                               type="button"
-                              disabled={u.role === 'super_admin'}
+                              disabled={u.role === 'SUPER_ADMIN' || u.role === 'super_admin'}
                               onClick={() => togglePermission(u, p.key)}
                               className={`px-2 py-0.5 rounded text-[11px] font-semibold border transition-colors ${
-                                u.role === 'super_admin' ? 'cursor-default' : 'cursor-pointer'
+                                u.role === 'SUPER_ADMIN' || u.role === 'super_admin'
+                                  ? 'cursor-default'
+                                  : 'cursor-pointer'
                               } ${
                                 active
                                   ? 'bg-[#EBF3FF] border-[#BFDBFE] text-[#1D63C6]'
@@ -194,7 +196,7 @@ export default function UsersPage() {
                       />
                     </td>
                     <td className="py-3.5 px-4 text-right">
-                      {u.role !== 'super_admin' && (
+                      {u.role !== 'SUPER_ADMIN' && u.role !== 'super_admin' && (
                         <button
                           type="button"
                           onClick={() => toggleStatus(u)}

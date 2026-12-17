@@ -26,6 +26,7 @@ from app.schemas import (
     LiveBookingOut,
     LiveBookingsListResponse,
 )
+from app.services.pricing import calculate_room_rate_with_extra_adults
 
 OCCUPANCY_TO_GUESTS = {
     "S": 1,
@@ -598,7 +599,10 @@ def _resolve_authorized_booking_property(
     requested_property_id: int | None = None,
 ) -> Property:
     """Resolve booking property from authenticated user context without defaulting to property 101."""
-    if user.role == "super_admin":
+    from app.security import get_owner_properties, get_property_approval_status, normalize_role
+
+    role_norm = normalize_role(user.role)
+    if role_norm == "SUPER_ADMIN":
         target_id = requested_property_id if requested_property_id is not None else user.property_id
         if target_id is None:
             raise HTTPException(
@@ -613,11 +617,43 @@ def _resolve_authorized_booking_property(
             )
         return prop
 
+    if role_norm == "HOTEL_OWNER":
+        owned = get_owner_properties(db, user)
+        if not owned:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="No property is assigned to this user account.",
+            )
+        if requested_property_id is not None:
+            matched = next((p for p in owned if p.id == requested_property_id), None)
+            if matched is None:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Access denied for requested property.",
+                )
+            approval = get_property_approval_status(db, matched)
+            if approval != "approved":
+                detail = (
+                    "This property is pending Super Admin approval and cannot open the operational dashboard yet."
+                    if approval == "pending"
+                    else "This property has been rejected and cannot open the operational dashboard."
+                )
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+            return matched
+        approved_owned = [p for p in owned if get_property_approval_status(db, p) == "approved"]
+        if not approved_owned:
+            first_status = get_property_approval_status(db, owned[0])
+            detail = (
+                "This property is pending Super Admin approval and cannot open the operational dashboard yet."
+                if first_status == "pending"
+                else "No approved property is available for operational access."
+            )
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+        return approved_owned[0]
+
     prop = None
-    if user.property_id is not None:
+    if not bool(getattr(user, "needs_property_assignment", False)) and user.property_id is not None:
         prop = db.scalar(select(Property).where(Property.id == user.property_id))
-    elif user.role == "hotel_owner":
-        prop = db.scalar(select(Property).where(Property.owner_id == user.id))
 
     if prop is None:
         raise HTTPException(
@@ -693,6 +729,17 @@ def create_live_booking(
     rate_map = {row.stay_date: row.rate for row in rate_rows}
 
     nightly_total = sum(rate_map.get(d, rate_plan.base_rate) for d in stay_dates)
+    total_adults = payload.num_adults if payload.num_adults is not None else payload.pax
+    max_guests_total = (getattr(room_type, "max_guests", 0) or 0) * payload.num_rooms
+    if max_guests_total > 0 and (total_adults + payload.num_children) > max_guests_total:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                f"Total guests ({total_adults + payload.num_children}) exceeds allowed "
+                f"capacity ({max_guests_total}) for {payload.num_rooms} room(s)."
+            ),
+        )
+
     if payload.total_rate is not None:
         amount_before_tax = Decimal(str(payload.total_rate)).quantize(Decimal("0.01"))
     elif payload.per_day_rate is not None:
@@ -700,7 +747,26 @@ def create_live_booking(
             Decimal("0.01")
         )
     else:
-        amount_before_tax = Decimal(nightly_total * payload.num_rooms).quantize(Decimal("0.01"))
+        base_amount = Decimal(nightly_total * payload.num_rooms).quantize(Decimal("0.01"))
+        extra_adult_rate = int(getattr(room_type, "extra_adult_rate", 0) or 0)
+        if payload.num_adults is not None and extra_adult_rate > 0:
+            included_per_room = int(getattr(room_type, "included_adults", 2) or 2)
+            if (rate_plan.code or "").lower().endswith("-d"):
+                included_per_room = max(included_per_room, 2)
+            per_room_adults = max(1, (total_adults + payload.num_rooms - 1) // payload.num_rooms)
+            per_night_with_extra = calculate_room_rate_with_extra_adults(
+                base_rate=Decimal("0.00"),
+                total_adults=per_room_adults,
+                included_adults=included_per_room,
+                extra_adult_rate=extra_adult_rate,
+                max_guests=0,
+                num_children=0,
+            )
+            amount_before_tax = (base_amount + (per_night_with_extra * nights * payload.num_rooms)).quantize(
+                Decimal("0.01")
+            )
+        else:
+            amount_before_tax = base_amount
 
     tax = Decimal("0.00")
     amount_after_tax = amount_before_tax + tax

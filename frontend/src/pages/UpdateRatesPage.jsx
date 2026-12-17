@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { IndianRupee, Calendar, CheckCircle2, AlertTriangle, Save } from 'lucide-react';
+import { IndianRupee, Calendar, CheckCircle2, Save } from 'lucide-react';
 import { adminApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { TableSkeleton } from '../components/common/Skeleton';
@@ -15,8 +15,8 @@ function todayIso() {
 
 export default function UpdateRatesPage() {
   const { searchQuery = '' } = useOutletContext() || {};
-  const { hotelAccess, user } = useAuth();
-  const activePropertyId = hotelAccess?.property_id ?? user?.property_id ?? null;
+  const { hotelAccess, selectedPropertyId, user } = useAuth();
+  const activePropertyId = hotelAccess?.property_id ?? selectedPropertyId ?? user?.property_id ?? null;
   const [startDate, setStartDate] = useState(todayIso);
   const [grid, setGrid] = useState(null);
   const [edits, setEdits] = useState({});
@@ -133,12 +133,11 @@ export default function UpdateRatesPage() {
 
     setPublishing(true);
     try {
-      const res = await adminApi.publishRates({
+      await adminApi.publishRates({
         updates,
       });
       setPublishResult({
-        message: res?.message || 'Rates published.',
-        aiosell: res?.aiosell_sync || null,
+        message: 'Published',
       });
       await loadRates(startDate);
     } catch (err) {
@@ -149,10 +148,6 @@ export default function UpdateRatesPage() {
   };
 
   const dates = grid?.dates || [];
-  const syncWarning =
-    publishResult?.aiosell &&
-    ((!publishResult.aiosell.pushed && !publishResult.aiosell.skipped) ||
-      (Array.isArray(publishResult.aiosell.warnings) && publishResult.aiosell.warnings.length > 0));
 
   return (
     <div className="space-y-5 max-w-[1440px] mx-auto">
@@ -209,18 +204,8 @@ export default function UpdateRatesPage() {
       )}
 
       {publishResult && (
-        <div
-          className={`rounded-lg border px-4 py-2.5 text-xs font-medium flex items-center gap-2 ${
-            syncWarning
-              ? 'bg-amber-50 border-amber-200 text-amber-800'
-              : 'bg-emerald-50 border-emerald-200 text-emerald-700'
-          }`}
-        >
-          {syncWarning ? (
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-          ) : (
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-          )}
+        <div className="rounded-lg border px-4 py-2.5 text-xs font-medium flex items-center gap-2 bg-emerald-50 border-emerald-200 text-emerald-700">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{publishResult.message}</span>
         </div>
       )}

@@ -3,28 +3,39 @@
 from datetime import date, timedelta
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import case, func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
-from app.database import get_db
+from app.database import get_db, get_schema_capabilities
 from app.models import (
     AuthSession,
     Booking,
     DailyInventory,
+    HotelOwnership,
     HotelSetting,
     Property,
     RatePlan,
     RoomType,
     User,
 )
+from app.schemas import OnboardPropertyRequest, OnboardPropertyResponse
 from app.security import (
+    ONBOARD_ENTRY_COOKIE_NAME,
+    cookie_security_params,
+    create_onboard_entry_token,
     get_active_hotel_access_property_id,
     get_current_session,
+    get_owner_properties,
+    get_property_approval_status,
+    normalize_role,
     resolve_hotel_context,
+    revoke_onboard_entry_token,
+    verify_onboard_entry_token,
 )
+from app.services.onboarding import complete_property_onboarding, extract_original_meal_plan
 
 router = APIRouter(prefix="/api/hotel-admin", tags=["Hotel Owner Admin"])
 
@@ -37,7 +48,8 @@ def _resolve_owner_property(
 ) -> tuple[User, Property]:
     """Resolve the authorized property for Hotel Owner/Admin or Super Admin Hotel Access Mode."""
     user, session_row = session_ctx
-    if user.role not in ("hotel_owner", "hotel_admin", "super_admin"):
+    role_norm = normalize_role(user.role)
+    if role_norm not in ("HOTEL_OWNER", "HOTEL_ADMIN_USER", "SUPER_ADMIN"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not have permission to access Hotel Admin resources.",
@@ -45,6 +57,184 @@ def _resolve_owner_property(
     active_prop_id = get_active_hotel_access_property_id(request, user, session_row)
     prop = resolve_hotel_context(db, user, session_row, property_id, active_property_id=active_prop_id)
     return user, prop
+
+
+@router.get("/owned-properties")
+def owner_list_properties(
+    request: Request,
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return properties accessible to the authenticated Hotel Owner, Hotel Admin, or Super Admin."""
+    user, session_row = session_ctx
+    role_norm = normalize_role(user.role)
+    if role_norm == "HOTEL_OWNER":
+        props = get_owner_properties(db, user)
+    elif role_norm in ("HOTEL_ADMIN_USER", "SUPER_ADMIN"):
+        active_prop_id = get_active_hotel_access_property_id(request, user, session_row)
+        props = [resolve_hotel_context(db, user, session_row, None, active_property_id=active_prop_id)]
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to access Hotel Admin resources.",
+        )
+    ownership_primary: dict[int, bool] = {}
+    if get_schema_capabilities(db).has_hotel_ownerships:
+        ownership_primary = {
+            o.property_id: bool(o.is_primary)
+            for o in db.scalars(
+                select(HotelOwnership).where(HotelOwnership.user_id == user.id, HotelOwnership.status == "active")
+            )
+        }
+    return {
+        "properties": [
+            {
+                "property_id": p.id,
+                "property_name": p.name,
+                "city": p.city or "",
+                "state": p.state or "",
+                "category": getattr(p, "category", "") or "Hotel",
+                "total_rooms": int(p.total_rooms or 0),
+                "slug": p.slug or "",
+                "is_primary": ownership_primary.get(p.id, idx == 0),
+                "approval_status": get_property_approval_status(db, p),
+                "is_active": bool(p.is_active),
+            }
+            for idx, p in enumerate(props)
+        ]
+    }
+
+
+@router.post("/properties/onboard-entry")
+def issue_owner_onboard_entry(
+    request: Request,
+    response: Response,
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+) -> dict[str, Any]:
+    """Issue a short-lived, single-use HttpOnly entry token when HOTEL_OWNER clicks Add Hotel."""
+    user, session_row = session_ctx
+    if normalize_role(user.role) != "HOTEL_OWNER":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only authenticated Hotel Owners can initiate additional-property onboarding.",
+        )
+    token, max_age = create_onboard_entry_token(user, session_row)
+    secure_cookie, samesite = cookie_security_params(request)
+    response.set_cookie(
+        key=ONBOARD_ENTRY_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        secure=secure_cookie,
+        samesite=samesite,
+        max_age=max_age,
+        path="/",
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return {"authorized": True, "expires_in": max_age}
+
+
+@router.get("/properties/onboard-entry/status")
+def check_owner_onboard_entry_status(
+    request: Request,
+    response: Response,
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+) -> dict[str, Any]:
+    """Check whether the current session holds a valid explicit Add Hotel entry authorization."""
+    user, session_row = session_ctx
+    response.headers["Cache-Control"] = "no-store"
+    if not verify_onboard_entry_token(request, user, session_row, consume=False):
+        return {"authorized": False}
+    return {
+        "authorized": True,
+        "owner": {
+            "full_name": user.full_name,
+            "email": user.email,
+            "phone_number": user.phone_number or "",
+        },
+    }
+
+
+@router.delete("/properties/onboard-entry")
+def clear_owner_onboard_entry(
+    request: Request,
+    response: Response,
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+) -> dict[str, bool]:
+    """Clear/revoke any temporary Add Hotel entry authorization on cancel or exit."""
+    user, session_row = session_ctx
+    revoke_onboard_entry_token(request, user, session_row)
+    secure_cookie, samesite = cookie_security_params(request)
+    response.delete_cookie(
+        key=ONBOARD_ENTRY_COOKIE_NAME,
+        path="/",
+        secure=secure_cookie,
+        samesite=samesite,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return {"cleared": True}
+
+
+@router.post(
+    "/properties/onboard",
+    response_model=OnboardPropertyResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def owner_onboard_additional_property(
+    payload: OnboardPropertyRequest,
+    request: Request,
+    response: Response,
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+    db: Session = Depends(get_db),
+) -> OnboardPropertyResponse:
+    """Register an additional property under the authenticated HOTEL_OWNER account."""
+    user, session_row = session_ctx
+    if normalize_role(user.role) != "HOTEL_OWNER":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only authenticated Hotel Owners can add properties to their account.",
+        )
+    if not verify_onboard_entry_token(request, user, session_row, consume=True):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Missing, expired, or already used Add Hotel authorization. Please click Add Hotel from My Hotels.",
+        )
+    secure_cookie, samesite = cookie_security_params(request)
+    response.delete_cookie(
+        key=ONBOARD_ENTRY_COOKIE_NAME,
+        path="/",
+        secure=secure_cookie,
+        samesite=samesite,
+    )
+    country = (payload.country_code or "IN").strip().upper()
+    if country != "IN":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Only India (IN) is supported for hotel onboarding.",
+        )
+    currency = (payload.currency or "INR").strip().upper()
+    if currency != "INR":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Only INR currency is supported for hotel onboarding.",
+        )
+    timezone_val = (payload.timezone or "Asia/Kolkata").strip()
+    if timezone_val != "Asia/Kolkata":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Only Asia/Kolkata timezone is supported for hotel onboarding.",
+        )
+    payload.country_code = "IN"
+    payload.currency = "INR"
+    payload.timezone = "Asia/Kolkata"
+    payload.owner = None
+    return complete_property_onboarding(
+        db=db,
+        payload=payload,
+        creator_user_id=user.id,
+        target_property=None,
+        auto_commit=True,
+        existing_owner=user,
+    )
 
 
 class OwnerProfileUpdateRequest(BaseModel):
@@ -438,7 +628,7 @@ def owner_rates(
                     "room_code": rt.code or rt.room_type_code or f"RT-{rt.id}",
                     "code": rp.code or rp.rate_plan_code or f"RP-{rp.id}",
                     "label": rp.label or rp.name or rp.meal_plan or f"Plan #{rp.id}",
-                    "meal_plan": rp.meal_plan or "",
+                    "meal_plan": extract_original_meal_plan(rp),
                     "base_rate": rp.base_rate if rp.base_rate is not None else int(rt.rack_rate or 0),
                 }
             )

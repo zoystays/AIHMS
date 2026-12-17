@@ -20,6 +20,7 @@ export default function HotelsPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [loading, setLoading] = useState(true);
   const [enteringHotelId, setEnteringHotelId] = useState(null);
+  const [updatingApprovalId, setUpdatingApprovalId] = useState(null);
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState(
     location.state?.successMessage || ''
@@ -68,6 +69,30 @@ export default function HotelsPage() {
       );
     } catch (err) {
       setError(err?.message || 'Failed to update property status.');
+    }
+  };
+
+  const handleApprovalChange = async (hotel, nextStatus) => {
+    setError('');
+    setUpdatingApprovalId(hotel.hotel_id);
+    try {
+      const updated = await adminApi.updateHotelApproval(hotel.hotel_id, nextStatus);
+      setHotels((prev) =>
+        prev.map((h) =>
+          h.hotel_id === hotel.hotel_id
+            ? {
+                ...h,
+                approval_status: updated?.approval_status || nextStatus,
+                is_active: Boolean(updated?.is_active),
+              }
+            : h
+        )
+      );
+      setSuccessMessage(`Property "${hotel.name}" marked as ${nextStatus}.`);
+    } catch (err) {
+      setError(err?.message || 'Failed to update approval status.');
+    } finally {
+      setUpdatingApprovalId(null);
     }
   };
 
@@ -135,7 +160,6 @@ export default function HotelsPage() {
             <thead>
               <tr className="border-b border-slate-200 bg-[#F8FAFC] text-[11.5px] font-semibold text-slate-500 uppercase tracking-wider">
                 <th className="py-3 px-4">Property</th>
-                <th className="py-3 px-4">External ID</th>
                 <th className="py-3 px-4">Location</th>
                 <th className="py-3 px-4">Room Categories</th>
                 <th className="py-3 px-4">Total Units</th>
@@ -147,13 +171,13 @@ export default function HotelsPage() {
             <tbody className="divide-y divide-slate-100 text-[13px]">
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="p-0">
-                    <TableSkeleton rows={6} cols={8} />
+                  <td colSpan={7} className="p-0">
+                    <TableSkeleton rows={6} cols={7} />
                   </td>
                 </tr>
               ) : hotels.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-10 text-center text-sm text-slate-500">
+                  <td colSpan={7} className="py-10 text-center text-sm text-slate-500">
                     <Building2 className="w-6 h-6 mx-auto text-slate-300 mb-2" />
                     No properties match your filter.
                   </td>
@@ -187,9 +211,6 @@ export default function HotelsPage() {
                           </div>
                         </div>
                       </td>
-                      <td className="py-3.5 px-4 font-mono text-xs text-slate-600">
-                        {hotel.external_hotel_id || '—'}
-                      </td>
                       <td className="py-3.5 px-4 text-slate-600">
                         <span className="inline-flex items-center gap-1.5">
                           <MapPin className="w-3.5 h-3.5 text-slate-400" />
@@ -211,20 +232,54 @@ export default function HotelsPage() {
                         {hotel.settings?.timezone || 'Asia/Kolkata'}
                       </td>
                       <td className="py-3.5 px-4">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleActive(hotel);
-                          }}
-                          className="cursor-pointer"
-                          title="Click to toggle active status"
-                        >
-                          <StatusBadge
-                            label={hotel.is_active ? 'Active' : 'Inactive'}
-                            variant={hotel.is_active ? 'green' : 'gray'}
-                          />
-                        </button>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleActive(hotel);
+                            }}
+                            className="cursor-pointer"
+                            title="Click to toggle active status"
+                          >
+                            <StatusBadge
+                              label={hotel.is_active ? 'Active' : 'Inactive'}
+                              variant={hotel.is_active ? 'green' : 'gray'}
+                            />
+                          </button>
+                          {hotel.approval_status && hotel.approval_status !== 'approved' && (
+                            <StatusBadge
+                              label={hotel.approval_status === 'rejected' ? 'Rejected' : 'Pending'}
+                              variant={hotel.approval_status === 'rejected' ? 'red' : 'amber'}
+                            />
+                          )}
+                          {hotel.approval_status !== 'approved' && (
+                            <button
+                              type="button"
+                              disabled={updatingApprovalId === hotel.hotel_id}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleApprovalChange(hotel, 'approved');
+                              }}
+                              className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              Approve
+                            </button>
+                          )}
+                          {hotel.approval_status !== 'rejected' && (
+                            <button
+                              type="button"
+                              disabled={updatingApprovalId === hotel.hotel_id}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleApprovalChange(hotel, 'rejected');
+                              }}
+                              className="px-2 py-0.5 rounded bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              Reject
+                            </button>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3.5 px-4">
                         <button

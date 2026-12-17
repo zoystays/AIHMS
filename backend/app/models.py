@@ -16,6 +16,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.mysql import BIGINT
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -68,6 +69,9 @@ class RoomType(Base):
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     total_rooms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     total_inventory: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_guests: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
+    included_adults: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
+    extra_adult_rate: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     rack_rate: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
     sort_order: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)
 
@@ -113,6 +117,7 @@ class RatePlan(Base):
     label: Mapped[str | None] = mapped_column(String(120), nullable=True)
     name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     meal_plan: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    meal_inclusions: Mapped[str | None] = mapped_column(Text, nullable=True)
     base_rate: Mapped[int | None] = mapped_column(Integer, nullable=True)
     is_bold: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     sort_order: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)
@@ -374,22 +379,56 @@ class UserAccount(Base):
 
 
 class User(Base):
-    """Authenticated AIHMS user account with RBAC role, status, and Argon2 hash."""
+    """Authenticated AIHMS central user account with RBAC role, status, and Argon2 hash."""
 
     __tablename__ = "users"
+    __table_args__ = (
+        UniqueConstraint("legacy_source_table", "legacy_source_id", name="uq_users_legacy_source"),
+        Index("idx_users_role_status", "role", "account_status"),
+    )
 
-    id: Mapped[int] = mapped_column("user_id", Integer, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(
+        "user_id",
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        primary_key=True,
+        autoincrement=True,
+    )
     property_id: Mapped[int | None] = mapped_column(
-        ForeignKey("properties.property_id", ondelete="SET NULL"), nullable=True
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        ForeignKey("properties.property_id", ondelete="SET NULL"),
+        nullable=True,
     )
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
     username: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
     email: Mapped[str] = mapped_column(String(160), nullable=False, unique=True)
     phone_number: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    phone: Mapped[str] = mapped_column(String(20), nullable=False, default="", deferred=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
-    role: Mapped[str] = mapped_column(String(30), nullable=False, default="staff")
+    role: Mapped[str] = mapped_column(String(30), nullable=False, default="HOTEL_USER")
+    legacy_role: Mapped[str | None] = mapped_column(String(30), nullable=True, deferred=True)
     permissions_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
     account_status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending")
+    must_change_password: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    needs_property_assignment: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("0"), deferred=True
+    )
+    platform_role_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("platform_roles.id", ondelete="RESTRICT"), nullable=True, index=True, deferred=True
+    )
+    hotel_role_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("hotel_roles.id", ondelete="RESTRICT"), nullable=True, index=True, deferred=True
+    )
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        ForeignKey("users.user_id", ondelete="RESTRICT"),
+        nullable=True,
+        deferred=True,
+    )
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, deferred=True)
+    legacy_source_table: Mapped[str | None] = mapped_column(String(32), nullable=True, deferred=True)
+    legacy_source_id: Mapped[int | None] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"), nullable=True, deferred=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now()
     )
@@ -404,15 +443,94 @@ class AuthSession(Base):
     __tablename__ = "auth_sessions"
     __table_args__ = (
         Index("idx_auth_sessions_user_revoked", "user_id", "revoked_at"),
+        Index("idx_auth_sessions_scope", "session_scope", "revoked_at"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     jti: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     user_id: Mapped[int] = mapped_column(
-        ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        ForeignKey("users.user_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    session_scope: Mapped[str] = mapped_column(
+        String(30), nullable=False, server_default=text("'core'"), deferred=True
+    )
+    property_id: Mapped[int | None] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        ForeignKey("properties.property_id", ondelete="RESTRICT"),
+        nullable=True,
+        deferred=True,
     )
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, server_default=func.now()
+    )
+
+
+class HotelOwnership(Base):
+    """Authoritative multi-hotel ownership mapping between HOTEL_OWNER users and properties."""
+
+    __tablename__ = "hotel_ownerships"
+    __table_args__ = (
+        UniqueConstraint("user_id", "property_id", name="uq_hotel_ownerships_user_prop"),
+        Index("idx_hotel_ownerships_prop", "property_id"),
+        Index("idx_hotel_ownerships_user_status", "user_id", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        primary_key=True,
+        autoincrement=True,
+    )
+    user_id: Mapped[int] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        ForeignKey("users.user_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    property_id: Mapped[int] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        ForeignKey("properties.property_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    is_primary: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        ForeignKey("users.user_id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class UserPermissionOverride(Base):
+    """Per-user permission grant/revoke override for central ADMIN and HOTEL_USER accounts."""
+
+    __tablename__ = "user_permission_overrides"
+    __table_args__ = (
+        UniqueConstraint("user_id", "system_scope", "permission_code", name="uq_user_perm_override"),
+        Index("idx_user_perm_override_user", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        primary_key=True,
+        autoincrement=True,
+    )
+    user_id: Mapped[int] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        ForeignKey("users.user_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    system_scope: Mapped[str] = mapped_column(String(20), nullable=False)  # 'platform' | 'hotel'
+    permission_code: Mapped[str] = mapped_column(String(80), nullable=False)
+    effect: Mapped[str] = mapped_column(String(10), nullable=False)  # 'grant' | 'revoke'
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now()
     )

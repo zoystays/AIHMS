@@ -2,7 +2,7 @@ import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 
 export default function HotelProtectedRoute() {
-  const { canAccessHotelPortal, isAuthenticated, isSuperAdminHotelMode, authLoading } = useAuth();
+  const { user, canAccessHotelPortal, isAuthenticated, isSuperAdminHotelMode, authLoading } = useAuth();
   const location = useLocation();
 
   if (authLoading) {

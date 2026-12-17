@@ -1,7 +1,7 @@
 """Pydantic schemas for request validation and API responses."""
 
 from datetime import date, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 NonEmptyStr50 = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
@@ -326,6 +326,8 @@ class CreateBookingRequest(BaseModel):
     checkout_date: date
     num_rooms: int = Field(default=1, ge=1, le=50)
     pax: int = Field(default=1, ge=1, le=20)
+    num_adults: int | None = Field(default=None, ge=1, le=20)
+    num_children: int = Field(default=0, ge=0, le=20)
     booked_by: str | None = Field(default=None, max_length=100)
     channel: str = Field(default="Direct", min_length=1, max_length=60)
     payment_mode: Literal["Postpaid", "Prepaid"] = "Postpaid"
@@ -483,14 +485,24 @@ class SettingsMessageResponse(BaseModel):
     hotel: HotelSettingsOut | None = None
 
 
+class OnboardRatePlanIn(BaseModel):
+    """Rate plan selection submitted per room category during onboarding."""
+
+    rate_type_code: NonEmptyStr50
+    rate: int = Field(default=0, ge=0, le=10_000_000)
+    meal_inclusions: str = Field(default="", max_length=500)
+
+
 class OnboardRoomIn(BaseModel):
     """Room row submitted inside Onboard New Property."""
 
     name: NonEmptyStr100
     num_rooms: int = Field(..., ge=1, le=500)
     max_guests: int = Field(..., ge=1, le=20)
+    included_adults: int | None = Field(default=None, ge=1, le=20)
     rate_type: str = Field(default="Rooms Only (EP)", max_length=60)
-    rate: int = Field(..., ge=0, le=10_000_000)
+    rate: int = Field(default=0, ge=0, le=10_000_000)
+    rate_plans: list[OnboardRatePlanIn] = Field(default_factory=list, max_length=8)
     extra_adult_rate: int = Field(default=0, ge=0, le=10_000_000)
     room_numbers: str = Field(default="", max_length=255)
 
@@ -566,6 +578,24 @@ class BookingMutationResponse(BaseModel):
     booking: LiveBookingOut
 
 
+class OwnedPropertySummary(BaseModel):
+    """Minimal property summary for multi-hotel HOTEL_OWNER accounts."""
+
+    property_id: int
+    property_name: str
+    city: str = ""
+    slug: str = ""
+    is_primary: bool = False
+    approval_status: Literal["pending", "approved", "rejected"] = "approved"
+    is_active: bool = True
+
+
+class HotelApprovalUpdateRequest(BaseModel):
+    """Super Admin independent approval/rejection payload for a property."""
+
+    approval_status: Literal["pending", "approved", "rejected"]
+
+
 class AuthUserOut(BaseModel):
     """Authenticated user representation returned to the frontend (never includes password_hash)."""
 
@@ -575,9 +605,22 @@ class AuthUserOut(BaseModel):
     username: str
     email: str
     phone_number: str
-    role: Literal["super_admin", "hotel_admin", "hotel_owner", "staff"]
+    role: Literal[
+        "SUPER_ADMIN",
+        "ADMIN",
+        "HOTEL_OWNER",
+        "HOTEL_ADMIN_USER",
+        "HOTEL_USER",
+        "super_admin",
+        "hotel_admin",
+        "hotel_owner",
+        "staff",
+    ]
     permissions: list[str]
     account_status: Literal["active", "pending", "suspended"]
+    must_change_password: bool = False
+    needs_property_assignment: bool = False
+    owned_properties: list[OwnedPropertySummary] = []
     created_at: datetime
 
 
@@ -622,6 +665,30 @@ class AuthSessionResponse(BaseModel):
     hotel_access: HotelAccessContextOut | None = None
 
 
+class UnifiedLoginResponse(BaseModel):
+    """Unified login response carrying backend-identified account type and redirect target."""
+
+    message: str
+    account_type: Literal[
+        "SUPER_ADMIN",
+        "ADMIN",
+        "HOTEL_OWNER",
+        "HOTEL_ADMIN_USER",
+        "HOTEL_USER",
+        "super_admin",
+        "hotel_owner",
+        "hotel_admin",
+        "staff",
+        "platform_sub_user",
+        "hotel_sub_user",
+    ]
+    redirect_to: str
+    user: AuthUserOut | None = None
+    hotel_access: HotelAccessContextOut | None = None
+    platform_user: dict[str, Any] | None = None
+    hotel_staff_user: dict[str, Any] | None = None
+
+
 class AuthMessageResponse(BaseModel):
     """Generic authentication action message."""
 
@@ -650,6 +717,15 @@ class AuthChangePasswordRequest(BaseModel):
     confirm_new_password: str = Field(..., min_length=8, max_length=128)
 
 
+class HotelOwnerResetPasswordRequest(BaseModel):
+    """Hotel Owner password change payload from the login Reset Password flow."""
+
+    identifier: NonEmptyStr120
+    current_password: str = Field(..., min_length=1, max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)
+    confirm_new_password: str = Field(..., min_length=8, max_length=128)
+
+
 class AdminCreateUserRequest(BaseModel):
     """Super Admin user creation payload."""
 
@@ -657,7 +733,17 @@ class AdminCreateUserRequest(BaseModel):
     email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=160)]
     phone_number: Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=40)]
     password: str = Field(..., min_length=8, max_length=128)
-    role: Literal["super_admin", "hotel_admin", "hotel_owner", "staff"] = "staff"
+    role: Literal[
+        "SUPER_ADMIN",
+        "ADMIN",
+        "HOTEL_OWNER",
+        "HOTEL_ADMIN_USER",
+        "HOTEL_USER",
+        "super_admin",
+        "hotel_admin",
+        "hotel_owner",
+        "staff",
+    ] = "HOTEL_USER"
     property_id: int | None = Field(default=None, ge=1)
     permissions: list[str] | None = None
     account_status: Literal["active", "pending", "suspended"] = "active"
@@ -666,7 +752,21 @@ class AdminCreateUserRequest(BaseModel):
 class AdminUpdateUserRequest(BaseModel):
     """Super Admin user approval / role / permissions update payload."""
 
-    role: Literal["super_admin", "hotel_admin", "hotel_owner", "staff"] | None = None
+    role: (
+        Literal[
+            "SUPER_ADMIN",
+            "ADMIN",
+            "HOTEL_OWNER",
+            "HOTEL_ADMIN_USER",
+            "HOTEL_USER",
+            "super_admin",
+            "hotel_admin",
+            "hotel_owner",
+            "staff",
+        ]
+        | None
+    ) = None
+    property_id: int | None = Field(default=None, ge=1)
     account_status: Literal["active", "pending", "suspended"] | None = None
     permissions: list[str] | None = None
 

@@ -32,8 +32,12 @@ export default function LoginPage() {
 
     setLoading(true);
     try {
-      await login(email.trim(), password, rememberMe);
-      navigate(from, { replace: true });
+      const res = await login(email.trim(), password, rememberMe);
+      if (res?.account_type === 'platform_sub_user') {
+        navigate(res.redirect_to || '/platform/dashboard', { replace: true });
+      } else {
+        navigate(from, { replace: true });
+      }
     } catch (err) {
       setError(
         err?.message || 'Authentication failed. Please verify your Super Admin credentials.'

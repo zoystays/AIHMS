@@ -8,6 +8,50 @@ export function setUnauthorizedHandler(fn) {
   unauthorizedHandler = fn;
 }
 
+const OWNER_PROP_STORAGE_KEY = 'aihms_owner_property_id';
+let activeOwnerPropertyId = null;
+
+export function getActiveOwnerPropertyId() {
+  if (activeOwnerPropertyId) return activeOwnerPropertyId;
+  try {
+    const raw = window.sessionStorage?.getItem(OWNER_PROP_STORAGE_KEY);
+    const parsed = raw ? Number(raw) : 0;
+    if (Number.isInteger(parsed) && parsed > 0) {
+      activeOwnerPropertyId = parsed;
+      return parsed;
+    }
+  } catch {
+    // ignore storage access issues
+  }
+  return null;
+}
+
+export function setActiveOwnerPropertyId(propertyId) {
+  const parsed = Number(propertyId);
+  if (Number.isInteger(parsed) && parsed > 0) {
+    activeOwnerPropertyId = parsed;
+    try {
+      window.sessionStorage?.setItem(OWNER_PROP_STORAGE_KEY, String(parsed));
+    } catch {
+      // ignore storage access issues
+    }
+  } else {
+    activeOwnerPropertyId = null;
+    try {
+      window.sessionStorage?.removeItem(OWNER_PROP_STORAGE_KEY);
+    } catch {
+      // ignore storage access issues
+    }
+  }
+}
+
+function withOwnerProperty(path) {
+  const propId = getActiveOwnerPropertyId();
+  if (!propId || path.includes('property_id=')) return path;
+  const sep = path.includes('?') ? '&' : '?';
+  return `${path}${sep}property_id=${encodeURIComponent(propId)}`;
+}
+
 const SKIP_UNAUTH_PATHS = new Set([
   '/auth/login',
   '/auth/hotel-owner/login',
@@ -214,6 +258,16 @@ export const adminApi = {
     return res;
   },
 
+  async updateHotelApproval(propertyId, approvalStatus) {
+    const res = await request(`/super-admin/hotels/${propertyId}/approval`, {
+      method: 'PATCH',
+      body: JSON.stringify({ approval_status: approvalStatus }),
+    });
+    invalidateApiCache('/super-admin/hotels');
+    invalidateApiCache('/super-admin/dashboard');
+    return res;
+  },
+
   async getRoomTypes({ search = '', propertyId = '', page = 1, pageSize = 20 } = {}) {
     const params = new URLSearchParams({
       search,
@@ -226,14 +280,16 @@ export const adminApi = {
 
   async getRoomsInventory({ propertyId, startDate, days = 7 } = {}) {
     const params = new URLSearchParams({ days: String(days) });
-    if (propertyId) params.set('property_id', String(propertyId));
+    const resolvedPropId = propertyId || getActiveOwnerPropertyId();
+    if (resolvedPropId) params.set('property_id', String(resolvedPropId));
     if (startDate) params.set('start_date', startDate);
     return request(`/rooms/inventory?${params.toString()}`);
   },
 
   async saveRoomsInventory({ propertyId, updates }) {
     const body = { updates };
-    if (propertyId) body.property_id = Number(propertyId);
+    const resolvedPropId = propertyId || getActiveOwnerPropertyId();
+    if (resolvedPropId) body.property_id = Number(resolvedPropId);
     const res = await request('/rooms/inventory', {
       method: 'PUT',
       body: JSON.stringify(body),
@@ -245,14 +301,16 @@ export const adminApi = {
 
   async getRatesGrid({ propertyId, startDate, days = 7 } = {}) {
     const params = new URLSearchParams({ days: String(days) });
-    if (propertyId) params.set('property_id', String(propertyId));
+    const resolvedPropId = propertyId || getActiveOwnerPropertyId();
+    if (resolvedPropId) params.set('property_id', String(resolvedPropId));
     if (startDate) params.set('start_date', startDate);
     return request(`/rates?${params.toString()}`);
   },
 
   async publishRates({ propertyId, updates }) {
     const body = { updates };
-    if (propertyId) body.property_id = Number(propertyId);
+    const resolvedPropId = propertyId || getActiveOwnerPropertyId();
+    if (resolvedPropId) body.property_id = Number(resolvedPropId);
     const res = await request('/rates/publish', {
       method: 'PUT',
       body: JSON.stringify(body),
@@ -403,50 +461,96 @@ export const hotelOwnerApi = {
     return request('/auth/hotel-owner/me');
   },
 
+  async resetPasswordWithOld({ identifier, currentPassword, newPassword, confirmNewPassword }) {
+    return request('/auth/hotel-owner/change-password', {
+      method: 'POST',
+      body: JSON.stringify({
+        identifier,
+        current_password: currentPassword,
+        new_password: newPassword,
+        confirm_new_password: confirmNewPassword,
+      }),
+    });
+  },
+
+  async getOwnedProperties() {
+    return request('/hotel-admin/owned-properties');
+  },
+
+  async authorizeAddHotelEntry() {
+    return request('/hotel-admin/properties/onboard-entry', {
+      method: 'POST',
+    });
+  },
+
+  async getAddHotelEntryStatus() {
+    return request('/hotel-admin/properties/onboard-entry/status', {
+      noCache: true,
+    });
+  },
+
+  async clearAddHotelEntry() {
+    return request('/hotel-admin/properties/onboard-entry', {
+      method: 'DELETE',
+    });
+  },
+
+  async onboardAdditionalProperty(payload) {
+    const res = await request('/hotel-admin/properties/onboard', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    invalidateApiCache('/hotel-admin/owned-properties');
+    return res;
+  },
+
   async getDashboard() {
-    return request('/hotel-admin/dashboard');
+    return request(withOwnerProperty('/hotel-admin/dashboard'));
   },
 
   async getProperty() {
-    return request('/hotel-admin/property');
+    return request(withOwnerProperty('/hotel-admin/property'));
   },
 
   async getRooms() {
-    return request('/hotel-admin/rooms');
+    return request(withOwnerProperty('/hotel-admin/rooms'));
   },
 
   async getRates() {
-    return request('/hotel-admin/rates');
+    return request(withOwnerProperty('/hotel-admin/rates'));
   },
 
   async getBookings({ search = '', status = 'all' } = {}) {
     const params = new URLSearchParams({ search, status_filter: status });
-    return request(`/hotel-admin/bookings?${params.toString()}`);
+    return request(withOwnerProperty(`/hotel-admin/bookings?${params.toString()}`));
   },
 
   async updateBookingStatus(bookingId, state) {
-    const res = await request(`/hotel-admin/bookings/${encodeURIComponent(bookingId)}/status`, {
-      method: 'PATCH',
-      body: JSON.stringify({ state }),
-    });
+    const res = await request(
+      withOwnerProperty(`/hotel-admin/bookings/${encodeURIComponent(bookingId)}/status`),
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ state }),
+      }
+    );
     invalidateApiCache('/hotel-admin/');
     return res;
   },
 
   async getGuests() {
-    return request('/hotel-admin/guests');
+    return request(withOwnerProperty('/hotel-admin/guests'));
   },
 
   async getReports() {
-    return request('/hotel-admin/reports');
+    return request(withOwnerProperty('/hotel-admin/reports'));
   },
 
   async getProfile() {
-    return request('/hotel-admin/profile');
+    return request(withOwnerProperty('/hotel-admin/profile'));
   },
 
   async updateProfile(payload) {
-    const res = await request('/hotel-admin/profile', {
+    const res = await request(withOwnerProperty('/hotel-admin/profile'), {
       method: 'PUT',
       body: JSON.stringify(payload),
     });
