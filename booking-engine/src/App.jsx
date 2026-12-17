@@ -1,15 +1,16 @@
 import React, { useState, useMemo, useEffect, useCallback } from "react";
+import { Building2, Calendar, Users, BedDouble, ArrowRight } from "lucide-react";
 import Header from "./components/Header";
 import HeroGallery from "./components/HeroGallery";
 import SearchBar from "./components/SearchBar";
 import RoomCard from "./components/RoomCard";
-import AddonsSection from "./components/AddonsSection";
 import BookingSummary from "./components/BookingSummary";
 import GuestAndPayment from "./components/GuestAndPayment";
 import ConfirmationScreen from "./components/ConfirmationScreen";
 import { HOTEL_INFO, PROMO_CODES } from "./data/hotelData";
 import {
   fetchHotelBySlug,
+  fetchPublicHotels,
   searchAvailability,
   createPublicBooking,
   fetchBookingConfirmation,
@@ -27,9 +28,30 @@ function getSlugFromUrl() {
   return path || null;
 }
 
+function getDefaultCheckIn() {
+  const d = new Date();
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function getDefaultCheckOut() {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 export default function App() {
   const [urlSlug, setUrlSlug] = useState(() => getSlugFromUrl());
   const [hotelNotFound, setHotelNotFound] = useState(false);
+  const [showHotelDirectory, setShowHotelDirectory] = useState(false);
+  const [browseHotels, setBrowseHotels] = useState([]);
+  const [loadingBrowseHotels, setLoadingBrowseHotels] = useState(false);
+  const [browseHotelsError, setBrowseHotelsError] = useState("");
 
   useEffect(() => {
     const onPopState = () => setUrlSlug(getSlugFromUrl());
@@ -45,8 +67,8 @@ export default function App() {
   const [apiError, setApiError] = useState("");
 
   const [availableRooms, setAvailableRooms] = useState([]);
-  const [checkIn, setCheckIn] = useState("2026-12-15");
-  const [checkOut, setCheckOut] = useState("2026-12-16");
+  const [checkIn, setCheckIn] = useState(getDefaultCheckIn);
+  const [checkOut, setCheckOut] = useState(getDefaultCheckOut);
   const [guests, setGuests] = useState({ adults: 2, children: 0, rooms: 1 });
   const [selectedRooms, setSelectedRooms] = useState({});
   const [selectedAddons, setSelectedAddons] = useState({});
@@ -104,6 +126,21 @@ export default function App() {
   // 2. Fetch live availability & rates when hotel or dates change
   const loadAvailability = useCallback(async () => {
     if (!selectedHotelId) return;
+    if (!checkIn || !checkOut) {
+      setApiError("Please select both check-in and check-out dates.");
+      return;
+    }
+    const today = getDefaultCheckIn();
+    if (checkIn < today) {
+      setApiError("Check-in date cannot be in the past.");
+      setAvailableRooms([]);
+      return;
+    }
+    if (checkOut <= checkIn) {
+      setApiError("Check-out date must be after check-in date.");
+      setAvailableRooms([]);
+      return;
+    }
     setLoadingRooms(true);
     setApiError("");
     try {
@@ -113,6 +150,7 @@ export default function App() {
         checkOut,
         adults: guests.adults,
         children: guests.children,
+        numRooms: guests.rooms,
       });
       // Map backend AvailableRoomOut to RoomCard shape
       const mapped = data.map((r) => ({
@@ -121,8 +159,8 @@ export default function App() {
         description: `Available for ${r.nights} night(s) at ${selectedHotel?.name || "this property"}.`,
         size: "Standard",
         bedType: "King / Twin",
-        maxAdults: guests.adults,
-        maxChildren: guests.children,
+        maxAdults: r.max_guests ?? 2,
+        maxChildren: 0,
         availableCount: r.available_rooms,
         image:
           "https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&w=800&q=80",
@@ -136,22 +174,47 @@ export default function App() {
         })),
       }));
       setAvailableRooms(mapped);
+      if (mapped.length > 0 && mapped[0].ratePlans.length > 0) {
+        const firstRoom = mapped[0];
+        const firstPlan = firstRoom.ratePlans[0];
+        const qty = Math.min(guests.rooms || 1, firstRoom.availableCount);
+        setSelectedRooms({
+          [`${firstRoom.id}__${firstPlan.id}`]: {
+            room: firstRoom,
+            plan: firstPlan,
+            qty,
+          },
+        });
+      } else {
+        setSelectedRooms({});
+      }
     } catch (err) {
       setApiError(err.message || "Failed to check room availability.");
       setAvailableRooms([]);
     } finally {
       setLoadingRooms(false);
     }
-  }, [selectedHotelId, checkIn, checkOut, guests.adults, guests.children]);
+  }, [selectedHotelId, checkIn, checkOut, guests.adults, guests.children, guests.rooms]);
 
   useEffect(() => {
-    loadAvailability();
+    const timer = setTimeout(() => {
+      loadAvailability();
+    }, 250);
+    return () => clearTimeout(timer);
   }, [loadAvailability]);
 
   const selectedHotel = useMemo(
     () => hotels.find((h) => h.id === selectedHotelId) || null,
     [hotels, selectedHotelId]
   );
+
+  useEffect(() => {
+    if (selectedHotel?.name) {
+      document.title = `${selectedHotel.name} — Direct Booking Engine`;
+    } else {
+      document.title = "Direct Booking Engine";
+    }
+  }, [selectedHotel]);
 
   const handleDatesChange = (nextIn, nextOut) => {
     setCheckIn(nextIn);
@@ -288,10 +351,10 @@ export default function App() {
 
   return (
     <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
-      <Header currentStep={currentStep} onStepClick={setCurrentStep} hotel={selectedHotel} />
+      <Header currentStep={currentStep} onStepClick={setCurrentStep} hotel={selectedHotel} hotelNotFound={hotelNotFound} />
 
       <main className="container" style={{ flex: 1 }}>
-        {apiError && (
+        {apiError && currentStep !== 4 && (
           <div
             role="alert"
             style={{
@@ -310,7 +373,7 @@ export default function App() {
         )}
 
         {hotelNotFound ? (
-          <div className="card" style={{ maxWidth: 560, margin: "48px auto", padding: 32, textAlign: "center" }}>
+          <div className="card" style={{ maxWidth: 640, margin: "48px auto", padding: 32, textAlign: "center" }}>
             <h1 style={{ margin: "0 0 8px", fontFamily: "var(--font-display)", fontSize: "2rem" }}>
               Hotel Not Found
             </h1>
@@ -320,12 +383,66 @@ export default function App() {
             <button
               type="button"
               className="btn btn-gold"
-              onClick={() => {
-                window.location.href = "/";
+              disabled={loadingBrowseHotels}
+              onClick={async () => {
+                setShowHotelDirectory(true);
+                setLoadingBrowseHotels(true);
+                setBrowseHotelsError("");
+                try {
+                  const list = await fetchPublicHotels();
+                  setBrowseHotels(Array.isArray(list) ? list : []);
+                } catch (err) {
+                  setBrowseHotelsError(err.message || "Unable to load available hotels.");
+                  setBrowseHotels([]);
+                } finally {
+                  setLoadingBrowseHotels(false);
+                }
               }}
             >
-              Browse Available Hotels
+              {loadingBrowseHotels ? "Loading Hotels..." : "Browse Available Hotels"}
             </button>
+
+            {showHotelDirectory && (
+              <div style={{ marginTop: 24, textAlign: "left" }}>
+                {loadingBrowseHotels ? (
+                  <p style={{ color: "var(--text-muted)", textAlign: "center" }}>Loading available hotels...</p>
+                ) : browseHotelsError ? (
+                  <p style={{ color: "#b91c1c", textAlign: "center" }}>{browseHotelsError}</p>
+                ) : browseHotels.length === 0 ? (
+                  <p style={{ color: "var(--text-muted)", textAlign: "center" }}>No active hotels found.</p>
+                ) : (
+                  <div style={{ display: "grid", gap: 12 }}>
+                    {browseHotels.map((h) => (
+                      <a
+                        key={h.id}
+                        href={`/${h.slug}`}
+                        className="card"
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: 12,
+                          width: "100%",
+                          minWidth: 0,
+                          boxSizing: "border-box",
+                          padding: "14px 16px",
+                          textDecoration: "none",
+                          color: "inherit",
+                        }}
+                      >
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontWeight: 600, overflowWrap: "anywhere" }}>{h.name}</div>
+                          <div style={{ fontSize: 13, color: "var(--text-muted)" }}>
+                            {h.city}, {h.state} · {h.category}
+                          </div>
+                        </div>
+                        <span className="btn btn-outline" style={{ flexShrink: 0 }}>View</span>
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         ) : currentStep === 4 ? (
           <ConfirmationScreen
@@ -403,7 +520,32 @@ export default function App() {
               <div>
                 {currentStep === 1 && (
                   <section id="rooms-section">
-                    <h2 className="section-heading">Available Rooms &amp; Suites</h2>
+                    <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 18 }}>
+                      <div
+                        style={{
+                          width: 44,
+                          height: 44,
+                          borderRadius: 12,
+                          background: "#fdf7ea",
+                          border: "1px solid #e8d5a7",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          color: "#b4882b",
+                          flexShrink: 0,
+                        }}
+                      >
+                        <Building2 size={22} />
+                      </div>
+                      <div>
+                        <h2 className="section-heading" style={{ margin: 0 }}>
+                          Available Rooms &amp; Suites
+                        </h2>
+                        <div style={{ fontSize: 13, color: "var(--text-muted)", marginTop: 2 }}>
+                          Experience comfort and luxury at {selectedHotel?.name || "this property"}
+                        </div>
+                      </div>
+                    </div>
                     {loadingHotels || loadingRooms ? (
                       <div className="card" style={{ padding: 24, textAlign: "center" }}>
                         Loading live room availability...
@@ -413,7 +555,7 @@ export default function App() {
                         No rooms available for the selected dates. Please try different dates.
                       </div>
                     ) : (
-                      availableRooms.map((room) => (
+                      availableRooms.slice(0, 1).map((room) => (
                         <RoomCard
                           key={room.id}
                           room={room}
@@ -422,16 +564,69 @@ export default function App() {
                         />
                       ))
                     )}
-                  </section>
-                )}
 
-                {currentStep === 2 && (
-                  <AddonsSection
-                    selectedAddons={selectedAddons}
-                    onToggleAddon={handleToggleAddon}
-                    totalGuests={totalGuests}
-                    nights={nights}
-                  />
+                    {Object.keys(selectedRooms).length > 0 && (
+                      <div
+                        className="card"
+                        style={{
+                          marginTop: 18,
+                          padding: "16px 20px",
+                          border: "1px solid #e8d5a7",
+                          background: "#fffdf8",
+                          display: "flex",
+                          flexWrap: "wrap",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 16,
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                          <Calendar size={18} color="#b4882b" />
+                          <div>
+                            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Your Stay</div>
+                            <div style={{ fontWeight: 600, fontSize: 14 }}>
+                              {checkIn} – {checkOut} ({nights} {nights === 1 ? "Night" : "Nights"})
+                            </div>
+                          </div>
+                        </div>
+                        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                          <Users size={18} color="#b4882b" />
+                          <div>
+                            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Guests</div>
+                            <div style={{ fontWeight: 600, fontSize: 14 }}>
+                              {guests.adults} {guests.adults === 1 ? "Adult" : "Adults"}, {guests.children}{" "}
+                              {guests.children === 1 ? "Child" : "Children"}
+                            </div>
+                          </div>
+                        </div>
+                        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                          <BedDouble size={18} color="#b4882b" />
+                          <div>
+                            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Rooms</div>
+                            <div style={{ fontWeight: 600, fontSize: 14 }}>
+                              {Object.values(selectedRooms).reduce((s, x) => s + x.qty, 0)} Room(s)
+                            </div>
+                          </div>
+                        </div>
+                        <div style={{ display: "flex", alignItems: "center", gap: 16, marginLeft: "auto" }}>
+                          <div>
+                            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Total Payable</div>
+                            <div style={{ fontWeight: 700, fontSize: 20, color: "#1c1917" }}>
+                              ₹{Number(pricing.total || 0).toLocaleString("en-IN")}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-gold"
+                            onClick={() => setCurrentStep(3)}
+                            style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "12px 20px" }}
+                          >
+                            Continue Booking <ArrowRight size={16} />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </section>
                 )}
 
                 {currentStep === 3 && (
@@ -441,7 +636,7 @@ export default function App() {
                     paymentMethod={paymentMethod}
                     onChangePaymentMethod={setPaymentMethod}
                     totalAmount={pricing.total}
-                    onBack={() => setCurrentStep(2)}
+                    onBack={() => setCurrentStep(1)}
                     onConfirm={handleConfirmBooking}
                     submitting={submitting}
                   />
@@ -466,7 +661,7 @@ export default function App() {
                 onRemoveRoom={handleRemoveRoom}
                 currentStep={currentStep}
                 onProceed={() => {
-                  setCurrentStep((s) => Math.min(3, s + 1));
+                  setCurrentStep((s) => (s === 1 ? 3 : Math.min(3, s + 1)));
                   window.scrollTo({ top: 0, behavior: "smooth" });
                 }}
               />
@@ -486,7 +681,7 @@ export default function App() {
           }}
         >
           <div>
-            <strong>{selectedHotel?.name || HOTEL_INFO.name}</strong> &middot;{" "}
+            <strong>{selectedHotel?.name || (hotelNotFound ? "Direct Booking Engine" : "")}</strong> &middot;{" "}
             {selectedHotel
               ? `${selectedHotel.address_line1}, ${selectedHotel.city}`
               : HOTEL_INFO.address}

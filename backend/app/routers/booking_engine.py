@@ -79,6 +79,8 @@ class PublicBookingCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_dates(self):
+        if self.check_in < date.today():
+            raise ValueError("check_in cannot be in the past")
         if self.check_out <= self.check_in:
             raise ValueError("check_out must be after check_in")
         return self
@@ -140,10 +142,19 @@ def search_availability(
     check_out: date = Query(...),
     adults: int = Query(1, ge=1, le=20),
     children: int = Query(0, ge=0, le=20),
+    num_rooms: int = Query(1, ge=1, le=10),
     db: Session = Depends(get_db),
 ):
     """Search available rooms and date-based pricing for a property."""
-    return booking_engine_service.search_room_availability(db, property_id, check_in, check_out)
+    return booking_engine_service.search_room_availability(
+        db,
+        property_id,
+        check_in,
+        check_out,
+        adults=adults,
+        children=children,
+        num_rooms=num_rooms,
+    )
 
 
 @router.post("/bookings", response_model=PublicBookingOut, status_code=status.HTTP_201_CREATED)
@@ -152,7 +163,7 @@ def create_public_booking(payload: PublicBookingCreate, db: Session = Depends(ge
     return booking_engine_service.create_booking(db, payload)
 
 
-@router.get("/bookings/{confirmation_token}", response_model=PublicBookingOut)
+@router.get("/bookings/{confirmation_token:path}", response_model=PublicBookingOut)
 def get_public_booking(confirmation_token: str, db: Session = Depends(get_db)):
     """Fetch booking confirmation details using the unguessable confirmation token."""
     return booking_engine_service.get_booking_by_token(db, confirmation_token)

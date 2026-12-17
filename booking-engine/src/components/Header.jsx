@@ -4,15 +4,12 @@ import { HOTEL_INFO } from "../data/hotelData";
 
 const STEPS = [
   { id: 1, label: "1. Select Rooms" },
-  { id: 2, label: "2. Add-ons" },
-  { id: 3, label: "3. Guest & Payment" },
-  { id: 4, label: "4. Confirmation" },
+  { id: 3, label: "2. Guest & Payment" },
+  { id: 4, label: "3. Confirmation" },
 ];
 
-export default function Header({ currentStep, onStepClick, hotel }) {
-  const [language, setLanguage] = useState("EN");
-  const [currency, setCurrency] = useState("INR");
-  const hotelName = hotel?.name || HOTEL_INFO.name;
+export default function Header({ currentStep, onStepClick, hotel, hotelNotFound = false }) {
+  const hotelName = hotel?.name || (hotelNotFound ? "Direct Booking Engine" : "Loading...");
   const hotelLocation = hotel ? `${hotel.city}, ${hotel.state}` : "Official Direct Booking";
   const initials = hotelName
     .split(/\s+/)
@@ -45,29 +42,6 @@ export default function Header({ currentStep, onStepClick, hotel }) {
               </span>
             </div>
           )}
-
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <select
-              aria-label="Select language"
-              className="header-select"
-              value={language}
-              onChange={(e) => setLanguage(e.target.value)}
-            >
-              <option value="EN">EN</option>
-              <option value="FR">FR</option>
-              <option value="AR">AR</option>
-            </select>
-            <select
-              aria-label="Select currency"
-              className="header-select"
-              value={currency}
-              onChange={(e) => setCurrency(e.target.value)}
-            >
-              <option value="INR">INR ₹</option>
-              <option value="USD">USD $</option>
-              <option value="EUR">EUR €</option>
-            </select>
-          </div>
         </div>
       </div>
 

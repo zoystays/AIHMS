@@ -156,3 +156,54 @@ def test_get_hotel_by_slug_and_not_found():
 
     res_404 = client.get("/api/booking-engine/hotels/by-slug/unknown-hotel-slug")
     assert res_404.status_code == 404
+
+
+def test_metadata_cache_expiry_and_live_inventory():
+    from datetime import date
+    from app.models import DailyInventory, Property
+    from app.services import booking_engine_service
+
+    booking_engine_service.clear_metadata_cache()
+    prop_id, room_id, _ = _seed_property()
+
+    # 1. Populate cache
+    res1 = client.get(
+        f"/api/booking-engine/availability?property_id={prop_id}&check_in=2026-12-20&check_out=2026-12-22"
+    )
+    assert res1.status_code == 200
+    assert res1.json()[0]["available_rooms"] == 2
+
+    # 2. Update DailyInventory directly -> must be reflected immediately (not cached)
+    with TestingSessionLocal() as db:
+        inv = (
+            db.query(DailyInventory)
+            .filter(DailyInventory.room_type_id == room_id, DailyInventory.stay_date == date(2026, 12, 20))
+            .first()
+        )
+        if inv is None:
+            db.add(DailyInventory(room_type_id=room_id, stay_date=date(2026, 12, 20), available_rooms=1))
+        else:
+            inv.available_rooms = 1
+        db.commit()
+
+    res2 = client.get(
+        f"/api/booking-engine/availability?property_id={prop_id}&check_in=2026-12-20&check_out=2026-12-22"
+    )
+    assert res2.status_code == 200
+    assert res2.json()[0]["available_rooms"] == 1
+
+    # 3. Simulate cache expiry + inactive hotel -> must return 404 after expiry
+    with TestingSessionLocal() as db:
+        prop = db.query(Property).filter(Property.id == prop_id).first()
+        prop.is_active = False
+        db.commit()
+
+    with booking_engine_service._METADATA_LOCK:
+        exp, data = booking_engine_service._METADATA_CACHE[prop_id]
+        booking_engine_service._METADATA_CACHE[prop_id] = (0.0, data)
+
+    res3 = client.get(
+        f"/api/booking-engine/availability?property_id={prop_id}&check_in=2026-12-20&check_out=2026-12-22"
+    )
+    assert res3.status_code == 404
+    booking_engine_service.clear_metadata_cache()
