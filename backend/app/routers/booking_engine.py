@@ -41,6 +41,11 @@ class PublicHotelSummaryOut(BaseModel):
     state: str
     postal_code: str
     total_rooms: int
+    tax_rate: Optional[float] = None
+    star_rating: Optional[float] = None
+    check_in_time: Optional[str] = None
+    check_out_time: Optional[str] = None
+    gallery_images: List[str] = []
 
 
 class PublicHotelDetailOut(PublicHotelSummaryOut):

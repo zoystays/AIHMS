@@ -42,6 +42,7 @@ class Property(Base):
     state: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     postal_code: Mapped[str] = mapped_column(String(20), nullable=False, default="")
     total_rooms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    tax_rate: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
     user_initial: Mapped[str] = mapped_column(String(2), nullable=False, default="H")
     external_hotel_id: Mapped[str | None] = mapped_column(
         String(100), nullable=True, unique=True

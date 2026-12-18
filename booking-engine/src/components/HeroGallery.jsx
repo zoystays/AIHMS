@@ -5,12 +5,15 @@ import { HOTEL_INFO } from "../data/hotelData";
 export default function HeroGallery({ hotel }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
-  const gallery = HOTEL_INFO.gallery;
+  const gallery = Array.isArray(hotel?.gallery_images) ? hotel.gallery_images : [];
   const hotelName = hotel?.name || "";
   const hotelAddress = hotel
     ? [hotel.address_line1, hotel.city, hotel.state, hotel.postal_code].filter(Boolean).join(", ")
-    : HOTEL_INFO.address;
-  const hotelCategory = hotel?.category || "5-Star Luxury Resort";
+    : "";
+  const hotelCategory = hotel?.category || "";
+  const starRating = hotel?.star_rating ? Number(hotel.star_rating) : 0;
+  const checkInTime = hotel?.check_in_time || "Not specified";
+  const checkOutTime = hotel?.check_out_time || "Not specified";
 
   const openAt = (idx) => {
     setActiveIndex(idx);
@@ -25,9 +28,10 @@ export default function HeroGallery({ hotel }) {
       <div className="hero-top">
         <div>
           <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
-            {Array.from({ length: HOTEL_INFO.stars }).map((_, idx) => (
-              <Star key={idx} size={15} fill="#f59e0b" color="#f59e0b" />
-            ))}
+            {starRating > 0 &&
+              Array.from({ length: Math.min(5, Math.round(starRating)) }).map((_, idx) => (
+                <Star key={idx} size={15} fill="#f59e0b" color="#f59e0b" />
+              ))}
             <span style={{ fontSize: "0.8rem", color: "var(--text-light)", fontWeight: 600 }}>
               {hotelCategory}
             </span>

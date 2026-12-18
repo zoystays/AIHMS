@@ -5,6 +5,8 @@ import BookingVoucher from "./BookingVoucher";
 
 export default function ConfirmationScreen({
   bookingRef,
+  hotel,
+  confirmedBooking,
   checkIn,
   checkOut,
   nights,
@@ -86,7 +88,7 @@ export default function ConfirmationScreen({
       >
         <div>
           <div style={{ color: "var(--text-light)", fontSize: "0.76rem" }}>HOTEL</div>
-          <strong>{HOTEL_INFO.name}</strong>
+          <strong>{confirmedBooking?.property_name || hotel?.name || ""}</strong>
         </div>
         <div>
           <div style={{ color: "var(--text-light)", fontSize: "0.76rem" }}>CHECK-IN</div>
@@ -152,10 +154,18 @@ export default function ConfirmationScreen({
         )}
 
         <div className="summary-row">
-          <span>Taxes &amp; GST (12%)</span>
           <span>
-            {HOTEL_INFO.currency}
-            {pricing.taxes.toLocaleString()}
+            {pricing.taxMissing ? "Taxes & GST" : `Taxes & GST (${pricing.taxRate}%)`}
+          </span>
+          <span>
+            {pricing.taxMissing ? (
+              "Tax configuration missing"
+            ) : (
+              <>
+                {HOTEL_INFO.currency}
+                {pricing.taxes.toLocaleString()}
+              </>
+            )}
           </span>
         </div>
 
@@ -190,6 +200,8 @@ export default function ConfirmationScreen({
         open={showVoucher}
         onClose={() => setShowVoucher(false)}
         bookingRef={bookingRef}
+        hotel={hotel}
+        confirmedBooking={confirmedBooking}
         guestInfo={guestInfo}
         checkIn={checkIn}
         checkOut={checkOut}

@@ -327,10 +327,12 @@ export default function App() {
     const subtotal = roomsTotal + addonsTotal;
     const discount = promoCode ? Math.round((subtotal * promoCode.discountPercent) / 100) : 0;
     const taxable = Math.max(0, subtotal - discount);
-    const taxes = Math.round(taxable * HOTEL_INFO.taxRate);
+    const taxMissing = selectedHotel?.tax_rate === null || selectedHotel?.tax_rate === undefined;
+    const taxRate = taxMissing ? null : Number(selectedHotel.tax_rate);
+    const taxes = taxMissing ? 0 : Math.round(taxable * (taxRate / 100));
     const total = taxable + taxes;
-    return { subtotal, discount, taxes, total };
-  }, [selectedRooms, selectedAddons, nights, totalGuests, promoCode]);
+    return { subtotal, discount, taxes, total, taxRate, taxMissing };
+  }, [selectedRooms, selectedAddons, nights, totalGuests, promoCode, selectedHotel]);
 
   const handleConfirmBooking = async () => {
     const firstSelected = Object.values(selectedRooms)[0];
@@ -492,6 +494,8 @@ export default function App() {
         ) : currentStep === 4 ? (
           <ConfirmationScreen
             bookingRef={bookingRef}
+            hotel={selectedHotel}
+            confirmedBooking={confirmedBooking}
             checkIn={confirmedBooking?.check_in || checkIn}
             checkOut={confirmedBooking?.check_out || checkOut}
             nights={confirmedBooking?.nights || nights}
@@ -600,7 +604,7 @@ export default function App() {
                         No rooms available for the selected dates. Please try different dates.
                       </div>
                     ) : (
-                      availableRooms.slice(0, 1).map((room) => (
+                      availableRooms.map((room) => (
                         <RoomCard
                           key={room.id}
                           room={room}
@@ -681,6 +685,7 @@ export default function App() {
                     paymentMethod={paymentMethod}
                     onChangePaymentMethod={setPaymentMethod}
                     totalAmount={pricing.total}
+                    taxMissing={pricing.taxMissing}
                     onBack={() => setCurrentStep(1)}
                     onConfirm={handleConfirmBooking}
                     submitting={submitting}

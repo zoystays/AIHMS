@@ -199,10 +199,20 @@ export default function BookingSummary({
           )}
 
           <div className="summary-row">
-            <span style={{ color: "var(--text-muted)" }}>Taxes &amp; GST (12%)</span>
+            <span style={{ color: "var(--text-muted)" }}>
+              {pricing.taxMissing ? "Taxes & GST" : `Taxes & GST (${pricing.taxRate}%)`}
+            </span>
             <span>
-              {HOTEL_INFO.currency}
-              {pricing.taxes.toLocaleString()}
+              {pricing.taxMissing ? (
+                <span style={{ color: "#b91c1c", fontSize: "12px", fontWeight: 500 }}>
+                  Tax configuration missing
+                </span>
+              ) : (
+                <>
+                  {HOTEL_INFO.currency}
+                  {pricing.taxes.toLocaleString()}
+                </>
+              )}
             </span>
           </div>
 
@@ -223,7 +233,7 @@ export default function BookingSummary({
           type="button"
           className="btn btn-gold"
           style={{ width: "100%", marginTop: 14, height: 46 }}
-          disabled={!hasRooms}
+          disabled={!hasRooms || pricing.taxMissing}
           onClick={onProceed}
         >
           Proceed to Guest Details
@@ -249,7 +259,7 @@ export default function BookingSummary({
           type="button"
           className="btn btn-gold"
           style={{ height: 42, padding: "0 18px" }}
-          disabled={!hasRooms}
+          disabled={!hasRooms || pricing.taxMissing}
           onClick={onProceed}
         >
           Guest Details

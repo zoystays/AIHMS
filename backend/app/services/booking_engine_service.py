@@ -23,7 +23,6 @@ from app.models import (
     RoomType,
 )
 
-TAX_RATE = Decimal("0.12")
 _METADATA_CACHE_TTL = 30.0
 _METADATA_CACHE: dict[int, tuple[float, dict[str, Any]]] = {}
 _SLUG_CACHE: dict[str, tuple[float, int]] = {}
@@ -121,6 +120,11 @@ def _get_property_metadata(db: Session, property_id: int) -> dict[str, Any]:
         "state": prop.state,
         "postal_code": prop.postal_code,
         "total_rooms": prop.total_rooms,
+        "tax_rate": float(prop.tax_rate) if getattr(prop, "tax_rate", None) is not None else None,
+        "star_rating": float(prop.star_rating) if getattr(prop, "star_rating", None) is not None else None,
+        "check_in_time": str(prop.check_in_time) if getattr(prop, "check_in_time", None) else None,
+        "check_out_time": str(prop.check_out_time) if getattr(prop, "check_out_time", None) else None,
+        "gallery_images": [],
         "room_types": room_types_meta,
     }
     with _METADATA_LOCK:
@@ -194,6 +198,11 @@ def get_hotel_details(db: Session, property_id: int) -> dict[str, Any]:
         "state": meta["state"],
         "postal_code": meta["postal_code"],
         "total_rooms": meta["total_rooms"],
+        "tax_rate": meta.get("tax_rate"),
+        "star_rating": meta.get("star_rating"),
+        "check_in_time": meta.get("check_in_time"),
+        "check_out_time": meta.get("check_out_time"),
+        "gallery_images": meta.get("gallery_images", []),
         "room_types": [
             {
                 "id": rt["id"],
@@ -559,7 +568,13 @@ def create_booking(db: Session, payload: Any) -> dict[str, Any]:
             inv_row.available_rooms -= payload.num_rooms
             amount_before_tax += _get_rate_for_date(db, plan, room, d) * payload.num_rooms
 
-        tax = (amount_before_tax * TAX_RATE).quantize(Decimal("0.01"))
+        if prop.tax_rate is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Tax configuration missing",
+            )
+        tax_pct = Decimal(str(prop.tax_rate)) / Decimal("100")
+        tax = (amount_before_tax * tax_pct).quantize(Decimal("0.01"))
         total_price = amount_before_tax + tax
 
         max_attempts = 5

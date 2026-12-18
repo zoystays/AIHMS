@@ -227,7 +227,9 @@ export default function BookingVoucher({
               <th style={{ padding: "6px 8px", border: "1px solid #d6d3d1", textAlign: "left" }}>Meal Plan</th>
               <th style={{ padding: "6px 8px", border: "1px solid #d6d3d1", textAlign: "right" }}>Rooms</th>
               <th style={{ padding: "6px 8px", border: "1px solid #d6d3d1", textAlign: "right" }}>Net Cost</th>
-              <th style={{ padding: "6px 8px", border: "1px solid #d6d3d1", textAlign: "right" }}>GST (12%)</th>
+              <th style={{ padding: "6px 8px", border: "1px solid #d6d3d1", textAlign: "right" }}>
+                {pricing?.taxMissing || pricing?.taxRate == null ? "GST" : `GST (${pricing.taxRate}%)`}
+              </th>
               <th style={{ padding: "6px 8px", border: "1px solid #d6d3d1", textAlign: "right" }}>Total</th>
             </tr>
           </thead>
@@ -235,7 +237,8 @@ export default function BookingVoucher({
             {items.length > 0 ? (
               items.map((item, idx) => {
                 const lineNet = item.plan.pricePerNight * item.qty * nights;
-                const lineGst = Math.round(lineNet * 0.12);
+                const taxMissing = pricing?.taxMissing || pricing?.taxRate == null;
+                const lineGst = taxMissing ? 0 : Math.round(lineNet * (pricing.taxRate / 100));
                 return (
                   <tr key={`${item.room.id}_${item.plan.id}`}>
                     <td style={{ padding: "6px 8px", border: "1px solid #d6d3d1" }}>{idx + 1}</td>
@@ -243,7 +246,9 @@ export default function BookingVoucher({
                     <td style={{ padding: "6px 8px", border: "1px solid #d6d3d1" }}>{item.plan.name}</td>
                     <td style={{ padding: "6px 8px", border: "1px solid #d6d3d1", textAlign: "right" }}>{item.qty}</td>
                     <td style={{ padding: "6px 8px", border: "1px solid #d6d3d1", textAlign: "right" }}>₹{lineNet.toLocaleString("en-IN")}</td>
-                    <td style={{ padding: "6px 8px", border: "1px solid #d6d3d1", textAlign: "right" }}>₹{lineGst.toLocaleString("en-IN")}</td>
+                    <td style={{ padding: "6px 8px", border: "1px solid #d6d3d1", textAlign: "right" }}>
+                      {taxMissing ? "Tax configuration missing" : `₹${lineGst.toLocaleString("en-IN")}`}
+                    </td>
                     <td style={{ padding: "6px 8px", border: "1px solid #d6d3d1", textAlign: "right" }}>₹{(lineNet + lineGst).toLocaleString("en-IN")}</td>
                   </tr>
                 );
@@ -264,8 +269,12 @@ export default function BookingVoucher({
               <td style={{ padding: "6px 8px", border: "1px solid #d6d3d1", textAlign: "right", fontWeight: 600 }}>₹{subtotal.toLocaleString("en-IN")}</td>
             </tr>
             <tr>
-              <td colSpan={6} style={{ padding: "6px 8px", border: "1px solid #d6d3d1", fontWeight: 600 }}>Total GST Amount (12%)</td>
-              <td style={{ padding: "6px 8px", border: "1px solid #d6d3d1", textAlign: "right", fontWeight: 600 }}>₹{tax.toLocaleString("en-IN")}</td>
+              <td colSpan={6} style={{ padding: "6px 8px", border: "1px solid #d6d3d1", fontWeight: 600 }}>
+                {pricing?.taxMissing || pricing?.taxRate == null ? "Total GST Amount" : `Total GST Amount (${pricing.taxRate}%)`}
+              </td>
+              <td style={{ padding: "6px 8px", border: "1px solid #d6d3d1", textAlign: "right", fontWeight: 600 }}>
+                {pricing?.taxMissing || pricing?.taxRate == null ? "Tax configuration missing" : `₹${tax.toLocaleString("en-IN")}`}
+              </td>
             </tr>
             <tr>
               <td colSpan={6} style={{ padding: "6px 8px", border: "1px solid #d6d3d1", fontWeight: 700 }}>Payable Amount</td>

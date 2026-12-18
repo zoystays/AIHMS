@@ -45,6 +45,7 @@ def _seed_property():
         state="MH",
         postal_code="400001",
         total_rooms=10,
+        tax_rate=Decimal("12.00"),
         is_active=True,
     )
     db.add(prop)
@@ -458,3 +459,64 @@ def test_multi_room_allocation_and_booking_occupancy_guard():
         },
     )
     assert res_bypass.status_code == 422
+
+
+def test_missing_tax_rate_blocks_booking():
+    prop_id, room_id, plan_id = _seed_property()
+    db = TestingSessionLocal()
+    prop = db.query(Property).filter(Property.id == prop_id).first()
+    prop.tax_rate = None
+    db.commit()
+    db.close()
+
+    res = client.post(
+        "/api/booking-engine/bookings",
+        json={
+            "property_id": prop_id,
+            "room_type_id": room_id,
+            "rate_plan_id": plan_id,
+            "check_in": "2026-12-20",
+            "check_out": "2026-12-22",
+            "num_rooms": 1,
+            "adults": 2,
+            "children": 0,
+            "customer_name": "Tax Missing Test",
+            "customer_email": "taxmissing@example.com",
+            "customer_phone": "+919876543210",
+            "payment_mode": "Postpaid",
+        },
+    )
+    assert res.status_code == 422
+    assert "Tax configuration missing" in res.json()["detail"]
+
+    db = TestingSessionLocal()
+    prop = db.query(Property).filter(Property.id == prop_id).first()
+    prop.tax_rate = Decimal("18.00")
+    db.commit()
+    db.close()
+
+    res_ok = client.post(
+        "/api/booking-engine/bookings",
+        json={
+            "property_id": prop_id,
+            "room_type_id": room_id,
+            "rate_plan_id": plan_id,
+            "check_in": "2026-12-20",
+            "check_out": "2026-12-22",
+            "num_rooms": 1,
+            "adults": 2,
+            "children": 0,
+            "customer_name": "Tax 18 Test",
+            "customer_email": "tax18@example.com",
+            "customer_phone": "+919876543210",
+            "payment_mode": "Postpaid",
+        },
+    )
+    assert res_ok.status_code == 201
+    data = res_ok.json()
+    from app.models import Booking
+    with TestingSessionLocal() as db:
+        b = db.query(Booking).filter(Booking.property_id == prop_id).order_by(Booking.id.desc()).first()
+        assert b is not None
+        assert b.tax == Decimal("1800.00")
+

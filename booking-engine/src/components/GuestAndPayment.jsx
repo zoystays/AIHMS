@@ -10,6 +10,7 @@ export default function GuestAndPayment({
   paymentMethod,
   onChangePaymentMethod,
   totalAmount,
+  taxMissing = false,
   onBack,
   onConfirm,
   submitting = false,
@@ -196,7 +197,7 @@ export default function GuestAndPayment({
         <button
           type="submit"
           className="btn btn-primary btn-block"
-          disabled={submitting}
+          disabled={submitting || taxMissing}
           style={{ padding: "14px 20px", fontSize: "15px" }}
         >
           <Lock size={16} />
