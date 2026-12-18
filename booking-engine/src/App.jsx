@@ -401,6 +401,24 @@ export default function App() {
     return null;
   }
 
+  if (loadingHotels && !selectedHotel && !hotelNotFound) {
+    return (
+      <div
+        style={{
+          minHeight: "100vh",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          background: "#faf8f5",
+          color: "#6b7280",
+          fontSize: "0.95rem",
+        }}
+      >
+        Loading hotel details...
+      </div>
+    );
+  }
+
   return (
     <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
       <Header currentStep={currentStep} onStepClick={setCurrentStep} hotel={selectedHotel} hotelNotFound={hotelNotFound} />
