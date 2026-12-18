@@ -213,20 +213,7 @@ export default function App() {
         })),
       }));
       setAvailableRooms(mapped);
-      if (mapped.length > 0 && mapped[0].ratePlans.length > 0) {
-        const firstRoom = mapped[0];
-        const firstPlan = firstRoom.ratePlans[0];
-        const qty = Math.min(guests.rooms || 1, firstRoom.availableCount);
-        setSelectedRooms({
-          [`${firstRoom.id}__${firstPlan.id}`]: {
-            room: firstRoom,
-            plan: firstPlan,
-            qty,
-          },
-        });
-      } else {
-        setSelectedRooms({});
-      }
+      setSelectedRooms({});
     } catch (err) {
       setApiError(err.message || "Failed to check room availability.");
       setAvailableRooms([]);
@@ -410,7 +397,7 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  if (!urlSlug || (loadingHotels && !selectedHotel && !hotelNotFound)) {
+  if (!urlSlug) {
     return null;
   }
 
