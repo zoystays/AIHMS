@@ -47,7 +47,7 @@ export default function RoomCard({ room, selectedRooms, onUpdateRoomQty }) {
         </div>
 
         <div className="rate-plans-list">
-          {room.ratePlans.map((plan) => {
+          {room.ratePlans.slice(0, 1).map((plan) => {
             const key = `${room.id}__${plan.id}`;
             const qty = selectedRooms[key]?.qty || 0;
             const totalSelectedForRoom = Object.values(selectedRooms)

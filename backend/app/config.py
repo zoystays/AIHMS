@@ -52,6 +52,12 @@ class Settings(BaseSettings):
     smtp_user: str = Field(default="", alias="SMTP_USER")
     smtp_password: str = Field(default="", alias="SMTP_PASSWORD")
     smtp_from: str = Field(default="", alias="SMTP_FROM")
+    cloudinary_cloud_name: str = Field(default="", alias="CLOUDINARY_CLOUD_NAME")
+    cloudinary_api_key: str = Field(default="", alias="CLOUDINARY_API_KEY")
+    cloudinary_api_secret: str = Field(default="", alias="CLOUDINARY_API_SECRET")
+    gst_slab_threshold: float = Field(default=7500.0, alias="GST_SLAB_THRESHOLD")
+    gst_lower_slab_rate: float = Field(default=5.0, alias="GST_LOWER_SLAB_RATE")
+    gst_upper_slab_rate: float = Field(default=18.0, alias="GST_UPPER_SLAB_RATE")
 
     model_config = SettingsConfigDict(
         env_file=BASE_DIR / ".env",

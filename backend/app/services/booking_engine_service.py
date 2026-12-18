@@ -185,8 +185,32 @@ def list_active_hotels(db: Session) -> list[dict[str, Any]]:
     ]
 
 
+def resolve_effective_tax_rate(prop: Property, nightly_unit_rate: Decimal) -> Decimal:
+    """Return property-specific tax_rate if configured, else centralized GST slab rate."""
+    from app.config import settings
+    if prop.tax_rate is not None:
+        return Decimal(str(prop.tax_rate))
+    threshold = Decimal(str(settings.gst_slab_threshold))
+    if nightly_unit_rate <= threshold:
+        return Decimal(str(settings.gst_lower_slab_rate))
+    return Decimal(str(settings.gst_upper_slab_rate))
+
+
 def get_hotel_details(db: Session, property_id: int) -> dict[str, Any]:
     """Fetch active hotel details, room types, and rate plans by property_id."""
+    from app.models import PropertyAddon, PropertyGalleryImage
+    gallery_rows = (
+        db.query(PropertyGalleryImage)
+        .filter(PropertyGalleryImage.property_id == property_id)
+        .order_by(PropertyGalleryImage.is_primary.desc(), PropertyGalleryImage.sort_order.asc(), PropertyGalleryImage.id.asc())
+        .all()
+    )
+    addon_rows = (
+        db.query(PropertyAddon)
+        .filter(PropertyAddon.property_id == property_id, PropertyAddon.is_active.is_(True))
+        .order_by(PropertyAddon.id.asc())
+        .all()
+    )
     meta = _get_property_metadata(db, property_id)
     return {
         "id": meta["id"],
@@ -202,7 +226,26 @@ def get_hotel_details(db: Session, property_id: int) -> dict[str, Any]:
         "star_rating": meta.get("star_rating"),
         "check_in_time": meta.get("check_in_time"),
         "check_out_time": meta.get("check_out_time"),
-        "gallery_images": meta.get("gallery_images", []),
+        "gallery_images": [
+            {
+                "id": img.id,
+                "url": img.image_url,
+                "title": img.title or meta["name"],
+                "sort_order": img.sort_order,
+                "is_primary": bool(img.is_primary),
+            }
+            for img in gallery_rows
+        ],
+        "addons": [
+            {
+                "id": a.id,
+                "name": a.name,
+                "description": a.description,
+                "price": float(a.price),
+                "pricing_type": a.pricing_type,
+            }
+            for a in addon_rows
+        ],
         "room_types": [
             {
                 "id": rt["id"],
@@ -568,12 +611,46 @@ def create_booking(db: Session, payload: Any) -> dict[str, Any]:
             inv_row.available_rooms -= payload.num_rooms
             amount_before_tax += _get_rate_for_date(db, plan, room, d) * payload.num_rooms
 
-        if prop.tax_rate is None:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Tax configuration missing",
-            )
-        tax_pct = Decimal(str(prop.tax_rate)) / Decimal("100")
+        room_charges_before_tax = amount_before_tax
+        from app.models import BookingAddon, PropertyAddon
+
+        addon_items_to_save: list[dict[str, Any]] = []
+        if getattr(payload, "addons", None):
+            addon_ids = [a.addon_id for a in payload.addons]
+            addon_map = {
+                a.id: a
+                for a in db.query(PropertyAddon)
+                .filter(
+                    PropertyAddon.property_id == payload.property_id,
+                    PropertyAddon.id.in_(addon_ids),
+                    PropertyAddon.is_active.is_(True),
+                )
+                .all()
+            }
+            nights_count = len(stay_dates)
+            total_guests_count = payload.adults + payload.children
+            for req_addon in payload.addons:
+                addon_row = addon_map.get(req_addon.addon_id)
+                if not addon_row:
+                    raise HTTPException(status_code=422, detail="Invalid or unavailable add-on selected.")
+                ptype = (addon_row.pricing_type or "fixed").lower()
+                mult = total_guests_count if ptype == "per_person" else (nights_count if ptype == "per_night" else 1)
+                line_total = (Decimal(str(addon_row.price)) * Decimal(mult) * Decimal(req_addon.quantity)).quantize(Decimal("0.01"))
+                amount_before_tax += line_total
+                addon_items_to_save.append(
+                    {
+                        "addon_id": addon_row.id,
+                        "name": addon_row.name,
+                        "pricing_type": addon_row.pricing_type,
+                        "unit_price": addon_row.price,
+                        "quantity": req_addon.quantity,
+                        "total_price": line_total,
+                    }
+                )
+
+        avg_nightly_unit_rate = room_charges_before_tax / Decimal(len(stay_dates) * payload.num_rooms)
+        effective_tax_rate = resolve_effective_tax_rate(prop, avg_nightly_unit_rate)
+        tax_pct = effective_tax_rate / Decimal("100")
         tax = (amount_before_tax * tax_pct).quantize(Decimal("0.01"))
         total_price = amount_before_tax + tax
 
@@ -618,6 +695,8 @@ def create_booking(db: Session, payload: Any) -> dict[str, Any]:
                 with db.begin_nested():
                     db.add(booking)
                     db.flush()
+                    for item in addon_items_to_save:
+                        db.add(BookingAddon(booking_id=booking.id, **item))
                 break
             except IntegrityError:
                 if attempt == max_attempts - 1:
@@ -628,6 +707,8 @@ def create_booking(db: Session, payload: Any) -> dict[str, Any]:
 
         result = {
             "confirmation_token": booking.booking_id,
+            "tax_rate": float(effective_tax_rate),
+            "tax_amount": tax,
             "property_id": prop.id,
             "property_name": prop.name,
             "room_type_id": room.id,

@@ -21,44 +21,7 @@ export const HOTEL_INFO = {
     "Complimentary Parking",
     "Fine Dining Restaurant",
   ],
-  gallery: [
-    {
-      id: "g1",
-      url: "https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=1200&q=80",
-      title: "Resort Exterior & Infinity Pool",
-      category: "Exterior",
-    },
-    {
-      id: "g2",
-      url: "https://images.unsplash.com/photo-1582719478250-c89cae4dc85b?auto=format&fit=crop&w=900&q=80",
-      title: "Presidential Suite Living Area",
-      category: "Rooms",
-    },
-    {
-      id: "g3",
-      url: "https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&w=900&q=80",
-      title: "Deluxe King Bedroom",
-      category: "Rooms",
-    },
-    {
-      id: "g4",
-      url: "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=900&q=80",
-      title: "Saffron & Sea Fine Dining",
-      category: "Dining",
-    },
-    {
-      id: "g5",
-      url: "https://images.unsplash.com/photo-1540555700478-4be289fbecef?auto=format&fit=crop&w=900&q=80",
-      title: "Aurelia Wellness Spa",
-      category: "Spa",
-    },
-    {
-      id: "g6",
-      url: "https://images.unsplash.com/photo-1571896349842-33c89424de2d?auto=format&fit=crop&w=900&q=80",
-      title: "Poolside Lounge",
-      category: "Amenities",
-    },
-  ],
+  gallery: [],
 };
 
 export const ROOMS = [

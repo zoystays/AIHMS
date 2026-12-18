@@ -5,7 +5,10 @@ from decimal import Decimal
 import re
 from typing import List, Optional
 
+from pathlib import Path
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.orm import Session
 
@@ -14,6 +17,22 @@ from app.models import Property
 from app.services import booking_engine_service
 
 router = APIRouter(prefix="/api/booking-engine", tags=["Booking Engine"])
+
+
+class PublicAddonOut(BaseModel):
+    id: int
+    name: str
+    description: Optional[str] = None
+    price: float
+    pricing_type: str
+
+
+class PublicGalleryImageOut(BaseModel):
+    id: int
+    url: str
+    title: Optional[str] = None
+    sort_order: int = 0
+    is_primary: bool = False
 
 
 class PublicRatePlanOut(BaseModel):
@@ -45,7 +64,8 @@ class PublicHotelSummaryOut(BaseModel):
     star_rating: Optional[float] = None
     check_in_time: Optional[str] = None
     check_out_time: Optional[str] = None
-    gallery_images: List[str] = []
+    gallery_images: List[PublicGalleryImageOut] = []
+    addons: List[PublicAddonOut] = []
 
 
 class PublicHotelDetailOut(PublicHotelSummaryOut):
@@ -68,6 +88,11 @@ class AvailableRoomOut(BaseModel):
     rate_plans: List[AvailableRatePlanOut]
 
 
+class BookingAddonIn(BaseModel):
+    addon_id: int
+    quantity: int = Field(1, ge=1, le=20)
+
+
 class PublicBookingCreate(BaseModel):
     property_id: int
     room_type_id: int
@@ -82,6 +107,7 @@ class PublicBookingCreate(BaseModel):
     customer_phone: str = Field(..., min_length=7, max_length=40)
     payment_mode: str = Field("Postpaid", max_length=30)
     special_requests: Optional[str] = None
+    addons: List[BookingAddonIn] = []
 
     @field_validator("customer_email")
     @classmethod
@@ -102,6 +128,8 @@ class PublicBookingCreate(BaseModel):
 
 class PublicBookingOut(BaseModel):
     confirmation_token: str
+    tax_rate: Optional[float] = None
+    tax_amount: Optional[Decimal] = None
     property_id: int
     property_name: str
     room_type_id: int
@@ -208,6 +236,22 @@ def create_public_booking(payload: PublicBookingCreate, db: Session = Depends(ge
 def get_public_booking(confirmation_token: str, db: Session = Depends(get_db)):
     """Fetch booking confirmation details using the unguessable confirmation token."""
     return booking_engine_service.get_booking_by_token(db, confirmation_token)
+
+
+@router.get("/gallery/{image_id}/file")
+def serve_gallery_image_file(image_id: int, db: Session = Depends(get_db)):
+    """Serve a stored hotel gallery image from local backend storage."""
+    from app.models import PropertyGalleryImage
+
+    row = db.query(PropertyGalleryImage).filter(PropertyGalleryImage.id == image_id).first()
+    if not row or not row.public_id:
+        raise HTTPException(status_code=404, detail="Gallery image not found")
+
+    storage_root = (Path(__file__).resolve().parents[2] / "storage" / "gallery").resolve()
+    file_path = (storage_root / row.public_id).resolve()
+    if not str(file_path).startswith(str(storage_root)) or not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Gallery image file not found")
+    return FileResponse(file_path)
 
 
 class OtpSendRequest(BaseModel):

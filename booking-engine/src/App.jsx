@@ -4,6 +4,7 @@ import Header from "./components/Header";
 import HeroGallery from "./components/HeroGallery";
 import SearchBar from "./components/SearchBar";
 import RoomCard from "./components/RoomCard";
+import AddonsSection from "./components/AddonsSection";
 import BookingSummary from "./components/BookingSummary";
 import GuestAndPayment from "./components/GuestAndPayment";
 import ConfirmationScreen from "./components/ConfirmationScreen";
@@ -327,9 +328,25 @@ export default function App() {
     const subtotal = roomsTotal + addonsTotal;
     const discount = promoCode ? Math.round((subtotal * promoCode.discountPercent) / 100) : 0;
     const taxable = Math.max(0, subtotal - discount);
-    const taxMissing = selectedHotel?.tax_rate === null || selectedHotel?.tax_rate === undefined;
-    const taxRate = taxMissing ? null : Number(selectedHotel.tax_rate);
-    const taxes = taxMissing ? 0 : Math.round(taxable * (taxRate / 100));
+    const hasPropTax = selectedHotel?.tax_rate !== null && selectedHotel?.tax_rate !== undefined;
+    const propTaxRate = hasPropTax ? Number(selectedHotel.tax_rate) : null;
+    const taxes = hasPropTax
+      ? Math.round(taxable * (propTaxRate / 100))
+      : Math.round(
+          Object.values(selectedRooms).reduce((sum, { plan, qty }) => {
+            const itemNet = plan.pricePerNight * qty * nights;
+            const itemRate = plan.pricePerNight <= 7500 ? 5 : 18;
+            return sum + itemNet * (itemRate / 100);
+          }, 0) +
+            Math.max(0, addonsTotal - discount) * 0.05
+        );
+    const taxRate =
+      hasPropTax
+        ? propTaxRate
+        : taxable > 0
+        ? Number(((taxes / taxable) * 100).toFixed(2))
+        : 5;
+    const taxMissing = false;
     const total = taxable + taxes;
     return { subtotal, discount, taxes, total, taxRate, taxMissing };
   }, [selectedRooms, selectedAddons, nights, totalGuests, promoCode, selectedHotel]);
@@ -355,6 +372,7 @@ export default function App() {
         customer_phone: guestInfo.phone.trim(),
         payment_mode: paymentMethod === "hotel" ? "Postpaid" : "Online",
         special_requests: guestInfo.specialRequests || null,
+        addons: Object.values(selectedAddons).map((a) => ({ addon_id: a.id, quantity: 1 })),
       });
 
       const confirmed = await fetchBookingConfirmation(created.confirmation_token);
@@ -612,6 +630,16 @@ export default function App() {
                           onUpdateRoomQty={handleUpdateRoomQty}
                         />
                       ))
+                    )}
+
+                    {Array.isArray(selectedHotel?.addons) && selectedHotel.addons.length > 0 && (
+                      <AddonsSection
+                        addons={selectedHotel.addons}
+                        selectedAddons={selectedAddons}
+                        onToggleAddon={handleToggleAddon}
+                        nights={nights}
+                        totalGuests={totalGuests}
+                      />
                     )}
 
                     {false && Object.keys(selectedRooms).length > 0 && (

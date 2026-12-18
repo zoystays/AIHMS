@@ -1,9 +1,12 @@
 """Strictly property-scoped APIs for Hotel Owner Dashboard."""
 
+import os
+import uuid
+from pathlib import Path
 from datetime import date, timedelta
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy import case, func, select, text
 from sqlalchemy.exc import SQLAlchemyError
@@ -17,6 +20,7 @@ from app.models import (
     HotelOwnership,
     HotelSetting,
     Property,
+    PropertyGalleryImage,
     RatePlan,
     RoomType,
     User,
@@ -773,6 +777,137 @@ def owner_get_profile(
     }
 
 
+ALLOWED_IMAGE_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
+MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB
+GALLERY_STORAGE_ROOT = Path(__file__).resolve().parents[2] / "storage" / "gallery"
+
+
+def _is_valid_image_bytes(content: bytes, content_type: str) -> bool:
+    if content_type == "image/jpeg":
+        return content.startswith(b"\xff\xd8\xff")
+    if content_type == "image/png":
+        return content.startswith(b"\x89PNG\r\n\x1a\n")
+    if content_type == "image/webp":
+        return content[:4] == b"RIFF" and content[8:12] == b"WEBP"
+    return False
+
+
+@router.get("/gallery")
+def list_property_gallery_images(
+    request: Request,
+    property_id: int | None = Query(default=None),
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    user, session_row = session_ctx
+    active_prop_id = get_active_hotel_access_property_id(request, user, session_row)
+    prop = resolve_hotel_context(db, user, session_row, property_id, active_property_id=active_prop_id)
+    rows = (
+        db.query(PropertyGalleryImage)
+        .filter(PropertyGalleryImage.property_id == prop.id)
+        .order_by(PropertyGalleryImage.is_primary.desc(), PropertyGalleryImage.sort_order.asc(), PropertyGalleryImage.id.asc())
+        .all()
+    )
+    return [
+        {
+            "id": r.id,
+            "property_id": r.property_id,
+            "url": r.image_url,
+            "title": r.title,
+            "sort_order": r.sort_order,
+            "is_primary": bool(r.is_primary),
+        }
+        for r in rows
+    ]
+
+
+@router.post("/gallery", status_code=status.HTTP_201_CREATED)
+def upload_property_gallery_image(
+    request: Request,
+    file: UploadFile = File(...),
+    title: str | None = Form(default=None),
+    sort_order: int = Form(default=0),
+    is_primary: bool = Form(default=False),
+    property_id: int | None = Query(default=None),
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    user, session_row = session_ctx
+    active_prop_id = get_active_hotel_access_property_id(request, user, session_row)
+    prop = resolve_hotel_context(db, user, session_row, property_id, active_property_id=active_prop_id)
+
+    content_type = (file.content_type or "").lower()
+    if content_type not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(status_code=422, detail="Unsupported image type. Allowed: JPEG, PNG, WEBP.")
+
+    content = file.file.read(MAX_IMAGE_BYTES + 1)
+    if len(content) > MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=422, detail="Image size exceeds 5 MB limit.")
+    if not content or not _is_valid_image_bytes(content, content_type):
+        raise HTTPException(status_code=422, detail="Invalid or corrupted image content.")
+
+    ext = ALLOWED_IMAGE_TYPES[content_type]
+    rel_path = f"property_{prop.id}/{uuid.uuid4().hex}{ext}"
+    dest_path = (GALLERY_STORAGE_ROOT / rel_path).resolve()
+    if not str(dest_path).startswith(str(GALLERY_STORAGE_ROOT.resolve())):
+        raise HTTPException(status_code=400, detail="Invalid storage path.")
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    dest_path.write_bytes(content)
+
+    row = PropertyGalleryImage(
+        property_id=prop.id,
+        image_url="",
+        public_id=rel_path,
+        title=(title or "").strip() or None,
+        sort_order=sort_order,
+        is_primary=is_primary,
+    )
+    db.add(row)
+    db.flush()
+    row.image_url = f"/api/booking-engine/gallery/{row.id}/file"
+    db.commit()
+    db.refresh(row)
+
+    return {
+        "id": row.id,
+        "property_id": row.property_id,
+        "url": row.image_url,
+        "title": row.title,
+        "sort_order": row.sort_order,
+        "is_primary": bool(row.is_primary),
+    }
+
+
+@router.delete("/gallery/{image_id}")
+def delete_property_gallery_image(
+    image_id: int,
+    request: Request,
+    property_id: int | None = Query(default=None),
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    user, session_row = session_ctx
+    active_prop_id = get_active_hotel_access_property_id(request, user, session_row)
+    prop = resolve_hotel_context(db, user, session_row, property_id, active_property_id=active_prop_id)
+
+    row = (
+        db.query(PropertyGalleryImage)
+        .filter(PropertyGalleryImage.id == image_id, PropertyGalleryImage.property_id == prop.id)
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Gallery image not found for this property.")
+
+    if row.public_id:
+        file_path = (GALLERY_STORAGE_ROOT / row.public_id).resolve()
+        if str(file_path).startswith(str(GALLERY_STORAGE_ROOT.resolve())) and file_path.exists():
+            os.remove(file_path)
+
+    db.delete(row)
+    db.commit()
+    return {"deleted": True, "id": image_id, "property_id": prop.id}
+
+
 @router.put("/profile")
 def owner_update_profile(
     payload: OwnerProfileUpdateRequest,
@@ -794,3 +929,134 @@ def owner_update_profile(
         "property_id": prop.id,
         "property_name": prop.name,
     }
+
+
+ALLOWED_IMAGE_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
+MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB
+GALLERY_STORAGE_ROOT = Path(__file__).resolve().parents[2] / "storage" / "gallery"
+
+
+def _is_valid_image_bytes(content: bytes, content_type: str) -> bool:
+    if content_type == "image/jpeg":
+        return content.startswith(b"\xff\xd8\xff")
+    if content_type == "image/png":
+        return content.startswith(b"\x89PNG\r\n\x1a\n")
+    if content_type == "image/webp":
+        return content[:4] == b"RIFF" and content[8:12] == b"WEBP"
+    return False
+
+
+@router.get("/gallery")
+def list_property_gallery_images(
+    request: Request,
+    property_id: int | None = Query(default=None),
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    user, session_row = session_ctx
+    active_prop_id = get_active_hotel_access_property_id(request, user, session_row)
+    prop = resolve_hotel_context(db, user, session_row, property_id, active_property_id=active_prop_id)
+    rows = (
+        db.query(PropertyGalleryImage)
+        .filter(PropertyGalleryImage.property_id == prop.id)
+        .order_by(PropertyGalleryImage.is_primary.desc(), PropertyGalleryImage.sort_order.asc(), PropertyGalleryImage.id.asc())
+        .all()
+    )
+    return [
+        {
+            "id": r.id,
+            "property_id": r.property_id,
+            "url": r.image_url,
+            "title": r.title,
+            "sort_order": r.sort_order,
+            "is_primary": bool(r.is_primary),
+        }
+        for r in rows
+    ]
+
+
+@router.post("/gallery", status_code=status.HTTP_201_CREATED)
+def upload_property_gallery_image(
+    request: Request,
+    file: UploadFile = File(...),
+    title: str | None = Form(default=None),
+    sort_order: int = Form(default=0),
+    is_primary: bool = Form(default=False),
+    property_id: int | None = Query(default=None),
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    user, session_row = session_ctx
+    active_prop_id = get_active_hotel_access_property_id(request, user, session_row)
+    prop = resolve_hotel_context(db, user, session_row, property_id, active_property_id=active_prop_id)
+
+    content_type = (file.content_type or "").lower()
+    if content_type not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(status_code=422, detail="Unsupported image type. Allowed: JPEG, PNG, WEBP.")
+
+    content = file.file.read(MAX_IMAGE_BYTES + 1)
+    if len(content) > MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=422, detail="Image size exceeds 5 MB limit.")
+    if not content or not _is_valid_image_bytes(content, content_type):
+        raise HTTPException(status_code=422, detail="Invalid or corrupted image content.")
+
+    ext = ALLOWED_IMAGE_TYPES[content_type]
+    rel_path = f"property_{prop.id}/{uuid.uuid4().hex}{ext}"
+    dest_path = (GALLERY_STORAGE_ROOT / rel_path).resolve()
+    if not str(dest_path).startswith(str(GALLERY_STORAGE_ROOT.resolve())):
+        raise HTTPException(status_code=400, detail="Invalid storage path.")
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    dest_path.write_bytes(content)
+
+    row = PropertyGalleryImage(
+        property_id=prop.id,
+        image_url="",
+        public_id=rel_path,
+        title=(title or "").strip() or None,
+        sort_order=sort_order,
+        is_primary=is_primary,
+    )
+    db.add(row)
+    db.flush()
+    row.image_url = f"/api/booking-engine/gallery/{row.id}/file"
+    db.commit()
+    db.refresh(row)
+
+    return {
+        "id": row.id,
+        "property_id": row.property_id,
+        "url": row.image_url,
+        "title": row.title,
+        "sort_order": row.sort_order,
+        "is_primary": bool(row.is_primary),
+    }
+
+
+@router.delete("/gallery/{image_id}")
+def delete_property_gallery_image(
+    image_id: int,
+    request: Request,
+    property_id: int | None = Query(default=None),
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    user, session_row = session_ctx
+    active_prop_id = get_active_hotel_access_property_id(request, user, session_row)
+    prop = resolve_hotel_context(db, user, session_row, property_id, active_property_id=active_prop_id)
+
+    row = (
+        db.query(PropertyGalleryImage)
+        .filter(PropertyGalleryImage.id == image_id, PropertyGalleryImage.property_id == prop.id)
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Gallery image not found for this property.")
+
+    if row.public_id:
+        file_path = (GALLERY_STORAGE_ROOT / row.public_id).resolve()
+        if str(file_path).startswith(str(GALLERY_STORAGE_ROOT.resolve())) and file_path.exists():
+            os.remove(file_path)
+
+    db.delete(row)
+    db.commit()
+    return {"deleted": True, "id": image_id, "property_id": prop.id}

@@ -461,7 +461,118 @@ def test_multi_room_allocation_and_booking_occupancy_guard():
     assert res_bypass.status_code == 422
 
 
+def test_gallery_and_addon_property_isolation_and_pricing():
+    from app.models import Booking, BookingAddon, PropertyAddon, PropertyGalleryImage
+
+    prop_a, room_a, plan_a = _seed_property()
+    with TestingSessionLocal() as db:
+        prop_b = Property(
+            name="Other Resort",
+            slug="other-resort",
+            city="Goa",
+            state="GA",
+            postal_code="403001",
+            total_rooms=5,
+            tax_rate=Decimal("12.00"),
+            is_active=True,
+        )
+        db.add(prop_b)
+        db.flush()
+
+        db.add(PropertyGalleryImage(property_id=prop_a, image_url="https://example.com/a1.jpg", title="A1"))
+        db.add(PropertyGalleryImage(property_id=prop_b.id, image_url="https://example.com/b1.jpg", title="B1"))
+
+        addon_a = PropertyAddon(
+            property_id=prop_a,
+            name="Breakfast",
+            description="Buffet",
+            price=Decimal("500.00"),
+            pricing_type="per_person",
+            is_active=True,
+        )
+        addon_b = PropertyAddon(
+            property_id=prop_b.id,
+            name="Goa Ferry",
+            description="Transfer",
+            price=Decimal("1000.00"),
+            pricing_type="fixed",
+            is_active=True,
+        )
+        db.add_all([addon_a, addon_b])
+        db.commit()
+        addon_a_id = addon_a.id
+        addon_b_id = addon_b.id
+        prop_b_id = prop_b.id
+
+    from app.services import booking_engine_service
+    booking_engine_service.clear_metadata_cache()
+
+    # Gallery & Add-on isolation on hotel details
+    res_a = client.get(f"/api/booking-engine/hotels/{prop_a}")
+    assert res_a.status_code == 200
+    data_a = res_a.json()
+    assert [g["url"] for g in data_a["gallery_images"]] == ["https://example.com/a1.jpg"]
+    assert [a["name"] for a in data_a["addons"]] == ["Breakfast"]
+
+    res_b = client.get(f"/api/booking-engine/hotels/{prop_b_id}")
+    assert res_b.status_code == 200
+    data_b = res_b.json()
+    assert [g["url"] for g in data_b["gallery_images"]] == ["https://example.com/b1.jpg"]
+    assert [a["name"] for a in data_b["addons"]] == ["Goa Ferry"]
+
+    # Cross-property add-on rejected with 422
+    res_cross = client.post(
+        "/api/booking-engine/bookings",
+        json={
+            "property_id": prop_a,
+            "room_type_id": room_a,
+            "rate_plan_id": plan_a,
+            "check_in": "2026-12-20",
+            "check_out": "2026-12-22",
+            "num_rooms": 1,
+            "adults": 2,
+            "children": 0,
+            "customer_name": "Cross Addon",
+            "customer_email": "cross@example.com",
+            "customer_phone": "+919876543210",
+            "payment_mode": "Postpaid",
+            "addons": [{"addon_id": addon_b_id, "quantity": 1}],
+        },
+    )
+    assert res_cross.status_code == 422
+
+    # Valid add-on: 2 nights * 5000 = 10000 + (500 * 2 adults) = 11000; 12% tax = 1320
+    res_ok = client.post(
+        "/api/booking-engine/bookings",
+        json={
+            "property_id": prop_a,
+            "room_type_id": room_a,
+            "rate_plan_id": plan_a,
+            "check_in": "2026-12-20",
+            "check_out": "2026-12-22",
+            "num_rooms": 1,
+            "adults": 2,
+            "children": 0,
+            "customer_name": "Addon Guest",
+            "customer_email": "addon@example.com",
+            "customer_phone": "+919876543210",
+            "payment_mode": "Postpaid",
+            "addons": [{"addon_id": addon_a_id, "quantity": 1}],
+        },
+    )
+    assert res_ok.status_code == 201
+    with TestingSessionLocal() as db:
+        b = db.query(Booking).filter(Booking.property_id == prop_a).order_by(Booking.id.desc()).first()
+        assert b is not None
+        assert b.tax == Decimal("1320.00")
+        saved_addons = db.query(BookingAddon).filter(BookingAddon.booking_id == b.id).all()
+        assert len(saved_addons) == 1
+        assert saved_addons[0].total_price == Decimal("1000.00")
+
+
 def test_missing_tax_rate_blocks_booking():
+    from app.models import Booking
+
     prop_id, room_id, plan_id = _seed_property()
     db = TestingSessionLocal()
     prop = db.query(Property).filter(Property.id == prop_id).first()
@@ -469,7 +580,8 @@ def test_missing_tax_rate_blocks_booking():
     db.commit()
     db.close()
 
-    res = client.post(
+    # 1. Nightly rate 5000 (<= 7500) -> 5% GST -> 2 nights * 5000 = 10000, tax = 500.00
+    res_low = client.post(
         "/api/booking-engine/bookings",
         json={
             "property_id": prop_id,
@@ -480,15 +592,18 @@ def test_missing_tax_rate_blocks_booking():
             "num_rooms": 1,
             "adults": 2,
             "children": 0,
-            "customer_name": "Tax Missing Test",
-            "customer_email": "taxmissing@example.com",
+            "customer_name": "Slab 5 Test",
+            "customer_email": "slab5@example.com",
             "customer_phone": "+919876543210",
             "payment_mode": "Postpaid",
         },
     )
-    assert res.status_code == 422
-    assert "Tax configuration missing" in res.json()["detail"]
+    assert res_low.status_code == 201
+    low_data = res_low.json()
+    assert low_data["tax_rate"] == 5.0
+    assert Decimal(str(low_data["tax_amount"])) == Decimal("500.00")
 
+    # 2. Property-specific tax_rate override (18%) -> tax = 1800.00
     db = TestingSessionLocal()
     prop = db.query(Property).filter(Property.id == prop_id).first()
     prop.tax_rate = Decimal("18.00")
@@ -519,4 +634,59 @@ def test_missing_tax_rate_blocks_booking():
         b = db.query(Booking).filter(Booking.property_id == prop_id).order_by(Booking.id.desc()).first()
         assert b is not None
         assert b.tax == Decimal("1800.00")
+
+
+def test_gst_boundary_7500_and_7501_and_multi_room():
+    from app.models import Property
+    from app.services.booking_engine_service import resolve_effective_tax_rate
+
+    prop_null = Property(name="Slab Hotel", slug="slab-hotel", city="X", tax_rate=None)
+    assert resolve_effective_tax_rate(prop_null, Decimal("7500.00")) == Decimal("5.0")
+    assert resolve_effective_tax_rate(prop_null, Decimal("7501.00")) == Decimal("18.0")
+
+    prop_id, room_id, plan_id = _seed_property()
+    with TestingSessionLocal() as db:
+        prop = db.query(Property).filter(Property.id == prop_id).first()
+        prop.tax_rate = None
+        db.commit()
+
+    # 2 rooms * 2 nights * 5000 = 20000; 5% GST = 1000.00
+    res_multi = client.post(
+        "/api/booking-engine/bookings",
+        json={
+            "property_id": prop_id,
+            "room_type_id": room_id,
+            "rate_plan_id": plan_id,
+            "check_in": "2026-12-20",
+            "check_out": "2026-12-22",
+            "num_rooms": 2,
+            "adults": 2,
+            "children": 0,
+            "customer_name": "Multi Room Slab",
+            "customer_email": "multislab@example.com",
+            "customer_phone": "+919876543210",
+            "payment_mode": "Postpaid",
+        },
+    )
+    assert res_multi.status_code == 201
+    data = res_multi.json()
+    assert data["tax_rate"] == 5.0
+    assert Decimal(str(data["tax_amount"])) == Decimal("1000.00")
+
+
+def test_mixed_rate_multi_room_gst_calculation():
+    from app.models import Property
+    from app.services.booking_engine_service import resolve_effective_tax_rate
+
+    prop_null = Property(name="Mixed Slab", slug="mixed-slab", city="X", tax_rate=None)
+    # Room 1: 5000/night * 2 nights = 10000 at 5% = 500.00
+    r1_rate = resolve_effective_tax_rate(prop_null, Decimal("5000.00"))
+    r1_tax = (Decimal("10000.00") * (r1_rate / Decimal("100"))).quantize(Decimal("0.01"))
+    # Room 2: 10000/night * 2 nights = 20000 at 18% = 3600.00
+    r2_rate = resolve_effective_tax_rate(prop_null, Decimal("10000.00"))
+    r2_tax = (Decimal("20000.00") * (r2_rate / Decimal("100"))).quantize(Decimal("0.01"))
+
+    assert r1_rate == Decimal("5.0")
+    assert r2_rate == Decimal("18.0")
+    assert r1_tax + r2_tax == Decimal("4100.00")
 

@@ -55,6 +55,56 @@ class Property(Base):
     room_types: Mapped[list["RoomType"]] = relationship(
         back_populates="property", cascade="all, delete-orphan", order_by="RoomType.sort_order"
     )
+    gallery_images: Mapped[list["PropertyGalleryImage"]] = relationship(
+        back_populates="property", cascade="all, delete-orphan", order_by="PropertyGalleryImage.sort_order"
+    )
+
+
+class PropertyGalleryImage(Base):
+    """Per-property hotel gallery image metadata."""
+
+    __tablename__ = "property_gallery_images"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    property_id: Mapped[int] = mapped_column(ForeignKey("properties.property_id", ondelete="CASCADE"), nullable=False, index=True)
+    image_url: Mapped[str] = mapped_column(String(512), nullable=False)
+    public_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    title: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    is_primary: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
+
+    property: Mapped["Property"] = relationship(back_populates="gallery_images")
+
+
+class PropertyAddon(Base):
+    """Per-property booking add-on (e.g., Breakfast, Airport Pickup, Extra Bed)."""
+
+    __tablename__ = "property_addons"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    property_id: Mapped[int] = mapped_column(ForeignKey("properties.property_id", ondelete="CASCADE"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    price: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    pricing_type: Mapped[str] = mapped_column(String(30), nullable=False, default="fixed")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class BookingAddon(Base):
+    """Persisted add-on line item for a confirmed booking."""
+
+    __tablename__ = "booking_addons"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    booking_id: Mapped[int] = mapped_column(ForeignKey("bookings.booking_id", ondelete="CASCADE"), nullable=False, index=True)
+    addon_id: Mapped[int] = mapped_column(ForeignKey("property_addons.id", ondelete="RESTRICT"), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    pricing_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    unit_price: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    total_price: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
 
 
 class RoomType(Base):
