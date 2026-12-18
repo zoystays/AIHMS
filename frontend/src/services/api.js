@@ -400,7 +400,51 @@ export const adminApi = {
       body: JSON.stringify(body),
     });
     invalidateApiCache('/rooms/inventory');
+    invalidateApiCache('/rates');
+    invalidateApiCache('/hotel-admin/');
     invalidateApiCache('/super-admin/');
+    return res;
+  },
+
+  async getRoomBlocks({ propertyId, statusFilter = 'active' } = {}) {
+    const params = new URLSearchParams({ status_filter: statusFilter });
+    const resolvedPropId = propertyId || getActiveOwnerPropertyId();
+    if (resolvedPropId) params.set('property_id', String(resolvedPropId));
+    return request(`/rooms/blocks?${params.toString()}`);
+  },
+
+  async createRoomBlock({ propertyId, roomTypeId, quantity, startDate, endDate, reason, notes = '' }) {
+    const body = {
+      room_type_id: roomTypeId,
+      quantity: Number(quantity),
+      start_date: startDate,
+      end_date: endDate,
+      reason,
+      notes,
+    };
+    const resolvedPropId = propertyId || getActiveOwnerPropertyId();
+    if (resolvedPropId) body.property_id = Number(resolvedPropId);
+    const res = await request('/rooms/blocks', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+    invalidateApiCache('/rooms/');
+    invalidateApiCache('/rates');
+    invalidateApiCache('/hotel-admin/');
+    return res;
+  },
+
+  async releaseRoomBlock({ propertyId, blockId }) {
+    const params = new URLSearchParams();
+    const resolvedPropId = propertyId || getActiveOwnerPropertyId();
+    if (resolvedPropId) params.set('property_id', String(resolvedPropId));
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const res = await request(`/rooms/blocks/${encodeURIComponent(blockId)}/release${qs}`, {
+      method: 'POST',
+    });
+    invalidateApiCache('/rooms/');
+    invalidateApiCache('/rates');
+    invalidateApiCache('/hotel-admin/');
     return res;
   },
 
@@ -630,6 +674,16 @@ export const hotelOwnerApi = {
 
   async getRates() {
     return request(withOwnerProperty('/hotel-admin/rates'));
+  },
+
+  async updateBaseRates(updates) {
+    const res = await request(withOwnerProperty('/hotel-admin/rates/base'), {
+      method: 'PUT',
+      body: JSON.stringify({ updates }),
+    });
+    invalidateApiCache('/hotel-admin/rates');
+    invalidateApiCache('/rates');
+    return res;
   },
 
   async getBookings({ search = '', status = 'all' } = {}) {

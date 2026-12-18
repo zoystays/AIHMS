@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { BedDouble, CheckCircle2, Save } from 'lucide-react';
+import { BedDouble, CheckCircle2, ChevronLeft, ChevronRight, RotateCcw, Save } from 'lucide-react';
 import { adminApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { TableSkeleton } from '../components/common/Skeleton';
@@ -12,6 +12,28 @@ function todayIso() {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
+}
+
+function shiftIsoDate(iso, deltaDays) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec((iso || '').trim());
+  if (!match) return todayIso();
+  const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  d.setDate(d.getDate() + deltaDays);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function formatDateCol(iso) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec((iso || '').trim());
+  if (!match) return { weekday: '', dayNum: iso, monthShort: '' };
+  const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return {
+    weekday: d.toLocaleDateString('en-US', { weekday: 'short' }),
+    dayNum: match[3],
+    monthShort: d.toLocaleDateString('en-US', { month: 'short' }),
+  };
 }
 
 export default function UpdateRoomsPage() {
@@ -142,7 +164,19 @@ export default function UpdateRoomsPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setSaveResult(null);
+              setStartDate((prev) => shiftIsoDate(prev, -7));
+            }}
+            aria-label="Previous 7 days"
+            className="p-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 cursor-pointer"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+
           <BookingCalendarPicker
             value={startDate}
             onChange={(nextDate) => {
@@ -156,6 +190,32 @@ export default function UpdateRoomsPage() {
 
           <button
             type="button"
+            onClick={() => {
+              setSaveResult(null);
+              setStartDate((prev) => shiftIsoDate(prev, 7));
+            }}
+            aria-label="Next 7 days"
+            className="p-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 cursor-pointer"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setEdits({});
+              setError('');
+              setSaveResult(null);
+              setStartDate(todayIso());
+            }}
+            className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Reset</span>
+          </button>
+
+          <button
+            type="button"
             disabled={saving || dirtyCount === 0}
             onClick={handleSave}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0E63C6] hover:bg-[#0B53A8] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold transition-colors cursor-pointer"
@@ -164,8 +224,8 @@ export default function UpdateRoomsPage() {
             {saving
               ? 'Saving...'
               : dirtyCount > 0
-                ? `Save Inventory (${dirtyCount})`
-                : 'Save Inventory'}
+                ? `Save (${dirtyCount})`
+                : 'Save'}
           </button>
         </div>
       </div>
@@ -188,23 +248,28 @@ export default function UpdateRoomsPage() {
 
       <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[760px]">
+          <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-slate-200 bg-[#F8FAFC] text-[11.5px] font-semibold text-slate-500 uppercase tracking-wider">
-                <th className="py-3 px-4">Room Category</th>
-                <th className="py-3 px-4">Total</th>
-                {dates.map((d) => (
-                  <th key={d} className="py-3 px-3 text-center">
-                    {d}
-                  </th>
-                ))}
+              <tr className="border-b border-slate-200 bg-[#F8FAFC] text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                <th className="py-3 px-3.5">Room</th>
+                <th className="py-3 px-3">Total</th>
+                {dates.map((d) => {
+                  const hdr = formatDateCol(d);
+                  return (
+                    <th key={d} className="py-2.5 px-2 text-center bg-[#F8FAFC]">
+                      <div className="text-[10px] font-semibold text-slate-500">{hdr.weekday}</div>
+                      <div className="text-[13px] font-bold text-slate-900 leading-tight">{hdr.dayNum}</div>
+                      <div className="text-[10px] font-medium text-slate-500">{hdr.monthShort}</div>
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-[13px]">
               {loading ? (
                 <tr>
                   <td colSpan={2 + Math.max(dates.length, 1)} className="p-0">
-                    <TableSkeleton rows={5} cols={Math.min(8, 2 + Math.max(dates.length, 1))} />
+                    <TableSkeleton rows={5} cols={Math.min(9, 2 + Math.max(dates.length, 1))} />
                   </td>
                 </tr>
               ) : filteredRooms.length === 0 ? (
@@ -215,43 +280,80 @@ export default function UpdateRoomsPage() {
                   </td>
                 </tr>
               ) : (
-                filteredRooms.map((rt) => (
-                  <tr key={rt.id} className="hover:bg-slate-50/70 transition-colors">
-                    <td className="py-3.5 px-4">
-                      <div className="font-semibold text-slate-900">{rt.name}</div>
-                      <div className="font-mono text-[11px] text-slate-400">{rt.id}</div>
-                    </td>
-                    <td className="py-3.5 px-4 font-semibold text-slate-700">
-                      {rt.total_rooms} units
+                <>
+                  {filteredRooms.map((rt) => (
+                    <tr key={rt.id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="py-3 px-3.5">
+                        <div className="font-semibold text-slate-900">{rt.name}</div>
+                        <div className="font-mono text-[11px] text-slate-400">{rt.id}</div>
+                      </td>
+                      <td className="py-3 px-3 font-semibold text-slate-700 whitespace-nowrap">
+                        {rt.total_rooms} units
+                      </td>
+                      {dates.map((d) => {
+                        const key = `${rt.id}|${d}`;
+                        const currentVal =
+                          key in edits ? edits[key] : (grid?.inventory?.[key] ?? rt.total_rooms);
+                        const isDirty = key in edits;
+                        return (
+                          <td key={key} className="py-2.5 px-1.5 text-center bg-white">
+                            <input
+                              type="number"
+                              min={0}
+                              max={rt.total_rooms}
+                              step={1}
+                              value={currentVal}
+                              onChange={(e) =>
+                                handleCellChange(rt.id, d, rt.total_rooms, e.target.value)
+                              }
+                              aria-label={`${rt.name} availability on ${d}`}
+                              className={`w-14 px-1.5 py-1.5 text-center rounded-lg border text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#0E63C6]/20 ${
+                                isDirty
+                                  ? 'border-[#0E63C6] bg-blue-50/60 text-[#0E63C6]'
+                                  : 'border-slate-200 bg-white text-slate-800'
+                              }`}
+                            />
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+
+                  <tr className="bg-slate-50/80 border-t border-slate-200">
+                    <td colSpan={2} className="py-2.5 px-3.5 font-semibold text-slate-800">
+                      Total Available Rooms
                     </td>
                     {dates.map((d) => {
-                      const key = `${rt.id}|${d}`;
-                      const currentVal =
-                        key in edits ? edits[key] : (grid?.inventory?.[key] ?? rt.total_rooms);
-                      const isDirty = key in edits;
+                      const summaryAvail = grid?.daily_summary?.[d]?.total_available_rooms;
+                      const computedAvail =
+                        summaryAvail !== undefined
+                          ? summaryAvail
+                          : (grid?.room_types || []).reduce(
+                              (sum, rt) => sum + Number(grid?.inventory?.[`${rt.id}|${d}`] ?? rt.total_rooms ?? 0),
+                              0
+                            );
                       return (
-                        <td key={key} className="py-2.5 px-2 text-center">
-                          <input
-                            type="number"
-                            min={0}
-                            max={rt.total_rooms}
-                            step={1}
-                            value={currentVal}
-                            onChange={(e) =>
-                              handleCellChange(rt.id, d, rt.total_rooms, e.target.value)
-                            }
-                            aria-label={`${rt.name} availability on ${d}`}
-                            className={`w-16 px-2 py-1.5 text-center rounded-lg border text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#0E63C6]/20 ${
-                              isDirty
-                                ? 'border-[#0E63C6] bg-blue-50/60 text-[#0E63C6]'
-                                : 'border-slate-200 bg-white text-slate-800'
-                            }`}
-                          />
+                        <td key={`summary-avail-${d}`} className="py-2.5 px-1.5 text-center font-bold text-slate-900">
+                          {computedAvail}
                         </td>
                       );
                     })}
                   </tr>
-                ))
+
+                  <tr className="bg-[#F8FAFC] border-t border-slate-200">
+                    <td colSpan={2} className="py-2.5 px-3.5 font-semibold text-slate-700">
+                      Occupancy Percentage
+                    </td>
+                    {dates.map((d) => {
+                      const pct = Number(grid?.daily_summary?.[d]?.occupancy_pct ?? 0);
+                      return (
+                        <td key={`summary-occ-${d}`} className="py-2.5 px-1.5 text-center font-bold text-[#0E63C6]">
+                          {pct}%
+                        </td>
+                      );
+                    })}
+                  </tr>
+                </>
               )}
             </tbody>
           </table>

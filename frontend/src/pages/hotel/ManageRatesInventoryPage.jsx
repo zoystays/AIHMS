@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BedDouble, CheckCircle2, ChevronDown, ChevronRight, Lock, RotateCcw, Save, Unlock } from 'lucide-react';
+import { BedDouble, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Lock, RotateCcw, Save, X } from 'lucide-react';
 import { adminApi } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import BookingCalendarPicker from '../../components/common/BookingCalendarPicker';
@@ -8,6 +8,17 @@ import { TableSkeleton } from '../../components/common/Skeleton';
 
 function todayIso() {
   const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function shiftIsoDate(iso, deltaDays) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec((iso || '').trim());
+  if (!match) return todayIso();
+  const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  d.setDate(d.getDate() + deltaDays);
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
@@ -72,7 +83,8 @@ export default function ManageRatesInventoryPage() {
   const [error, setError] = useState('');
   const [saveMessage, setSaveMessage] = useState('');
   const [collapsedRooms, setCollapsedRooms] = useState({});
-  const [unblockingKey, setUnblockingKey] = useState('');
+  const [expandedInventory, setExpandedInventory] = useState({});
+  const [bookingModal, setBookingModal] = useState(null);
   const requestSeqRef = useRef(0);
 
   const loadGrid = useCallback(async (dateStr) => {
@@ -82,7 +94,7 @@ export default function ManageRatesInventoryPage() {
     try {
       const data = await adminApi.getRatesGrid({
         startDate: dateStr,
-        days: 14,
+        days: 7,
       });
       if (reqId !== requestSeqRef.current) return;
       setGrid(data);
@@ -104,11 +116,29 @@ export default function ManageRatesInventoryPage() {
     loadGrid(startDate);
   }, [startDate, activePropertyId, loadGrid]);
 
+  const dirtyCount = Object.keys(rateEdits).length + Object.keys(invEdits).length;
+
+  useEffect(() => {
+    const handleRefreshIfClean = () => {
+      if (document.visibilityState === 'visible' && !saving && dirtyCount === 0) {
+        loadGrid(startDate);
+      }
+    };
+    window.addEventListener('focus', handleRefreshIfClean);
+    document.addEventListener('visibilitychange', handleRefreshIfClean);
+    return () => {
+      window.removeEventListener('focus', handleRefreshIfClean);
+      document.removeEventListener('visibilitychange', handleRefreshIfClean);
+    };
+  }, [startDate, saving, dirtyCount, loadGrid]);
+
   const toggleRoom = (roomCode) => {
     setCollapsedRooms((prev) => ({ ...prev, [roomCode]: !prev[roomCode] }));
   };
 
-  const dirtyCount = Object.keys(rateEdits).length + Object.keys(invEdits).length;
+  const toggleInventory = (roomCode) => {
+    setExpandedInventory((prev) => ({ ...prev, [roomCode]: !prev[roomCode] }));
+  };
 
   const handleRateChange = (roomCode, planCode, dateIso, origRate, rawVal) => {
     setSaveMessage('');
@@ -226,31 +256,6 @@ export default function ManageRatesInventoryPage() {
     }
   };
 
-  const handleUnblock = async (roomCode, stayDate, totalRooms) => {
-    const key = `${roomCode}|${stayDate}`;
-    if (unblockingKey || saving) return;
-    setUnblockingKey(key);
-    setError('');
-    setSaveMessage('');
-    try {
-      await adminApi.saveRoomsInventory({
-        updates: [
-          {
-            room_type_id: roomCode,
-            stay_date: stayDate,
-            available_rooms: Math.max(1, Number(totalRooms || 1)),
-          },
-        ],
-      });
-      await loadGrid(startDate);
-      setSaveMessage(`Unblocked ${roomCode} on ${stayDate}.`);
-    } catch (err) {
-      setError(err?.message || 'Failed to unblock inventory.');
-    } finally {
-      setUnblockingKey('');
-    }
-  };
-
   const groupedRoomCategories = useMemo(() => {
     return (grid?.room_types || []).map((rt) => {
       const mealMap = new Map();
@@ -283,7 +288,7 @@ export default function ManageRatesInventoryPage() {
     });
   }, [grid]);
 
-  const dates = grid?.dates || [];
+  const dates = (grid?.dates || []).slice(0, 7);
 
   return (
     <div className="space-y-4 max-w-[1440px] mx-auto">
@@ -297,7 +302,19 @@ export default function ManageRatesInventoryPage() {
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setSaveMessage('');
+              setStartDate((prev) => shiftIsoDate(prev, -7));
+            }}
+            aria-label="Previous 7 days"
+            className="p-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 cursor-pointer"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+
           <BookingCalendarPicker
             value={startDate}
             onChange={(nextDate) => {
@@ -306,8 +323,20 @@ export default function ManageRatesInventoryPage() {
                 setStartDate(nextDate);
               }
             }}
-            ariaLabel="Calendar start date"
+            ariaLabel="Start date"
           />
+
+          <button
+            type="button"
+            onClick={() => {
+              setSaveMessage('');
+              setStartDate((prev) => shiftIsoDate(prev, 7));
+            }}
+            aria-label="Next 7 days"
+            className="p-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 cursor-pointer"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
 
           {dirtyCount > 0 && (
             <button
@@ -332,8 +361,8 @@ export default function ManageRatesInventoryPage() {
               {saving
                 ? 'Saving...'
                 : dirtyCount > 0
-                  ? `Save Changes (${dirtyCount})`
-                  : 'Save Changes'}
+                  ? `Save (${dirtyCount})`
+                  : 'Save'}
             </span>
           </button>
         </div>
@@ -360,13 +389,13 @@ export default function ManageRatesInventoryPage() {
           <table className="w-full text-left border-collapse text-[12.5px]">
             <thead>
               <tr className="border-b border-slate-300 bg-[#F4F6F9] text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                <th className="sticky left-0 z-20 bg-[#F4F6F9] py-3 px-3.5 min-w-[185px] border-r border-slate-200">
+                <th className="sticky left-0 z-20 bg-[#F4F6F9] py-3 px-2.5 w-[140px] min-w-[140px] border-r border-slate-200">
                   Room Category
                 </th>
-                <th className="sticky left-[185px] z-20 bg-[#F4F6F9] py-3 px-3 min-w-[115px] border-r border-slate-200">
+                <th className="sticky left-[140px] z-20 bg-[#F4F6F9] py-3 px-2 w-[85px] min-w-[85px] border-r border-slate-200">
                   Meal Plan
                 </th>
-                <th className="sticky left-[300px] z-20 bg-[#F4F6F9] py-3 px-3 min-w-[155px] border-r border-slate-300">
+                <th className="sticky left-[225px] z-20 bg-[#F4F6F9] py-3 px-2.5 w-[125px] min-w-[125px] border-r border-slate-300">
                   Occupancy / Base
                 </th>
                 {dates.map((d) => {
@@ -374,9 +403,7 @@ export default function ManageRatesInventoryPage() {
                   return (
                     <th
                       key={d}
-                      className={`py-2.5 px-2.5 text-center min-w-[92px] border-r border-slate-200 last:border-r-0 ${
-                        hdr.isWeekend ? 'bg-amber-50/60 text-amber-800' : ''
-                      }`}
+                      className="py-2 px-1.5 text-center min-w-[68px] border-r border-slate-200 last:border-r-0"
                     >
                       <div className="text-[10px] font-semibold opacity-75">{hdr.weekday}</div>
                       <div className="text-[13px] font-bold text-slate-900 leading-tight">
@@ -409,7 +436,10 @@ export default function ManageRatesInventoryPage() {
               ) : (
                 groupedRoomCategories.map((rt, roomIdx) => {
                   const isCollapsed = Boolean(collapsedRooms[rt.id]);
-                  const roomSpan = isCollapsed ? 1 : 1 + rt.totalRateRows;
+                  const isInvExpanded = Boolean(expandedInventory[rt.id]);
+                  const invSubRows = isInvExpanded ? 3 : 0;
+                  const rateRowsCount = isCollapsed ? 0 : rt.totalRateRows;
+                  const roomSpan = 1 + invSubRows + rateRowsCount;
                   const topBorderCls = roomIdx > 0 ? '!border-t-2 !border-t-slate-400' : '';
 
                   return (
@@ -425,19 +455,128 @@ export default function ManageRatesInventoryPage() {
                       onRateChange={handleRateChange}
                       onInvChange={handleInvChange}
                       isCollapsed={isCollapsed}
+                      isInvExpanded={isInvExpanded}
                       roomSpan={roomSpan}
                       topBorderCls={topBorderCls}
                       onToggle={() => toggleRoom(rt.id)}
-                      onUnblock={handleUnblock}
-                      unblockingKey={unblockingKey}
+                      onToggleInventory={() => toggleInventory(rt.id)}
+                      onOpenBookingModal={(dateIso, bookings) =>
+                        setBookingModal({ roomName: rt.name, dateIso, bookings })
+                      }
                     />
                   );
                 })
+              )}
+
+              {!loading && groupedRoomCategories.length > 0 && (
+                <>
+                  <tr className="bg-slate-50/90 border-t-2 border-slate-300">
+                    <td
+                      colSpan={3}
+                      className="sticky left-0 z-10 bg-slate-50 py-2.5 px-3 font-semibold text-slate-800 border-r border-slate-300"
+                    >
+                      Available Rooms
+                    </td>
+                    {dates.map((d) => {
+                      const availableSum = groupedRoomCategories.reduce((sum, rt) => {
+                        const dayInfo = rt.availByDate[d];
+                        const total = Number(rt.total_rooms || 0);
+                        if (!dayInfo) return sum + total;
+                        if (dayInfo.available_rooms !== undefined && dayInfo.available_rooms !== null) {
+                          return sum + Number(dayInfo.available_rooms);
+                        }
+                        const sold = Number(dayInfo.sold_rooms ?? 0);
+                        const blocked = Number(dayInfo.blocked_rooms ?? 0);
+                        return sum + Math.max(0, total - sold - blocked);
+                      }, 0);
+                      return (
+                        <td
+                          key={`summary-avail-${d}`}
+                          className="py-2.5 px-1.5 text-center border-r border-slate-200 last:border-r-0 font-bold text-slate-900"
+                        >
+                          {availableSum}
+                        </td>
+                      );
+                    })}
+                  </tr>
+
+                  <tr className="bg-[#F8FAFC] border-t border-slate-200">
+                    <td
+                      colSpan={3}
+                      className="sticky left-0 z-10 bg-[#F8FAFC] py-2.5 px-3 font-semibold text-slate-700 border-r border-slate-300"
+                    >
+                      Occupancy Percentage
+                    </td>
+                    {dates.map((d) => {
+                      const totalRooms = groupedRoomCategories.reduce(
+                        (sum, rt) => sum + Number(rt.total_rooms || 0),
+                        0
+                      );
+                      const soldRooms = groupedRoomCategories.reduce(
+                        (sum, rt) => sum + Number(rt.availByDate[d]?.sold_rooms ?? 0),
+                        0
+                      );
+                      const blockedRooms = groupedRoomCategories.reduce(
+                        (sum, rt) => sum + Number(rt.availByDate[d]?.blocked_rooms ?? 0),
+                        0
+                      );
+                      const sellableRooms = Math.max(0, totalRooms - blockedRooms);
+                      const occPct =
+                        sellableRooms > 0
+                          ? Math.min(100, Math.max(0, Math.round((soldRooms / sellableRooms) * 100)))
+                          : 0;
+                      return (
+                        <td
+                          key={`summary-occ-${d}`}
+                          className="py-2.5 px-1.5 text-center border-r border-slate-200 last:border-r-0 font-bold text-[#0E63C6]"
+                        >
+                          {occPct}%
+                        </td>
+                      );
+                    })}
+                  </tr>
+                </>
               )}
             </tbody>
           </table>
         </div>
       </div>
+
+      {bookingModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-lg p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900">
+                Booking Engine Reservations — {bookingModal.roomName} ({bookingModal.dateIso})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setBookingModal(null)}
+                className="p-1 rounded text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto text-xs">
+              {bookingModal.bookings.map((b) => (
+                <div key={b.booking_id} className="py-2 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-slate-900">
+                      {b.booking_id} · {b.customer_name}
+                    </div>
+                    <div className="text-slate-500">
+                      {b.checkin_date} → {b.checkout_date} · {b.num_rooms} room(s)
+                    </div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-blue-50 text-[#0E63C6] font-semibold capitalize">
+                    {b.state}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -453,11 +592,12 @@ function FragmentRoomGroup({
   onRateChange,
   onInvChange,
   isCollapsed,
+  isInvExpanded,
   roomSpan,
   topBorderCls,
   onToggle,
-  onUnblock,
-  unblockingKey,
+  onToggleInventory,
+  onOpenBookingModal,
 }) {
   return (
     <>
@@ -494,31 +634,50 @@ function FragmentRoomGroup({
 
         <td
           colSpan={2}
-          className={`sticky left-[185px] z-10 bg-[#F8FAFC] py-2.5 px-3 border-r border-slate-300 ${topBorderCls}`}
+          className={`sticky left-[140px] z-10 bg-[#F8FAFC] py-2.5 px-2.5 border-r border-slate-300 ${topBorderCls}`}
         >
-          <div className="font-semibold text-slate-800">Inventory</div>
-          <div className="text-[11px] text-slate-500">Available / Sold</div>
+          <button
+            type="button"
+            onClick={onToggleInventory}
+            aria-expanded={isInvExpanded}
+            className="w-full flex items-center justify-between gap-2 text-left cursor-pointer group"
+          >
+            <div>
+              <div className="font-semibold text-slate-800 group-hover:text-[#0E63C6] transition-colors">
+                Inventory
+              </div>
+              <div className="text-[11px] text-slate-500">Available / Breakdown</div>
+            </div>
+            <span className="p-0.5 rounded hover:bg-slate-200/60 text-slate-500">
+              {isInvExpanded ? (
+                <ChevronDown className="w-4 h-4" />
+              ) : (
+                <ChevronRight className="w-4 h-4" />
+              )}
+            </span>
+          </button>
         </td>
 
         {dates.map((d) => {
           const dayInfo = rt.availByDate[d];
           const total = Number(rt.total_rooms || 0);
           const origAvail = dayInfo ? Number(dayInfo.available_rooms) : total;
+          const sold = dayInfo ? Number(dayInfo.sold_rooms ?? 0) : Math.max(0, total - origAvail);
+          const blocked = dayInfo ? Number(dayInfo.blocked_rooms ?? 0) : 0;
+          const maxEditable = Math.max(0, total - sold - blocked);
           const editKey = `${rt.id}|${d}`;
           const isDirty = editKey in invEdits;
           const cellKey = `inv|${editKey}`;
           const isEditing = editingCell === cellKey;
           const currentVal = isDirty ? invEdits[editKey] : origAvail;
           const numericAvail = currentVal === '' ? 0 : Number(currentVal);
-          const sold = Math.max(0, total - numericAvail);
           const isLocked = numericAvail <= 0 && total > 0;
-          const isUnblocking = unblockingKey === editKey;
 
           let soldColorCls = 'text-slate-400';
           if (isLocked) {
             soldColorCls = 'text-red-600 font-semibold';
           } else if (sold > 0) {
-            soldColorCls = 'text-amber-600 font-semibold';
+            soldColorCls = 'text-emerald-700 font-semibold';
           }
 
           return (
@@ -533,22 +692,22 @@ function FragmentRoomGroup({
                 <input
                   type="number"
                   min={0}
-                  max={total}
+                  max={maxEditable}
                   step={1}
                   autoFocus={isEditing}
                   value={currentVal}
-                  onChange={(e) => onInvChange(rt.id, d, total, origAvail, e.target.value)}
+                  onChange={(e) => onInvChange(rt.id, d, maxEditable, origAvail, e.target.value)}
                   onBlur={() => setEditingCell(null)}
                   onKeyDown={(e) => {
                     if (e.key === 'Escape') {
-                      onInvChange(rt.id, d, total, origAvail, String(origAvail));
+                      onInvChange(rt.id, d, maxEditable, origAvail, String(origAvail));
                       setEditingCell(null);
                     } else if (e.key === 'Enter') {
                       setEditingCell(null);
                     }
                   }}
                   aria-label={`${rt.name} available rooms on ${d}`}
-                  className="w-16 px-1.5 py-1 text-center rounded-md border border-[#0E63C6] bg-white text-xs font-bold text-[#0E63C6] focus:outline-none focus:ring-2 focus:ring-[#0E63C6]/20"
+                  className="w-14 px-1 py-1 text-center rounded-md border border-[#0E63C6] bg-white text-xs font-bold text-[#0E63C6] focus:outline-none focus:ring-2 focus:ring-[#0E63C6]/20"
                 />
               ) : (
                 <div className="font-bold text-slate-900 flex items-center justify-center gap-1 hover:text-[#0E63C6]">
@@ -557,24 +716,93 @@ function FragmentRoomGroup({
                 </div>
               )}
               <div className={`text-[10.5px] mt-0.5 ${soldColorCls}`}>{sold} Sold</div>
-              {isLocked && !isDirty && (
-                <button
-                  type="button"
-                  disabled={Boolean(unblockingKey)}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onUnblock(rt.id, d, total);
-                  }}
-                  className="mt-1 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-white border border-red-200 text-[10px] font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50 cursor-pointer"
-                >
-                  <Unlock className="w-2.5 h-2.5" />
-                  <span>{isUnblocking ? '...' : 'Unblock'}</span>
-                </button>
-              )}
             </td>
           );
         })}
       </tr>
+
+      {/* Independent Inventory Dropdown Sub-Rows: Sold (Green), Booking (Blue), Blocked (Amber) */}
+      {isInvExpanded && (
+        <>
+          <tr className="bg-emerald-50/40">
+            <td
+              colSpan={2}
+              className="sticky left-[140px] z-10 bg-emerald-50/95 py-2 px-2.5 border-r border-slate-300"
+            >
+              <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-800">
+                Sold
+              </span>
+            </td>
+            {dates.map((d) => {
+              const sold = Number(rt.availByDate[d]?.sold_rooms ?? 0);
+              return (
+                <td
+                  key={`${rt.id}-sold-${d}`}
+                  className="py-2 px-2 text-center border-r border-slate-200 last:border-r-0 font-bold text-emerald-700"
+                >
+                  {sold}
+                </td>
+              );
+            })}
+          </tr>
+
+          <tr className="bg-blue-50/40">
+            <td
+              colSpan={2}
+              className="sticky left-[140px] z-10 bg-blue-50/95 py-2 px-2.5 border-r border-slate-300"
+            >
+              <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-blue-100 text-[#0E63C6]">
+                Booking
+              </span>
+            </td>
+            {dates.map((d) => {
+              const dayInfo = rt.availByDate[d];
+              const bookingRooms = Number(dayInfo?.booking_rooms ?? 0);
+              const details = dayInfo?.bookings || [];
+              return (
+                <td
+                  key={`${rt.id}-booking-${d}`}
+                  className="py-2 px-2 text-center border-r border-slate-200 last:border-r-0 font-bold text-[#0E63C6]"
+                >
+                  {bookingRooms > 0 && details.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenBookingModal(d, details)}
+                      className="px-2 py-0.5 rounded hover:bg-blue-100 underline decoration-dotted cursor-pointer"
+                    >
+                      {bookingRooms}
+                    </button>
+                  ) : (
+                    <span>{bookingRooms}</span>
+                  )}
+                </td>
+              );
+            })}
+          </tr>
+
+          <tr className="bg-amber-50/40">
+            <td
+              colSpan={2}
+              className="sticky left-[140px] z-10 bg-amber-50/95 py-2 px-2.5 border-r border-slate-300"
+            >
+              <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-800">
+                Blocked
+              </span>
+            </td>
+            {dates.map((d) => {
+              const blocked = Number(rt.availByDate[d]?.blocked_rooms ?? 0);
+              return (
+                <td
+                  key={`${rt.id}-blocked-${d}`}
+                  className="py-2 px-2 text-center border-r border-slate-200 last:border-r-0 font-bold text-amber-700"
+                >
+                  <span>{blocked}</span>
+                </td>
+              );
+            })}
+          </tr>
+        </>
+      )}
 
       {/* Meal Plan & Dynamic Occupancy Rate Rows */}
       {!isCollapsed &&
@@ -591,7 +819,7 @@ function FragmentRoomGroup({
                 {isMealStart && (
                   <td
                     rowSpan={mealGroup.items.length}
-                    className={`sticky left-[185px] z-10 bg-slate-50/90 align-middle py-2.5 px-3 border-r border-slate-200 ${mealBorderCls}`}
+                    className={`sticky left-[140px] z-10 bg-slate-50/90 align-middle py-2 px-2.5 border-r border-slate-200 ${mealBorderCls}`}
                   >
                     <div className="font-bold text-slate-900">{mealGroup.mealPlan}</div>
                     <Link
@@ -604,7 +832,7 @@ function FragmentRoomGroup({
                 )}
 
                 <td
-                  className={`sticky left-[300px] z-10 bg-white py-2 px-3 border-r border-slate-300 ${mealBorderCls}`}
+                  className={`sticky left-[225px] z-10 bg-white py-2 px-2.5 border-r border-slate-300 ${mealBorderCls}`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-slate-800">{rp.occupancy}</span>
@@ -623,18 +851,13 @@ function FragmentRoomGroup({
                   const cellKey = `rate|${editKey}`;
                   const isEditing = editingCell === cellKey;
                   const currentVal = isDirty ? rateEdits[editKey] : origRate;
-                  const hdr = formatDateHeader(d);
 
                   return (
                     <td
                       key={`${rt.id}-${rp.id}-${d}`}
                       onClick={() => setEditingCell(cellKey)}
                       className={`py-2 px-2 text-center border-r border-slate-200 last:border-r-0 font-medium cursor-pointer ${
-                        isDirty
-                          ? 'bg-blue-50/70 text-[#0E63C6]'
-                          : hdr.isWeekend
-                            ? 'bg-amber-50/30 text-slate-800'
-                            : 'text-slate-800'
+                        isDirty ? 'bg-blue-50/70 text-[#0E63C6]' : 'text-slate-800'
                       } ${mealBorderCls}`}
                     >
                       {isEditing || isDirty ? (
@@ -658,7 +881,7 @@ function FragmentRoomGroup({
                             }
                           }}
                           aria-label={`${rp.label || rp.id} rate on ${d}`}
-                          className="w-20 px-1.5 py-1 text-center rounded-md border border-[#0E63C6] bg-white text-xs font-bold text-[#0E63C6] focus:outline-none focus:ring-2 focus:ring-[#0E63C6]/20"
+                          className="w-16 px-1 py-1 text-center rounded-md border border-[#0E63C6] bg-white text-xs font-bold text-[#0E63C6] focus:outline-none focus:ring-2 focus:ring-[#0E63C6]/20"
                         />
                       ) : (
                         <span className="hover:text-[#0E63C6]">

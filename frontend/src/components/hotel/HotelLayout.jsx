@@ -99,9 +99,11 @@ export default function HotelLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [exiting, setExiting] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [openDropdown, setOpenDropdown] = useState('channel');
   const [ownedProperties, setOwnedProperties] = useState(() => user?.owned_properties || []);
   const switcherRef = useRef(null);
+  const profileRef = useRef(null);
 
   const showOwnerSwitcher = Boolean(isHotelOwner && !isSuperAdminHotelMode);
 
@@ -133,14 +135,20 @@ export default function HotelLayout() {
   }, [showOwnerSwitcher, user?.id, user?.owned_properties, selectedPropertyId, selectOwnerProperty]);
 
   useEffect(() => {
-    if (!switcherOpen) return undefined;
+    if (!switcherOpen && !profileOpen) return undefined;
     const handlePointerDown = (e) => {
-      if (switcherRef.current && !switcherRef.current.contains(e.target)) {
+      if (switcherOpen && switcherRef.current && !switcherRef.current.contains(e.target)) {
         setSwitcherOpen(false);
+      }
+      if (profileOpen && profileRef.current && !profileRef.current.contains(e.target)) {
+        setProfileOpen(false);
       }
     };
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape') setSwitcherOpen(false);
+      if (e.key === 'Escape') {
+        setSwitcherOpen(false);
+        setProfileOpen(false);
+      }
     };
     document.addEventListener('mousedown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
@@ -148,7 +156,7 @@ export default function HotelLayout() {
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [switcherOpen]);
+  }, [switcherOpen, profileOpen]);
 
   const approvedProperties = ownedProperties.filter((p) => p.approval_status === 'approved');
   const unapprovedProperties = ownedProperties.filter((p) => p.approval_status !== 'approved');
@@ -308,10 +316,10 @@ export default function HotelLayout() {
                 onClick={() =>
                   setOpenDropdown((prev) => (prev === 'myProperty' ? null : 'myProperty'))
                 }
-                className="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-[13px] font-medium text-slate-300 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+                className="w-full flex items-center justify-between px-3 py-2 text-[12px] font-medium text-[#60A5FA] hover:text-blue-300 transition-colors cursor-pointer"
               >
-                <span className="flex items-center gap-3">
-                  <Building2 className="w-4 h-4 shrink-0" />
+                <span className="flex items-center gap-2">
+                  <Building2 className="w-3.5 h-3.5" />
                   <span>My Property</span>
                 </span>
                 <ChevronDown
@@ -355,16 +363,28 @@ export default function HotelLayout() {
                 </div>
               )}
 
-              <NavLink
-                to="/hotel/reports"
-                onClick={() => setSidebarOpen(false)}
+              <button
+                type="button"
+                aria-expanded={openDropdown === 'reports'}
+                onClick={() => {
+                  setOpenDropdown((prev) => (prev === 'reports' ? null : 'reports'));
+                  setSidebarOpen(false);
+                  navigate('/hotel/reports');
+                }}
                 onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/reports']?.()}
                 onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/reports']?.()}
-                className={navClass}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-[13px] font-medium text-slate-300 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
               >
-                <BarChart3 className="w-4 h-4 shrink-0" />
-                <span>Reports</span>
-              </NavLink>
+                <span className="flex items-center gap-3">
+                  <BarChart3 className="w-4 h-4 shrink-0" />
+                  <span>Reports</span>
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${
+                    openDropdown === 'reports' ? 'rotate-0' : '-rotate-90'
+                  }`}
+                />
+              </button>
               <NavLink
                 to="/hotel/hotels"
                 onClick={() => setSidebarOpen(false)}
@@ -422,8 +442,8 @@ export default function HotelLayout() {
           )}
         </nav>
 
-        <div className="p-3.5 border-t border-white/10 space-y-2">
-          {isSuperAdminHotelMode && (
+        {isSuperAdminHotelMode && (
+          <div className="p-3.5 border-t border-white/10">
             <button
               type="button"
               disabled={exiting}
@@ -433,16 +453,8 @@ export default function HotelLayout() {
               <ArrowLeft className="w-4 h-4" />
               <span>{exiting ? 'Returning...' : 'Back to Super Admin'}</span>
             </button>
-          )}
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-white/10 hover:bg-white/15 text-white text-[13px] font-semibold transition-colors cursor-pointer"
-          >
-            <LogOut className="w-4 h-4" />
-            <span>Sign Out</span>
-          </button>
-        </div>
+          </div>
+        )}
       </aside>
 
       <div className="flex-1 flex flex-col min-w-0">
@@ -590,22 +602,72 @@ export default function HotelLayout() {
                 )}
               </div>
             )}
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-full bg-[#0F2138] text-white text-xs font-bold flex items-center justify-center">
-                {(user?.full_name || 'O').charAt(0).toUpperCase()}
-              </div>
-              <div className="hidden sm:block text-left leading-tight">
-                <div className="text-[12.5px] font-semibold text-slate-900">
-                  {user?.full_name || 'Hotel Admin'}
+            <div ref={profileRef} className="relative">
+              <button
+                type="button"
+                aria-expanded={profileOpen}
+                aria-haspopup="menu"
+                onClick={() => setProfileOpen((prev) => !prev)}
+                className="flex items-center gap-2.5 px-2 py-1.5 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <div className="w-8 h-8 rounded-full bg-[#0F2138] text-white text-xs font-bold flex items-center justify-center shrink-0">
+                  {(user?.full_name || 'O').charAt(0).toUpperCase()}
                 </div>
-                <div className="text-[11px] text-slate-500">
-                  {isSuperAdminHotelMode
-                    ? 'Super Admin Access Mode'
-                    : showOwnerSwitcher
-                    ? 'Hotel Owner'
-                    : 'Hotel Admin'}
+                <div className="hidden sm:block text-left leading-tight">
+                  <div className="text-[12.5px] font-semibold text-slate-900">
+                    {user?.full_name || 'Hotel Admin'}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    {isSuperAdminHotelMode
+                      ? 'Super Admin Access Mode'
+                      : showOwnerSwitcher
+                      ? 'Hotel Owner'
+                      : 'Hotel Admin'}
+                  </div>
                 </div>
-              </div>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                    profileOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {profileOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 mt-1.5 w-56 bg-white border border-slate-200 rounded-xl shadow-xl z-50 overflow-hidden"
+                >
+                  <div className="px-3.5 py-2.5 bg-[#F8FAFC] border-b border-slate-100">
+                    <div className="text-xs font-semibold text-slate-900 truncate">
+                      {user?.full_name || 'Hotel Admin'}
+                    </div>
+                    {user?.email && (
+                      <div className="text-[11px] text-slate-500 truncate mt-0.5">{user.email}</div>
+                    )}
+                    <div className="text-[10.5px] font-medium text-[#0E63C6] mt-0.5">
+                      {isSuperAdminHotelMode
+                        ? 'Super Admin Access Mode'
+                        : showOwnerSwitcher
+                        ? 'Hotel Owner'
+                        : 'Hotel Admin'}
+                    </div>
+                  </div>
+                  <div className="p-1.5">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={async () => {
+                        setProfileOpen(false);
+                        await handleLogout();
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Sign Out</span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </header>

@@ -16,8 +16,16 @@ from app.security import (
     resolve_hotel_context,
 )
 from app.services.aiosell import check_sandbox_property_guard, push_dated_inventory_updates
-from app.models import AuthSession, DailyInventory, Property, RoomType, User
+from app.services.inventory_service import (
+    compute_room_inventory_metrics,
+    create_room_block,
+    has_room_blocks_table,
+    release_room_block,
+)
+from app.models import AuthSession, DailyInventory, Property, RoomBlock, RoomType, User
 from app.schemas import (
+    RoomBlockCreateRequest,
+    RoomBlockOut,
     RoomInventoryTypeOut,
     RoomsInventoryResponse,
     SaveRoomsInventoryRequest,
@@ -133,8 +141,11 @@ def get_rooms_inventory(
     )
     inv_map = {(row.room_type_id, row.stay_date): row.available_rooms for row in inv_rows}
 
+    metrics = compute_room_inventory_metrics(db, prop.id, room_types, dates, inv_map)
+
     flat_inventory: dict[str, int] = {}
     room_outputs: list[RoomInventoryTypeOut] = []
+    daily_summary: dict[str, dict[str, int]] = {}
 
     total_rooms_sum = 0
     for rt in room_types:
@@ -149,10 +160,22 @@ def get_rooms_inventory(
             )
         )
         for d in dates:
-            raw_avail = inv_map.get((rt.id, d))
-            effective_avail = rt_total if raw_avail is None else raw_avail
-            avail = max(0, min(rt_total, effective_avail))
+            avail = metrics["available"].get((rt.id, d), rt_total)
             flat_inventory[f"{rt_code}|{d.isoformat()}"] = avail
+
+    for d in dates:
+        avail_sum = sum(metrics["available"].get((rt.id, d), _rt_total_rooms(rt)) for rt in room_types)
+        sold_sum = sum(metrics["sold"].get((rt.id, d), 0) for rt in room_types)
+        blocked_sum = sum(metrics["blocked"].get((rt.id, d), 0) for rt in room_types)
+        sellable_sum = max(0, total_rooms_sum - blocked_sum)
+        occ_pct = min(100, max(0, round((sold_sum / sellable_sum) * 100))) if sellable_sum > 0 else 0
+        daily_summary[d.isoformat()] = {
+            "total_available_rooms": avail_sum,
+            "occupied_rooms": sold_sum,
+            "blocked_rooms": blocked_sum,
+            "sellable_rooms": sellable_sum,
+            "occupancy_pct": occ_pct,
+        }
 
     return RoomsInventoryResponse(
         start_date=start_date,
@@ -161,6 +184,7 @@ def get_rooms_inventory(
         total_rooms=total_rooms_sum,
         room_types=room_outputs,
         inventory=flat_inventory,
+        daily_summary=daily_summary,
     )
 
 
@@ -190,6 +214,9 @@ def save_rooms_inventory(
     )
     rooms_by_code = {_rt_code(rt): rt for rt in room_types}
 
+    update_dates = sorted({item.stay_date for item in payload.updates})
+    metrics = compute_room_inventory_metrics(db, prop.id, room_types, update_dates, {})
+
     deduped: dict[tuple[int, date], tuple[str, int]] = {}
     for item in payload.updates:
         rt = rooms_by_code.get(item.room_type_id)
@@ -199,12 +226,15 @@ def save_rooms_inventory(
                 detail=f"Unknown room type '{item.room_type_id}'.",
             )
         rt_total = _rt_total_rooms(rt)
-        if item.available_rooms > rt_total:
+        sold_cnt = metrics["sold"].get((rt.id, item.stay_date), 0)
+        blocked_cnt = metrics["blocked"].get((rt.id, item.stay_date), 0)
+        max_eligible = max(0, rt_total - sold_cnt - blocked_cnt)
+        if item.available_rooms > max_eligible:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=(
                     f"Available rooms for {rt.name} on {item.stay_date.isoformat()} "
-                    f"cannot exceed total rooms ({rt_total})."
+                    f"cannot exceed remaining eligible rooms ({max_eligible}; total {rt_total}, sold {sold_cnt}, blocked {blocked_cnt})."
                 ),
             )
         deduped[(rt.id, item.stay_date)] = (_rt_code(rt), item.available_rooms)
@@ -215,9 +245,23 @@ def save_rooms_inventory(
     ]
 
     try:
-        stmt = mysql_insert(DailyInventory).values(upsert_values)
-        stmt = stmt.on_duplicate_key_update(available_rooms=stmt.inserted.available_rooms)
-        db.execute(stmt)
+        dialect = (db.bind.dialect.name if db.bind is not None else "mysql").lower()
+        if dialect in ("mysql", "mariadb"):
+            stmt = mysql_insert(DailyInventory).values(upsert_values)
+            stmt = stmt.on_duplicate_key_update(available_rooms=stmt.inserted.available_rooms)
+            db.execute(stmt)
+        else:
+            for val in upsert_values:
+                existing = db.scalar(
+                    select(DailyInventory).where(
+                        DailyInventory.room_type_id == val["room_type_id"],
+                        DailyInventory.stay_date == val["stay_date"],
+                    )
+                )
+                if existing is not None:
+                    existing.available_rooms = val["available_rooms"]
+                else:
+                    db.add(DailyInventory(**val))
         db.commit()
     except SQLAlchemyError as exc:
         db.rollback()
@@ -248,4 +292,151 @@ def save_rooms_inventory(
         updated_count=len(upsert_values),
         updated_at=datetime.now(timezone.utc),
         aiosell_sync=sync_res,
+    )
+
+
+@router.get("/blocks", response_model=list[RoomBlockOut])
+def list_room_blocks(
+    request: Request,
+    property_id: int | None = Query(default=None, ge=1),
+    status_filter: str = Query(default="active"),
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+    db: Session = Depends(get_db),
+) -> list[RoomBlockOut]:
+    """List room blocks for the authenticated property."""
+    _user, session_row = session_ctx
+    if "update_rooms" not in get_effective_permissions(_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to access this resource.",
+        )
+    active_prop_id = get_active_hotel_access_property_id(request, _user, session_row)
+    prop = resolve_hotel_context(
+        db, _user, session_row, property_id, active_property_id=active_prop_id
+    )
+    if not has_room_blocks_table(db):
+        return []
+
+    room_types = {
+        rt.id: rt
+        for rt in db.scalars(select(RoomType).where(RoomType.property_id == prop.id))
+    }
+    stmt = select(RoomBlock).where(RoomBlock.property_id == prop.id)
+    if status_filter != "all":
+        stmt = stmt.where(RoomBlock.status == status_filter)
+    blocks = list(db.scalars(stmt.order_by(RoomBlock.start_date.asc(), RoomBlock.id.desc())))
+    out: list[RoomBlockOut] = []
+    for blk in blocks:
+        rt = room_types.get(blk.room_type_id)
+        out.append(
+            RoomBlockOut(
+                id=blk.id,
+                property_id=blk.property_id,
+                room_type_id=_rt_code(rt) if rt else str(blk.room_type_id),
+                room_name=rt.name if rt else f"Room #{blk.room_type_id}",
+                quantity=blk.quantity,
+                start_date=blk.start_date,
+                end_date=blk.end_date,
+                reason=blk.reason,
+                notes=blk.notes,
+                status=blk.status,
+                created_by_user_id=blk.created_by_user_id,
+                created_at=blk.created_at,
+                released_at=blk.released_at,
+            )
+        )
+    return out
+
+
+@router.post("/blocks", response_model=RoomBlockOut, status_code=status.HTTP_201_CREATED)
+def create_property_room_block(
+    payload: RoomBlockCreateRequest,
+    request: Request,
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+    db: Session = Depends(get_db),
+) -> RoomBlockOut:
+    """Block rooms for a room category and date range within the authenticated property."""
+    _user, session_row = session_ctx
+    if "update_rooms" not in get_effective_permissions(_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to access this resource.",
+        )
+    active_prop_id = get_active_hotel_access_property_id(request, _user, session_row)
+    prop = resolve_hotel_context(
+        db, _user, session_row, payload.property_id, active_property_id=active_prop_id
+    )
+    room_types = list(db.scalars(select(RoomType).where(RoomType.property_id == prop.id)))
+    rooms_by_code = {_rt_code(rt): rt for rt in room_types}
+    room = rooms_by_code.get(payload.room_type_id)
+    if room is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown room type '{payload.room_type_id}'.",
+        )
+
+    blk = create_room_block(
+        db,
+        prop=prop,
+        room=room,
+        user=_user,
+        quantity=payload.quantity,
+        start_date=payload.start_date,
+        end_date=payload.end_date,
+        reason=payload.reason,
+        notes=payload.notes,
+        request=request,
+    )
+    return RoomBlockOut(
+        id=blk.id,
+        property_id=blk.property_id,
+        room_type_id=_rt_code(room),
+        room_name=room.name,
+        quantity=blk.quantity,
+        start_date=blk.start_date,
+        end_date=blk.end_date,
+        reason=blk.reason,
+        notes=blk.notes,
+        status=blk.status,
+        created_by_user_id=blk.created_by_user_id,
+        created_at=blk.created_at,
+        released_at=blk.released_at,
+    )
+
+
+@router.post("/blocks/{block_id}/release", response_model=RoomBlockOut)
+def release_property_room_block(
+    block_id: int,
+    request: Request,
+    property_id: int | None = Query(default=None, ge=1),
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+    db: Session = Depends(get_db),
+) -> RoomBlockOut:
+    """Release an active room block and restore eligible inventory."""
+    _user, session_row = session_ctx
+    if "update_rooms" not in get_effective_permissions(_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to access this resource.",
+        )
+    active_prop_id = get_active_hotel_access_property_id(request, _user, session_row)
+    prop = resolve_hotel_context(
+        db, _user, session_row, property_id, active_property_id=active_prop_id
+    )
+    blk = release_room_block(db, prop=prop, block_id=block_id, user=_user, request=request)
+    rt = db.get(RoomType, blk.room_type_id)
+    return RoomBlockOut(
+        id=blk.id,
+        property_id=blk.property_id,
+        room_type_id=_rt_code(rt) if rt else str(blk.room_type_id),
+        room_name=rt.name if rt else f"Room #{blk.room_type_id}",
+        quantity=blk.quantity,
+        start_date=blk.start_date,
+        end_date=blk.end_date,
+        reason=blk.reason,
+        notes=blk.notes,
+        status=blk.status,
+        created_by_user_id=blk.created_by_user_id,
+        created_at=blk.created_at,
+        released_at=blk.released_at,
     )

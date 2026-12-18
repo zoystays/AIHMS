@@ -874,3 +874,47 @@ class SubUserAuditLog(Base):
     details_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     ip_address: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
+
+
+class RoomBlock(Base):
+    """Inventory block record removing rooms from sale for maintenance/renovation/owner use."""
+
+    __tablename__ = "room_blocks"
+    __table_args__ = (
+        Index("idx_room_blocks_prop_room_dates", "property_id", "room_type_id", "status", "start_date", "end_date"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    property_id: Mapped[int] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        ForeignKey("properties.property_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    room_type_id: Mapped[int] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        ForeignKey("room_types.room_type_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    end_date: Mapped[date] = mapped_column(Date, nullable=False)
+    reason: Mapped[str] = mapped_column(String(40), nullable=False, default="Maintenance")
+    notes: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
+    created_by_user_id: Mapped[int] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        ForeignKey("users.user_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    released_by_user_id: Mapped[int | None] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        ForeignKey("users.user_id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    released_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    room_type: Mapped["RoomType"] = relationship()

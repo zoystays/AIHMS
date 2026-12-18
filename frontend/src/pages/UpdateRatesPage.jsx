@@ -150,9 +150,20 @@ export default function UpdateRatesPage() {
   const handleCellChange = (roomCode, planCode, dateIso, baseRate, rawVal) => {
     setPublishResult(null);
     setError('');
-    const editKey = `${roomCode}|${planCode}|${dateIso}`;
+    const roomRows = groupedRows.filter((row) => row.roomCode === roomCode);
+    const isFirstRowOfRoom = roomRows.length > 0 && roomRows[0].planCode === planCode;
+    const targetRows = isFirstRowOfRoom
+      ? roomRows
+      : [{ roomCode, planCode, baseRate }];
+
     if (rawVal === '') {
-      setEdits((prev) => ({ ...prev, [editKey]: '' }));
+      setEdits((prev) => {
+        const next = { ...prev };
+        for (const row of targetRows) {
+          next[`${row.roomCode}|${row.planCode}|${dateIso}`] = '';
+        }
+        return next;
+      });
       return;
     }
     const num = Number(rawVal);
@@ -160,16 +171,19 @@ export default function UpdateRatesPage() {
       setError(`Rate for ${planCode} on ${dateIso} must be an integer between 0 and 10,000,000.`);
       return;
     }
-    const orig =
-      grid?.rates?.[`${roomCode}|${planCode}|${dateIso}`] ??
-      grid?.rates?.[`${planCode}|${dateIso}`] ??
-      baseRate;
     setEdits((prev) => {
       const next = { ...prev };
-      if (num === orig) {
-        delete next[editKey];
-      } else {
-        next[editKey] = num;
+      for (const row of targetRows) {
+        const rowKey = `${row.roomCode}|${row.planCode}|${dateIso}`;
+        const orig =
+          grid?.rates?.[`${row.roomCode}|${row.planCode}|${dateIso}`] ??
+          grid?.rates?.[`${row.planCode}|${dateIso}`] ??
+          row.baseRate;
+        if (num === orig) {
+          delete next[rowKey];
+        } else {
+          next[rowKey] = num;
+        }
       }
       return next;
     });

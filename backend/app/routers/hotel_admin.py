@@ -639,6 +639,55 @@ def owner_rates(
     return {"property_id": prop.id, "property_name": prop.name, "rates": plans}
 
 
+class BaseRateUpdateItem(BaseModel):
+    rate_plan_id: int = Field(..., ge=1)
+    base_rate: int = Field(..., ge=0, le=10000000)
+
+
+class BaseRatesUpdateRequest(BaseModel):
+    updates: list[BaseRateUpdateItem] = Field(..., min_length=1, max_length=200)
+
+
+@router.put("/rates/base")
+def update_owner_base_rates(
+    payload: BaseRatesUpdateRequest,
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Update Base Rate for selected rate plans strictly within the authenticated property."""
+    _user, prop = ctx
+    requested_ids = {item.rate_plan_id for item in payload.updates}
+    plans = list(
+        db.scalars(
+            select(RatePlan)
+            .join(RoomType, RoomType.id == RatePlan.room_type_id)
+            .where(RoomType.property_id == prop.id, RatePlan.id.in_(requested_ids))
+        )
+    )
+    plans_by_id = {rp.id: rp for rp in plans}
+
+    missing = [item.rate_plan_id for item in payload.updates if item.rate_plan_id not in plans_by_id]
+    if missing:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Rate plan {missing[0]} not found for this property.",
+        )
+
+    for item in payload.updates:
+        plans_by_id[item.rate_plan_id].base_rate = item.base_rate
+
+    db.commit()
+
+    from app.services import booking_engine_service
+
+    booking_engine_service.clear_metadata_cache(prop.id)
+    return {
+        "message": "Base rates updated successfully.",
+        "property_id": prop.id,
+        "updated": len(payload.updates),
+    }
+
+
 @router.get("/bookings")
 def owner_bookings(
     search: str = Query(default=""),

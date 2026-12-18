@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { CheckCircle2, Save } from 'lucide-react';
 import { hotelOwnerApi } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import StatusBadge from '../../components/common/StatusBadge';
@@ -198,10 +199,10 @@ export function HotelRoomsPage() {
           <table className="w-full text-left border-collapse text-[13px]">
             <thead>
               <tr className="border-b border-slate-200 bg-[#F8FAFC] text-xs font-semibold text-slate-500 uppercase">
-                <th className="py-3 px-4">Room Category</th>
+                <th className="py-3 px-4">Room Type</th>
                 <th className="py-3 px-4">Room Code</th>
-                <th className="py-3 px-4">Total Rooms</th>
-                <th className="py-3 px-4">Available Today</th>
+                <th className="py-3 px-4">Number of Rooms</th>
+                <th className="py-3 px-4">Available Rooms</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -221,45 +222,33 @@ export function HotelRoomsPage() {
   );
 }
 
-function extractOccupancyLabel(rp) {
-  const rawCode = (rp.code || '').trim();
-  if (rawCode.includes('-')) {
-    const suffix = rawCode.slice(rawCode.lastIndexOf('-') + 1).trim().toUpperCase();
-    if (suffix) return suffix;
-  }
-  const rawLabel = (rp.label || '').trim();
-  if (rawLabel.includes(',')) {
-    const suffix = rawLabel.slice(rawLabel.lastIndexOf(',') + 1).trim().toUpperCase();
-    if (suffix) return suffix;
-  }
-  return rawLabel || rawCode || '—';
-}
-
 export function HotelRatesPage() {
   const { selectedPropertyId } = useAuth();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [edits, setEdits] = useState({});
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const [saveSuccess, setSaveSuccess] = useState('');
 
-  useEffect(() => {
-    let cancelled = false;
+  const loadRates = useCallback(async () => {
     setLoading(true);
     setError('');
-    hotelOwnerApi
-      .getRates()
-      .then((res) => {
-        if (!cancelled) setData(res);
-      })
-      .catch((e) => {
-        if (!cancelled) setError(e?.message || 'Failed to load rates.');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedPropertyId]);
+    try {
+      const res = await hotelOwnerApi.getRates();
+      setData(res);
+      setEdits({});
+    } catch (e) {
+      setError(e?.message || 'Failed to load rates.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadRates();
+  }, [selectedPropertyId, loadRates]);
 
   const groupedRates = useMemo(() => {
     const roomMap = new Map();
@@ -271,36 +260,28 @@ export function HotelRatesPage() {
       }
       const mealMap = roomMap.get(roomKey);
       if (!mealMap.has(mealPlan)) {
-        mealMap.set(mealPlan, []);
+        mealMap.set(mealPlan, {
+          ...rp,
+          mealPlan,
+          groupKey: `${roomKey}|${mealPlan}`,
+          planIds: [rp.id],
+        });
+      } else {
+        mealMap.get(mealPlan).planIds.push(rp.id);
       }
-      mealMap.get(mealPlan).push({
-        ...rp,
-        mealPlan,
-        occupancy: extractOccupancyLabel(rp),
-      });
     }
 
     const rows = [];
     let roomGroupIndex = 0;
     for (const mealMap of roomMap.values()) {
-      const mealEntries = Array.from(mealMap.entries());
-      const roomRowSpan = mealEntries.reduce((sum, [, items]) => sum + items.length, 0);
-      if (roomRowSpan === 0) continue;
-
-      let roomRendered = false;
-      mealEntries.forEach(([mealPlan, items], mealGroupIdx) => {
-        items.forEach((item, idx) => {
-          const isNewRoomGroup = !roomRendered && roomGroupIndex > 0;
-          const isNewMealGroup = (idx === 0 && mealGroupIdx > 0) || isNewRoomGroup;
-          rows.push({
-            ...item,
-            roomRowSpan: !roomRendered ? roomRowSpan : 0,
-            mealRowSpan: idx === 0 ? items.length : 0,
-            isNewRoomGroup,
-            isNewMealGroup,
-            mealPlan,
-          });
-          roomRendered = true;
+      const mealItems = Array.from(mealMap.values());
+      if (mealItems.length === 0) continue;
+      mealItems.forEach((item, idx) => {
+        const isNewRoomGroup = idx === 0 && roomGroupIndex > 0;
+        rows.push({
+          ...item,
+          roomRowSpan: idx === 0 ? mealItems.length : 0,
+          isNewRoomGroup,
         });
       });
       roomGroupIndex += 1;
@@ -308,75 +289,168 @@ export function HotelRatesPage() {
     return rows;
   }, [data]);
 
+  const dirtyCount = Object.keys(edits).length;
+
+  const handleBaseRateChange = (groupKey, originalRate, rawVal) => {
+    setSaveError('');
+    setSaveSuccess('');
+    if (rawVal === '') {
+      setEdits((prev) => ({ ...prev, [groupKey]: '' }));
+      return;
+    }
+    const num = Number(rawVal);
+    if (!Number.isInteger(num) || num < 0 || num > 10000000) {
+      setSaveError('Base Rate must be an integer between 0 and 10,000,000.');
+      return;
+    }
+    setEdits((prev) => {
+      const next = { ...prev };
+      if (num === Number(originalRate ?? 0)) {
+        delete next[groupKey];
+      } else {
+        next[groupKey] = num;
+      }
+      return next;
+    });
+  };
+
+  const handleSave = async () => {
+    setSaveError('');
+    setSaveSuccess('');
+    const updates = [];
+    for (const row of groupedRates) {
+      if (!(row.groupKey in edits)) continue;
+      const val = edits[row.groupKey];
+      const num = Number(val);
+      if (val === '' || !Number.isInteger(num) || num < 0 || num > 10000000) {
+        setSaveError(
+          `Invalid Base Rate for ${row.room_name} (${row.mealPlan}). Must be 0–10,000,000.`
+        );
+        return;
+      }
+      for (const planId of row.planIds) {
+        updates.push({ rate_plan_id: planId, base_rate: num });
+      }
+    }
+    if (updates.length === 0) return;
+
+    setSaving(true);
+    try {
+      await hotelOwnerApi.updateBaseRates(updates);
+      await loadRates();
+      setSaveSuccess('Base rates updated successfully.');
+    } catch (e) {
+      setSaveError(e?.message || 'Failed to update base rates.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className="space-y-5 max-w-[1440px] mx-auto">
-      <h1 className="text-[22px] font-bold text-slate-900">Rates</h1>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <h1 className="text-[22px] font-bold text-slate-900">Rates</h1>
+        <button
+          type="button"
+          disabled={saving || dirtyCount === 0}
+          onClick={handleSave}
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0E63C6] hover:bg-[#0B53A8] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold transition-colors cursor-pointer self-start sm:self-auto"
+        >
+          <Save className="w-3.5 h-3.5" />
+          <span>{saving ? 'Saving...' : dirtyCount > 0 ? `Save (${dirtyCount})` : 'Save'}</span>
+        </button>
+      </div>
+
+      {saveError && (
+        <div
+          role="alert"
+          className="rounded-lg bg-red-50 border border-red-200 px-4 py-2.5 text-xs font-medium text-red-700"
+        >
+          {saveError}
+        </div>
+      )}
+
+      {saveSuccess && (
+        <div className="rounded-lg border px-4 py-2.5 text-xs font-medium flex items-center gap-2 bg-emerald-50 border-emerald-200 text-emerald-700">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{saveSuccess}</span>
+        </div>
+      )}
+
       <PageState loading={loading} error={error}>
         <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-[13px] min-w-[600px]">
+            <table className="w-full text-left border-collapse text-[13px] min-w-[520px]">
               <thead>
                 <tr className="border-b border-slate-200 bg-[#F8FAFC] text-xs font-semibold text-slate-500 uppercase">
                   <th className="py-3 px-4 border-r border-slate-200">Room Type</th>
                   <th className="py-3 px-4 border-r border-slate-200">Meal Plan</th>
-                  <th className="py-3 px-4 border-r border-slate-200">Occupancy</th>
                   <th className="py-3 px-4 text-right">Base Rate (INR)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {groupedRates.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className="py-10 text-center text-sm text-slate-500">
+                    <td colSpan={3} className="py-10 text-center text-sm text-slate-500">
                       No rate plans found for this property.
                     </td>
                   </tr>
                 ) : (
-                  groupedRates.map((rp) => (
-                    <tr
-                      key={rp.id}
-                      className={`hover:bg-slate-50/70 transition-colors ${
-                        rp.isNewMealGroup ? '!border-t-[1.5px] !border-t-slate-400' : ''
-                      }`}
-                    >
-                      {rp.roomRowSpan > 0 && (
+                  groupedRates.map((rp) => {
+                    const isDirty = rp.groupKey in edits;
+                    const currentVal = isDirty ? edits[rp.groupKey] : (rp.base_rate ?? 0);
+                    return (
+                      <tr
+                        key={rp.groupKey}
+                        className={`hover:bg-slate-50/70 transition-colors ${
+                          rp.isNewRoomGroup ? '!border-t-[1.5px] !border-t-slate-400' : ''
+                        }`}
+                      >
+                        {rp.roomRowSpan > 0 && (
+                          <td
+                            rowSpan={rp.roomRowSpan}
+                            className={`py-3.5 px-4 align-middle bg-white border-r border-slate-200 ${
+                              rp.isNewRoomGroup ? '!border-t-[1.5px] !border-t-slate-400' : ''
+                            }`}
+                          >
+                            <div className="font-semibold text-slate-900">{rp.room_name}</div>
+                            {rp.room_code && (
+                              <div className="text-[11px] text-slate-500 mt-0.5">{rp.room_code}</div>
+                            )}
+                          </td>
+                        )}
                         <td
-                          rowSpan={rp.roomRowSpan}
-                          className={`py-3.5 px-4 align-middle bg-white border-r border-slate-200 ${
+                          className={`py-3.5 px-4 border-r border-slate-200 font-semibold text-slate-800 ${
                             rp.isNewRoomGroup ? '!border-t-[1.5px] !border-t-slate-400' : ''
-                          }`}
-                        >
-                          <div className="font-semibold text-slate-900">{rp.room_name}</div>
-                          {rp.room_code && (
-                            <div className="text-[11px] text-slate-500 mt-0.5">{rp.room_code}</div>
-                          )}
-                        </td>
-                      )}
-                      {rp.mealRowSpan > 0 && (
-                        <td
-                          rowSpan={rp.mealRowSpan}
-                          className={`py-3.5 px-4 align-middle bg-slate-50/40 border-r border-slate-200 font-semibold text-slate-800 ${
-                            rp.isNewMealGroup ? '!border-t-[1.5px] !border-t-slate-400' : ''
                           }`}
                         >
                           {rp.mealPlan}
                         </td>
-                      )}
-                      <td
-                        className={`py-3 px-4 border-r border-slate-200 font-medium text-slate-700 ${
-                          rp.isNewMealGroup ? '!border-t-[1.5px] !border-t-slate-400' : ''
-                        }`}
-                      >
-                        {rp.occupancy}
-                      </td>
-                      <td
-                        className={`py-3 px-4 text-right font-bold text-[#1D63C6] ${
-                          rp.isNewMealGroup ? '!border-t-[1.5px] !border-t-slate-400' : ''
-                        }`}
-                      >
-                        ₹{Number(rp.base_rate || 0).toLocaleString('en-IN')}
-                      </td>
-                    </tr>
-                  ))
+                        <td
+                          className={`py-2.5 px-4 text-right ${
+                            rp.isNewRoomGroup ? '!border-t-[1.5px] !border-t-slate-400' : ''
+                          }`}
+                        >
+                          <input
+                            type="number"
+                            min={0}
+                            max={10000000}
+                            step={1}
+                            value={currentVal}
+                            onChange={(e) =>
+                              handleBaseRateChange(rp.groupKey, rp.base_rate, e.target.value)
+                            }
+                            aria-label={`${rp.room_name} ${rp.mealPlan} base rate`}
+                            className={`w-28 px-2.5 py-1.5 text-right rounded-lg border text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#0E63C6]/20 ${
+                              isDirty
+                                ? 'border-[#0E63C6] bg-blue-50/60 text-[#0E63C6]'
+                                : 'border-slate-200 bg-white text-[#1D63C6]'
+                            }`}
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>

@@ -18,6 +18,7 @@ from app.security import (
     resolve_hotel_context,
 )
 from app.services.aiosell import check_sandbox_property_guard, push_dated_rates_updates
+from app.services.inventory_service import compute_room_inventory_metrics
 from app.models import (
     AuthSession,
     DailyInventory,
@@ -189,6 +190,8 @@ def get_rates_grid(
         )
         rate_map = {(row.rate_plan_id, row.stay_date): row.rate for row in rate_rows}
 
+    metrics = compute_room_inventory_metrics(db, prop.id, room_types, dates, inv_map)
+
     room_type_outputs: list[RoomTypeRatesOut] = []
     flat_rates: dict[str, int] = {}
 
@@ -198,14 +201,22 @@ def get_rates_grid(
         sorted_plans = sorted(rt.rate_plans, key=lambda p: (p.sort_order or 0, p.id))
         availability: list[RoomDayInventoryOut] = []
         for d in dates:
-            raw_avail = inv_map.get((rt.id, d))
-            effective_avail = total_rooms if raw_avail is None else raw_avail
-            avail = max(0, min(total_rooms, effective_avail))
+            key = (rt.id, d)
+            avail = metrics["available"].get(key, total_rooms)
+            sold = metrics["sold"].get(key, 0)
+            blocked = metrics["blocked"].get(key, 0)
+            sellable = max(0, total_rooms - blocked)
+            occ_pct = round((sold / sellable) * 100) if sellable > 0 else 0
             availability.append(
                 RoomDayInventoryOut(
                     date=d,
                     available_rooms=avail,
-                    occupancy_pct=_calc_occupancy(avail, total_rooms),
+                    occupancy_pct=min(100, max(0, occ_pct)),
+                    sold_rooms=sold,
+                    booking_rooms=metrics["booking_rooms"].get(key, 0),
+                    booking_count=metrics["booking_counts"].get(key, 0),
+                    blocked_rooms=blocked,
+                    bookings=metrics["booking_details"].get(key, []),
                 )
             )
 

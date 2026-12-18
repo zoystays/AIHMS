@@ -1,0 +1,391 @@
+"""Single-source-of-truth inventory calculation and RoomBlock service."""
+
+from datetime import date, datetime, timedelta, timezone
+from typing import Any
+
+from fastapi import HTTPException, Request, status
+from sqlalchemy import inspect, select
+from sqlalchemy.orm import Session
+
+from app.models import Booking, DailyInventory, Property, RoomBlock, RoomType, User
+
+ALLOWED_BLOCK_REASONS = (
+    "Maintenance",
+    "Renovation",
+    "Owner Use",
+    "Temporary Closure",
+    "Other",
+)
+NON_CONSUMING_STATES = {"cancelled", "void", "expired", "no_show"}
+
+
+def has_room_blocks_table(db: Session) -> bool:
+    """Return True if room_blocks table exists in the connected database."""
+    try:
+        return bool(inspect(db.connection()).has_table("room_blocks"))
+    except Exception:
+        return False
+
+
+def room_total_count(rt: RoomType) -> int:
+    if rt.total_rooms is not None:
+        return int(rt.total_rooms)
+    if rt.total_inventory is not None:
+        return int(rt.total_inventory)
+    return 0
+
+
+def is_booking_consuming_on_date(booking: Booking, stay_date: date, today: date | None = None) -> bool:
+    """Return True if booking consumes room inventory on stay_date (checkout date excluded)."""
+    if not (booking.checkin_date <= stay_date < booking.checkout_date):
+        return False
+    state_norm = (booking.state or "").strip().lower()
+    if state_norm in NON_CONSUMING_STATES:
+        return False
+    if bool(booking.inventory_restored):
+        return False
+    # Checked-out bookings stop consuming inventory for today/subsequent dates.
+    if state_norm == "checked_out":
+        ref_today = today or date.today()
+        if stay_date >= ref_today:
+            return False
+    # Pending/tentative bookings only consume inventory if inventory_deducted is True.
+    if state_norm in ("tentative", "pending", "on_hold") and not bool(booking.inventory_deducted):
+        return False
+    if state_norm in ("new", "confirmed", "checked_in") or bool(booking.inventory_deducted):
+        return True
+    return False
+
+
+def is_booking_engine_channel(booking: Booking) -> bool:
+    return (booking.channel or "").strip().lower() == "booking engine"
+
+
+def compute_room_inventory_metrics(
+    db: Session,
+    property_id: int,
+    room_types: list[RoomType],
+    dates: list[date],
+    inv_map: dict[tuple[int, date], int],
+) -> dict[str, Any]:
+    """Compute real date-wise Sold, Booking, Blocked, and Available counts per room type."""
+    if not room_types or not dates:
+        return {
+            "sold": {},
+            "booking_rooms": {},
+            "booking_counts": {},
+            "booking_details": {},
+            "blocked": {},
+            "available": {},
+        }
+
+    start_date = min(dates)
+    end_date = max(dates)
+    room_ids = [rt.id for rt in room_types]
+    today = date.today()
+
+    bookings = list(
+        db.scalars(
+            select(Booking).where(
+                Booking.property_id == property_id,
+                Booking.room_type_id.in_(room_ids),
+                Booking.checkin_date <= end_date,
+                Booking.checkout_date > start_date,
+            )
+        )
+    )
+
+    sold_map: dict[tuple[int, date], int] = {}
+    booking_rooms_map: dict[tuple[int, date], int] = {}
+    booking_counts_map: dict[tuple[int, date], int] = {}
+    booking_details_map: dict[tuple[int, date], list[dict[str, Any]]] = {}
+
+    for b in bookings:
+        if b.room_type_id is None:
+            continue
+        rooms_qty = max(1, int(b.num_rooms or 1))
+        is_be = is_booking_engine_channel(b)
+        for d in dates:
+            if not is_booking_consuming_on_date(b, d, today=today):
+                continue
+            key = (b.room_type_id, d)
+            sold_map[key] = sold_map.get(key, 0) + rooms_qty
+            if is_be:
+                booking_rooms_map[key] = booking_rooms_map.get(key, 0) + rooms_qty
+                booking_counts_map[key] = booking_counts_map.get(key, 0) + 1
+                booking_details_map.setdefault(key, []).append(
+                    {
+                        "booking_id": b.booking_id,
+                        "customer_name": b.customer_name,
+                        "num_rooms": rooms_qty,
+                        "state": b.state,
+                        "checkin_date": b.checkin_date.isoformat(),
+                        "checkout_date": b.checkout_date.isoformat(),
+                    }
+                )
+
+    blocked_map: dict[tuple[int, date], int] = {}
+    if has_room_blocks_table(db):
+        blocks = list(
+            db.scalars(
+                select(RoomBlock).where(
+                    RoomBlock.property_id == property_id,
+                    RoomBlock.room_type_id.in_(room_ids),
+                    RoomBlock.status == "active",
+                    RoomBlock.start_date <= end_date,
+                    RoomBlock.end_date >= start_date,
+                )
+            )
+        )
+        for blk in blocks:
+            for d in dates:
+                if blk.start_date <= d <= blk.end_date:
+                    key = (blk.room_type_id, d)
+                    blocked_map[key] = blocked_map.get(key, 0) + int(blk.quantity)
+
+    avail_map: dict[tuple[int, date], int] = {}
+    for rt in room_types:
+        total = room_total_count(rt)
+        for d in dates:
+            key = (rt.id, d)
+            sold = sold_map.get(key, 0)
+            blocked = blocked_map.get(key, 0)
+            formula_avail = max(0, total - sold - blocked)
+            raw_inv = inv_map.get(key)
+            if raw_inv is None:
+                avail_map[key] = formula_avail
+            else:
+                avail_map[key] = max(0, min(formula_avail, int(raw_inv)))
+
+    return {
+        "sold": sold_map,
+        "booking_rooms": booking_rooms_map,
+        "booking_counts": booking_counts_map,
+        "booking_details": booking_details_map,
+        "blocked": blocked_map,
+        "available": avail_map,
+    }
+
+
+def get_room_date_sold_and_blocked(
+    db: Session, property_id: int, room_type_id: int, stay_date: date
+) -> tuple[int, int]:
+    """Compute real Sold and Blocked counts for one room type on one date."""
+    metrics = compute_room_inventory_metrics(
+        db,
+        property_id,
+        [db.get(RoomType, room_type_id)] if db.get(RoomType, room_type_id) else [],
+        [stay_date],
+        {},
+    )
+    key = (room_type_id, stay_date)
+    return metrics["sold"].get(key, 0), metrics["blocked"].get(key, 0)
+
+
+def create_room_block(
+    db: Session,
+    *,
+    prop: Property,
+    room: RoomType,
+    user: User,
+    quantity: int,
+    start_date: date,
+    end_date: date,
+    reason: str,
+    notes: str = "",
+    request: Request | None = None,
+) -> RoomBlock:
+    """Create an active RoomBlock for [start_date..end_date] and deduct DailyInventory."""
+    if not has_room_blocks_table(db):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Room blocking table is not available in the current database.",
+        )
+    if start_date > end_date:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="end_date must be on or after start_date.",
+        )
+    if (end_date - start_date).days > 90:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Block date range cannot exceed 90 days.",
+        )
+    if quantity <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Block quantity must be at least 1.",
+        )
+    reason_clean = reason.strip() if reason else "Maintenance"
+    if reason_clean not in ALLOWED_BLOCK_REASONS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid block reason. Allowed: {', '.join(ALLOWED_BLOCK_REASONS)}.",
+        )
+
+    # Lock room type row to serialize concurrent block/booking requests
+    db.scalars(select(RoomType).where(RoomType.id == room.id).with_for_update()).first()
+    dates = [start_date + timedelta(days=i) for i in range((end_date - start_date).days + 1)]
+    inv_rows = list(
+        db.scalars(
+            select(DailyInventory)
+            .where(
+                DailyInventory.room_type_id == room.id,
+                DailyInventory.stay_date.in_(dates),
+            )
+            .with_for_update()
+        )
+    )
+    inv_by_date = {row.stay_date: row for row in inv_rows}
+    inv_map = {(room.id, row.stay_date): row.available_rooms for row in inv_rows}
+
+    metrics = compute_room_inventory_metrics(db, prop.id, [room], dates, inv_map)
+    total = room_total_count(room)
+
+    for d in dates:
+        avail = metrics["available"].get((room.id, d), 0)
+        if quantity > avail:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Cannot block {quantity} room(s) for {room.name} on {d.isoformat()}: "
+                    f"only {avail} eligible room(s) available."
+                ),
+            )
+
+    for d in dates:
+        row = inv_by_date.get(d)
+        cur_avail = metrics["available"].get((room.id, d), 0)
+        if row is None:
+            row = DailyInventory(
+                room_type_id=room.id,
+                stay_date=d,
+                available_rooms=max(0, min(total, cur_avail - quantity)),
+            )
+            db.add(row)
+        else:
+            row.available_rooms = max(0, min(total, cur_avail - quantity))
+
+    blk = RoomBlock(
+        property_id=prop.id,
+        room_type_id=room.id,
+        quantity=quantity,
+        start_date=start_date,
+        end_date=end_date,
+        reason=reason_clean,
+        notes=(notes or "").strip()[:255],
+        status="active",
+        created_by_user_id=user.id,
+    )
+    db.add(blk)
+    db.flush()
+
+    from app.services.sub_users import record_sub_user_audit
+
+    if inspect(db.connection()).has_table("sub_user_audit_logs"):
+        record_sub_user_audit(
+            db,
+            system_scope="hotel",
+            property_id=prop.id,
+            actor_type="user",
+            actor_id=user.id,
+            actor_identifier=user.email,
+            action="room_block.create",
+            target_type="room_block",
+            target_id=blk.id,
+            details={
+                "room_type_id": room.id,
+                "quantity": quantity,
+                "start_date": start_date.isoformat(),
+                "end_date": end_date.isoformat(),
+                "reason": reason_clean,
+            },
+            request=request,
+        )
+
+    db.commit()
+    db.refresh(blk)
+    return blk
+
+
+def release_room_block(
+    db: Session,
+    *,
+    prop: Property,
+    block_id: int,
+    user: User,
+    request: Request | None = None,
+) -> RoomBlock:
+    """Release an active RoomBlock and restore eligible DailyInventory."""
+    if not has_room_blocks_table(db):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Room blocking table is not available in the current database.",
+        )
+
+    blk = db.scalar(
+        select(RoomBlock)
+        .where(RoomBlock.id == block_id, RoomBlock.property_id == prop.id)
+        .with_for_update()
+    )
+    if blk is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Room block not found.")
+    if blk.status != "active":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Room block is already released.",
+        )
+
+    room = db.scalar(select(RoomType).where(RoomType.id == blk.room_type_id).with_for_update())
+    if room is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Room type not found.")
+
+    dates = [blk.start_date + timedelta(days=i) for i in range((blk.end_date - blk.start_date).days + 1)]
+    inv_rows = list(
+        db.scalars(
+            select(DailyInventory)
+            .where(
+                DailyInventory.room_type_id == room.id,
+                DailyInventory.stay_date.in_(dates),
+            )
+            .with_for_update()
+        )
+    )
+    inv_by_date = {row.stay_date: row for row in inv_rows}
+
+    blk.status = "released"
+    blk.released_by_user_id = user.id
+    blk.released_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    db.flush()
+
+    metrics = compute_room_inventory_metrics(db, prop.id, [room], dates, {})
+    total = room_total_count(room)
+    for d in dates:
+        max_eligible = max(
+            0,
+            total - metrics["sold"].get((room.id, d), 0) - metrics["blocked"].get((room.id, d), 0),
+        )
+        row = inv_by_date.get(d)
+        if row is not None:
+            row.available_rooms = min(max_eligible, max(0, int(row.available_rooms)) + int(blk.quantity))
+
+    from app.services.sub_users import record_sub_user_audit
+
+    if inspect(db.connection()).has_table("sub_user_audit_logs"):
+        record_sub_user_audit(
+            db,
+            system_scope="hotel",
+            property_id=prop.id,
+            actor_type="user",
+            actor_id=user.id,
+            actor_identifier=user.email,
+            action="room_block.release",
+            target_type="room_block",
+            target_id=blk.id,
+            details={"room_type_id": room.id, "quantity": blk.quantity},
+            request=request,
+        )
+
+    db.commit()
+    db.refresh(blk)
+    return blk

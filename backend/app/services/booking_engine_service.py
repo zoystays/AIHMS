@@ -21,6 +21,10 @@ from app.models import (
     RatePlan,
     RoomType,
 )
+from app.services.inventory_service import (
+    compute_room_inventory_metrics,
+    get_room_date_sold_and_blocked,
+)
 from app.services.onboarding import (
     MAX_SUPPORTED_OCCUPANCY,
     OCCUPANCY_CODES_BY_GUESTS,
@@ -265,6 +269,13 @@ def search_room_availability(
         )
         rate_map = {(row.rate_plan_id, row.stay_date): Decimal(row.rate) for row in rate_rows}
 
+    room_objs = (
+        db.query(RoomType).filter(RoomType.id.in_(room_ids)).all()
+        if room_ids
+        else []
+    )
+    metrics = compute_room_inventory_metrics(db, property_id, room_objs, stay_dates, inv_map)
+
     results: list[dict[str, Any]] = []
     for room in meta["room_types"]:
         room_max_guests = room["max_guests"] if room["max_guests"] is not None else 2
@@ -272,7 +283,7 @@ def search_room_availability(
             continue
 
         default_inv = room["total_inventory"]
-        min_avail = min(inv_map.get((room["id"], d), default_inv) for d in stay_dates)
+        min_avail = min(metrics["available"].get((room["id"], d), default_inv) for d in stay_dates)
         if min_avail < num_rooms:
             continue
 
@@ -484,26 +495,29 @@ def create_booking(db: Session, payload: Any) -> dict[str, Any]:
                 .with_for_update()
                 .first()
             )
+            sold_cnt, blocked_cnt = get_room_date_sold_and_blocked(db, prop.id, room.id, d)
+            total_cap = (
+                room.total_inventory
+                if room.total_inventory is not None
+                else (room.total_rooms or 0)
+            )
+            max_eligible = max(0, total_cap - sold_cnt - blocked_cnt)
             if inv_row is None:
-                default_inv = (
-                    room.total_inventory
-                    if room.total_inventory is not None
-                    else (room.total_rooms or 0)
-                )
                 inv_row = DailyInventory(
                     room_type_id=room.id,
                     stay_date=d,
-                    available_rooms=default_inv,
+                    available_rooms=max_eligible,
                 )
                 db.add(inv_row)
                 db.flush()
 
-            if inv_row.available_rooms < payload.num_rooms:
+            effective_avail = min(int(inv_row.available_rooms), max_eligible)
+            if effective_avail < payload.num_rooms:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail=f"Insufficient inventory for {room.name} on {d.isoformat()}",
                 )
-            inv_row.available_rooms -= payload.num_rooms
+            inv_row.available_rooms = effective_avail - payload.num_rooms
             amount_before_tax += _get_rate_for_date(db, plan, room, d) * payload.num_rooms
 
         tax = (amount_before_tax * TAX_RATE).quantize(Decimal("0.01"))

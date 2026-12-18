@@ -41,6 +41,11 @@ class RoomDayInventoryOut(BaseModel):
     date: date
     available_rooms: int
     occupancy_pct: int
+    sold_rooms: int = 0
+    booking_rooms: int = 0
+    booking_count: int = 0
+    blocked_rooms: int = 0
+    bookings: list[dict[str, Any]] = []
 
 
 class RoomTypeRatesOut(BaseModel):
@@ -160,6 +165,37 @@ class RoomsInventoryResponse(BaseModel):
     total_rooms: int
     room_types: list[RoomInventoryTypeOut]
     inventory: dict[str, int]
+    daily_summary: dict[str, dict[str, int]] = {}
+
+
+class RoomBlockCreateRequest(BaseModel):
+    """Payload to block rooms for a room category and date range."""
+
+    property_id: int | None = Field(default=None, ge=1)
+    room_type_id: str = Field(..., min_length=1, max_length=50)
+    quantity: int = Field(..., ge=1, le=500)
+    start_date: date
+    end_date: date
+    reason: str = Field(default="Maintenance", min_length=2, max_length=40)
+    notes: str = Field(default="", max_length=255)
+
+
+class RoomBlockOut(BaseModel):
+    """Serialized room block record."""
+
+    id: int
+    property_id: int
+    room_type_id: str
+    room_name: str
+    quantity: int
+    start_date: date
+    end_date: date
+    reason: str
+    notes: str
+    status: str
+    created_by_user_id: int
+    created_at: datetime
+    released_at: datetime | None = None
 
 
 class RoomInventoryUpdateItem(BaseModel):
