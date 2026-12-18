@@ -390,7 +390,7 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  if (!urlSlug) {
+  if (!urlSlug || (loadingHotels && !selectedHotel && !hotelNotFound)) {
     return null;
   }
 
