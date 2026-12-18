@@ -9,8 +9,8 @@ const STEPS = [
 ];
 
 export default function Header({ currentStep, onStepClick, hotel, hotelNotFound = false }) {
-  const hotelName = hotel?.name || "Direct Booking Engine";
-  const hotelLocation = hotel ? `${hotel.city}, ${hotel.state}` : "Official Direct Booking";
+  const hotelName = hotel?.name || "";
+  const hotelLocation = hotel ? `${hotel.city}, ${hotel.state}` : "";
   const initials = hotelName
     .split(/\s+/)
     .slice(0, 2)
