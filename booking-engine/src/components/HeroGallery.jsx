@@ -5,7 +5,40 @@ import { HOTEL_INFO } from "../data/hotelData";
 export default function HeroGallery({ hotel }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
-  const gallery = Array.isArray(hotel?.gallery_images) ? hotel.gallery_images : [];
+  const DEFAULT_GALLERY = [
+    {
+      id: "def-1",
+      url: "https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=1200&q=80",
+      title: `${hotelName} Exterior`,
+    },
+    {
+      id: "def-2",
+      url: "https://images.unsplash.com/photo-1582719478250-c89cae4dc85b?auto=format&fit=crop&w=900&q=80",
+      title: "Luxury Suite",
+    },
+    {
+      id: "def-3",
+      url: "https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&w=900&q=80",
+      title: "Deluxe Room",
+    },
+    {
+      id: "def-4",
+      url: "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=900&q=80",
+      title: "Dining",
+    },
+    {
+      id: "def-5",
+      url: "https://images.unsplash.com/photo-1571896349842-33c89424de2d?auto=format&fit=crop&w=900&q=80",
+      title: "Pool & Lounge",
+    },
+  ];
+  const apiBase = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
+  const rawGallery = Array.isArray(hotel?.gallery_images) ? hotel.gallery_images : [];
+  const uploadedGallery = rawGallery.map((img) => ({
+    ...img,
+    url: img?.url && img.url.startsWith("/api/") ? `${apiBase}${img.url}` : img?.url,
+  }));
+  const gallery = uploadedGallery.length > 0 ? uploadedGallery : DEFAULT_GALLERY;
   const hotelName = hotel?.name || "";
   const hotelAddress = hotel
     ? [hotel.address_line1, hotel.city, hotel.state, hotel.postal_code].filter(Boolean).join(", ")
@@ -53,20 +86,42 @@ export default function HeroGallery({ hotel }) {
         </div>
       </div>
 
-      <div className="gallery-grid">
-        {gallery.slice(0, 5).map((img, idx) => (
-          <div
-            key={img.id}
-            className={`gallery-item ${idx === 0 ? "gallery-main" : ""}`}
-            onClick={() => openAt(idx)}
-          >
-            <img src={img.url} alt={img.title} />
+      {gallery.length > 0 ? (
+        <div className="gallery-grid">
+          {gallery.slice(0, 5).map((img, idx) => (
+            <div
+              key={img.id || idx}
+              className={`gallery-item ${idx === 0 ? "gallery-main" : ""}`}
+              onClick={() => openAt(idx)}
+            >
+              <img src={img.url} alt={img.title || hotelName} />
+            </div>
+          ))}
+          <button type="button" className="gallery-more-btn" onClick={() => openAt(0)}>
+            <Images size={16} /> View all {gallery.length} photos
+          </button>
+        </div>
+      ) : (
+        <div
+          style={{
+            border: "1px dashed #d6d3d1",
+            borderRadius: "14px",
+            padding: "40px 20px",
+            textAlign: "center",
+            color: "var(--text-muted)",
+            background: "#fafaf9",
+            marginTop: "12px",
+          }}
+        >
+          <Images size={28} style={{ opacity: 0.5, marginBottom: "8px" }} />
+          <div style={{ fontWeight: 600, color: "var(--text-main)", fontSize: "0.95rem" }}>
+            No gallery photos available
           </div>
-        ))}
-        <button type="button" className="gallery-more-btn" onClick={() => openAt(0)}>
-          <Images size={16} /> View all {gallery.length} photos
-        </button>
-      </div>
+          <div style={{ fontSize: "0.85rem", marginTop: "4px" }}>
+            Photos for {hotelName} will appear here once uploaded.
+          </div>
+        </div>
+      )}
 
       <p style={{ margin: "14px 0 0", color: "var(--text-muted)", fontSize: "0.94rem" }}>
         {hotel?.description ||
