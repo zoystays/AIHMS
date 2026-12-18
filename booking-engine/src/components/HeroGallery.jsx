@@ -5,6 +5,7 @@ import { HOTEL_INFO } from "../data/hotelData";
 export default function HeroGallery({ hotel }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  const hotelName = hotel?.name || "";
   const DEFAULT_GALLERY = [
     {
       id: "def-1",
@@ -39,7 +40,6 @@ export default function HeroGallery({ hotel }) {
     url: img?.url && img.url.startsWith("/api/") ? `${apiBase}${img.url}` : img?.url,
   }));
   const gallery = uploadedGallery.length > 0 ? uploadedGallery : DEFAULT_GALLERY;
-  const hotelName = hotel?.name || "";
   const hotelAddress = hotel
     ? [hotel.address_line1, hotel.city, hotel.state, hotel.postal_code].filter(Boolean).join(", ")
     : "";
