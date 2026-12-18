@@ -305,6 +305,14 @@ def create_room_block(
 
     db.commit()
     db.refresh(blk)
+    from app.services.php_inventory_sync import sync_property_inventory_to_php
+
+    sync_property_inventory_to_php(
+        db,
+        property_id=prop.id,
+        room_types=[room],
+        target_dates=dates,
+    )
     return blk
 
 
@@ -388,4 +396,12 @@ def release_room_block(
 
     db.commit()
     db.refresh(blk)
+    from app.services.php_inventory_sync import sync_property_inventory_to_php
+
+    sync_property_inventory_to_php(
+        db,
+        property_id=prop.id,
+        room_types=[room],
+        target_dates=dates,
+    )
     return blk

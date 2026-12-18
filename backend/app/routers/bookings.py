@@ -898,6 +898,16 @@ def create_live_booking(
             detail="Failed to save booking to MySQL.",
         ) from exc
 
+    if should_deduct_inventory:
+        from app.services.php_inventory_sync import sync_property_inventory_to_php
+
+        sync_property_inventory_to_php(
+            db,
+            property_id=prop.id,
+            room_types=[room_type],
+            target_dates=stay_dates,
+        )
+
     if is_tentative:
         msg = "Tentative block created successfully"
     elif booking_state == "pending":
@@ -914,12 +924,13 @@ def create_live_booking(
 @router.patch("/live/{booking_id}/cancel", response_model=BookingMutationResponse)
 def cancel_live_booking(
     booking_id: str,
+    property_id: int | None = Query(default=None, ge=1),
     _user: User = Depends(require_permission("live_bookings")),
     db: Session = Depends(get_db),
 ) -> BookingMutationResponse:
     """Mark a booking as cancelled and atomically restore its booked inventory once."""
     expire_tentative_bookings(db)
-    prop = _get_primary_property(db)
+    prop = _resolve_authorized_booking_property(db, _user, property_id)
     booking = db.scalar(
         select(Booking)
         .where(Booking.property_id == prop.id, Booking.booking_id == booking_id)
@@ -940,6 +951,7 @@ def cancel_live_booking(
         )
 
     try:
+        restored_inventory = False
         if booking.inventory_deducted and not booking.inventory_restored:
             nights = (booking.checkout_date - booking.checkin_date).days
             stay_dates = [
@@ -947,6 +959,7 @@ def cancel_live_booking(
             ]
             _adjust_inventory_for_stay(db, booking.room_type, stay_dates, booking.num_rooms)
             booking.inventory_restored = True
+            restored_inventory = True
 
         booking.state = "cancelled"
         booking.last_updated_at = datetime.now()
@@ -961,6 +974,20 @@ def cancel_live_booking(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to cancel booking in MySQL.",
         ) from exc
+
+    if restored_inventory and booking.room_type is not None:
+        from app.services.php_inventory_sync import sync_property_inventory_to_php
+
+        nights = (booking.checkout_date - booking.checkin_date).days
+        stay_dates = [
+            booking.checkin_date + timedelta(days=i) for i in range(max(0, nights))
+        ]
+        sync_property_inventory_to_php(
+            db,
+            property_id=prop.id,
+            room_types=[booking.room_type],
+            target_dates=stay_dates,
+        )
 
     return BookingMutationResponse(
         message="Booking cancelled successfully",

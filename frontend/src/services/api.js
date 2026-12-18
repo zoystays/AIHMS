@@ -13,7 +13,9 @@ export function setUnauthorizedHandler(fn, scope = 'super_admin') {
 }
 
 const OWNER_PROP_STORAGE_KEY = 'aihms_owner_property_id';
+const SA_HOTEL_PROP_STORAGE_KEY = 'aihms_sa_hotel_property_id';
 let activeOwnerPropertyId = null;
+let activeSaHotelPropertyId = null;
 
 export function getActiveOwnerPropertyId() {
   if (activeOwnerPropertyId) return activeOwnerPropertyId;
@@ -28,6 +30,51 @@ export function getActiveOwnerPropertyId() {
     // ignore storage access issues
   }
   return null;
+}
+
+export function setSaHotelPropertyId(propertyId) {
+  const parsed = Number(propertyId);
+  if (Number.isInteger(parsed) && parsed > 0) {
+    activeSaHotelPropertyId = parsed;
+    try {
+      window.sessionStorage?.setItem(SA_HOTEL_PROP_STORAGE_KEY, String(parsed));
+    } catch {
+      // ignore storage access issues
+    }
+  } else {
+    activeSaHotelPropertyId = null;
+    try {
+      window.sessionStorage?.removeItem(SA_HOTEL_PROP_STORAGE_KEY);
+    } catch {
+      // ignore storage access issues
+    }
+  }
+}
+
+export function getSaHotelPropertyId() {
+  if (activeSaHotelPropertyId) return activeSaHotelPropertyId;
+  try {
+    const raw = window.sessionStorage?.getItem(SA_HOTEL_PROP_STORAGE_KEY);
+    const parsed = raw ? Number(raw) : 0;
+    if (Number.isInteger(parsed) && parsed > 0) {
+      activeSaHotelPropertyId = parsed;
+      return parsed;
+    }
+  } catch {
+    // ignore storage access issues
+  }
+  return null;
+}
+
+function getEffectiveHotelPropertyId() {
+  try {
+    if (window.sessionStorage?.getItem('aihms_sa_hotel_mode') === '1') {
+      return getSaHotelPropertyId();
+    }
+  } catch {
+    // ignore storage access issues
+  }
+  return getActiveOwnerPropertyId();
 }
 
 export function setActiveOwnerPropertyId(propertyId) {
@@ -50,7 +97,7 @@ export function setActiveOwnerPropertyId(propertyId) {
 }
 
 function withOwnerProperty(path) {
-  const propId = getActiveOwnerPropertyId();
+  const propId = getEffectiveHotelPropertyId();
   if (!propId || path.includes('property_id=')) return path;
   const sep = path.includes('?') ? '&' : '?';
   return `${path}${sep}property_id=${encodeURIComponent(propId)}`;
@@ -385,7 +432,7 @@ export const adminApi = {
 
   async getRoomsInventory({ propertyId, startDate, days = 7 } = {}) {
     const params = new URLSearchParams({ days: String(days) });
-    const resolvedPropId = propertyId || getActiveOwnerPropertyId();
+    const resolvedPropId = propertyId || getEffectiveHotelPropertyId();
     if (resolvedPropId) params.set('property_id', String(resolvedPropId));
     if (startDate) params.set('start_date', startDate);
     return request(`/rooms/inventory?${params.toString()}`);
@@ -393,7 +440,7 @@ export const adminApi = {
 
   async saveRoomsInventory({ propertyId, updates }) {
     const body = { updates };
-    const resolvedPropId = propertyId || getActiveOwnerPropertyId();
+    const resolvedPropId = propertyId || getEffectiveHotelPropertyId();
     if (resolvedPropId) body.property_id = Number(resolvedPropId);
     const res = await request('/rooms/inventory', {
       method: 'PUT',
@@ -408,7 +455,7 @@ export const adminApi = {
 
   async getRoomBlocks({ propertyId, statusFilter = 'active' } = {}) {
     const params = new URLSearchParams({ status_filter: statusFilter });
-    const resolvedPropId = propertyId || getActiveOwnerPropertyId();
+    const resolvedPropId = propertyId || getEffectiveHotelPropertyId();
     if (resolvedPropId) params.set('property_id', String(resolvedPropId));
     return request(`/rooms/blocks?${params.toString()}`);
   },
@@ -422,7 +469,7 @@ export const adminApi = {
       reason,
       notes,
     };
-    const resolvedPropId = propertyId || getActiveOwnerPropertyId();
+    const resolvedPropId = propertyId || getEffectiveHotelPropertyId();
     if (resolvedPropId) body.property_id = Number(resolvedPropId);
     const res = await request('/rooms/blocks', {
       method: 'POST',
@@ -436,7 +483,7 @@ export const adminApi = {
 
   async releaseRoomBlock({ propertyId, blockId }) {
     const params = new URLSearchParams();
-    const resolvedPropId = propertyId || getActiveOwnerPropertyId();
+    const resolvedPropId = propertyId || getEffectiveHotelPropertyId();
     if (resolvedPropId) params.set('property_id', String(resolvedPropId));
     const qs = params.toString() ? `?${params.toString()}` : '';
     const res = await request(`/rooms/blocks/${encodeURIComponent(blockId)}/release${qs}`, {
@@ -450,7 +497,7 @@ export const adminApi = {
 
   async getRatesGrid({ propertyId, startDate, days = 7 } = {}) {
     const params = new URLSearchParams({ days: String(days) });
-    const resolvedPropId = propertyId || getActiveOwnerPropertyId();
+    const resolvedPropId = propertyId || getEffectiveHotelPropertyId();
     if (resolvedPropId) params.set('property_id', String(resolvedPropId));
     if (startDate) params.set('start_date', startDate);
     return request(`/rates?${params.toString()}`);
@@ -458,7 +505,7 @@ export const adminApi = {
 
   async publishRates({ propertyId, updates }) {
     const body = { updates };
-    const resolvedPropId = propertyId || getActiveOwnerPropertyId();
+    const resolvedPropId = propertyId || getEffectiveHotelPropertyId();
     if (resolvedPropId) body.property_id = Number(resolvedPropId);
     const res = await request('/rates/publish', {
       method: 'PUT',

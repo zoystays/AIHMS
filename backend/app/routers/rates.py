@@ -18,6 +18,7 @@ from app.security import (
     resolve_hotel_context,
 )
 from app.services.aiosell import check_sandbox_property_guard, push_dated_rates_updates
+from app.services.php_inventory_sync import resolve_php_rateplan_code, sync_property_rates_to_php
 from app.services.inventory_service import compute_room_inventory_metrics
 from app.models import (
     AuthSession,
@@ -320,12 +321,27 @@ def publish_rates(
     ]
 
     try:
-        stmt = mysql_insert(DailyRate).values(upsert_values)
-        stmt = stmt.on_duplicate_key_update(
-            rate=stmt.inserted.rate,
-            updated_at=datetime.now(timezone.utc),
-        )
-        db.execute(stmt)
+        dialect = (db.bind.dialect.name if db.bind is not None else "mysql").lower()
+        if dialect in ("mysql", "mariadb"):
+            stmt = mysql_insert(DailyRate).values(upsert_values)
+            stmt = stmt.on_duplicate_key_update(
+                rate=stmt.inserted.rate,
+                updated_at=datetime.now(timezone.utc),
+            )
+            db.execute(stmt)
+        else:
+            for val in upsert_values:
+                existing = db.scalar(
+                    select(DailyRate).where(
+                        DailyRate.rate_plan_id == val["rate_plan_id"],
+                        DailyRate.stay_date == val["stay_date"],
+                    )
+                )
+                if existing is not None:
+                    existing.rate = val["rate"]
+                    existing.updated_at = datetime.now(timezone.utc)
+                else:
+                    db.add(DailyRate(**val))
 
         db.add(
             RatePublishLog(
@@ -351,6 +367,22 @@ def publish_rates(
         updates_by_date=updates_by_date,
         hotel_code=prop.external_hotel_id,
     )
+    plans_by_id = {rp.id: rp for rp in plan_rows}
+    php_rate_updates = [
+        {
+            "property_id": prop.id,
+            "room_code": room_code,
+            "rateplan_code": resolve_php_rateplan_code(plans_by_id[plan_id]),
+            "stay_date": stay_date,
+            "rate": rate,
+        }
+        for (plan_id, _), (room_code, _, stay_date, rate) in deduped.items()
+        if plan_id in plans_by_id
+    ]
+    php_res = sync_property_rates_to_php(
+        property_id=prop.id,
+        rate_updates=php_rate_updates,
+    )
     msg = "Rates published successfully"
     if sync_res.get("pushed"):
         msg = f"Rates published successfully. Aiosell: {sync_res.get('message', 'Synced.')}"
@@ -364,6 +396,7 @@ def publish_rates(
         updated_count=len(upsert_values),
         published_at=datetime.now(timezone.utc),
         aiosell_sync=sync_res,
+        php_sync=php_res,
     )
 
 

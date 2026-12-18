@@ -16,6 +16,7 @@ from app.security import (
     resolve_hotel_context,
 )
 from app.services.aiosell import check_sandbox_property_guard, push_dated_inventory_updates
+from app.services.php_inventory_sync import sync_property_inventory_to_php
 from app.services.inventory_service import (
     compute_room_inventory_metrics,
     create_room_block,
@@ -279,6 +280,14 @@ def save_rooms_inventory(
         updates_by_date=updates_by_date,
         hotel_code=prop.external_hotel_id,
     )
+    touched_room_ids = {room_id for (room_id, _) in deduped.keys()}
+    touched_rooms = [rt for rt in room_types if rt.id in touched_room_ids]
+    php_res = sync_property_inventory_to_php(
+        db,
+        property_id=prop.id,
+        room_types=touched_rooms,
+        target_dates=update_dates,
+    )
     msg = "Availability updated successfully"
     if sync_res.get("pushed"):
         msg = f"Availability updated successfully. Aiosell: {sync_res.get('message', 'Synced.')}"
@@ -292,6 +301,7 @@ def save_rooms_inventory(
         updated_count=len(upsert_values),
         updated_at=datetime.now(timezone.utc),
         aiosell_sync=sync_res,
+        php_sync=php_res,
     )
 
 

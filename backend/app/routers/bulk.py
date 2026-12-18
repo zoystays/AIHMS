@@ -1,7 +1,7 @@
 """API endpoints for the Bulk Update page."""
 
 from datetime import date, datetime, timedelta, timezone
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.exc import SQLAlchemyError
@@ -9,8 +9,15 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.database import get_db
 from app.routers.bookings import expire_tentative_bookings
-from app.security import require_permission
+from app.security import (
+    get_active_hotel_access_property_id,
+    get_current_session,
+    get_effective_permissions,
+    require_permission,
+    resolve_hotel_context,
+)
 from app.models import (
+    AuthSession,
     DailyInventory,
     DailyInventoryRestriction,
     DailyRate,
@@ -41,6 +48,11 @@ from app.services.aiosell import (
     push_inventory_update,
     push_rate_restrictions,
     push_rates_update,
+)
+from app.services.php_inventory_sync import (
+    resolve_php_rateplan_code,
+    sync_property_inventory_to_php,
+    sync_property_rates_to_php,
 )
 
 router = APIRouter(prefix="/api/bulk-update", tags=["Bulk Update"])
@@ -211,11 +223,22 @@ def get_bulk_update_options(
 @router.post("/inventory", response_model=BulkUpdateResponse)
 def bulk_update_inventory(
     payload: BulkInventoryRequest,
-    _user: User = Depends(require_permission("bulk_update")),
+    request: Request,
+    property_id: int | None = Query(default=None, ge=1),
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
     db: Session = Depends(get_db),
 ) -> BulkUpdateResponse:
     """Apply room availability counts across the selected date range in MySQL."""
-    prop = _get_primary_property(db)
+    _user, session_row = session_ctx
+    if "bulk_update" not in get_effective_permissions(_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to access this resource.",
+        )
+    active_prop_id = get_active_hotel_access_property_id(request, _user, session_row)
+    prop = resolve_hotel_context(
+        db, _user, session_row, property_id, active_property_id=active_prop_id
+    )
     target_dates = _expand_date_range(payload.from_date, payload.to_date)
 
     room_types = list(
@@ -245,9 +268,23 @@ def bulk_update_inventory(
     ]
 
     try:
-        stmt = mysql_insert(DailyInventory).values(upsert_values)
-        stmt = stmt.on_duplicate_key_update(available_rooms=stmt.inserted.available_rooms)
-        db.execute(stmt)
+        dialect = (db.bind.dialect.name if db.bind is not None else "mysql").lower()
+        if dialect in ("mysql", "mariadb"):
+            stmt = mysql_insert(DailyInventory).values(upsert_values)
+            stmt = stmt.on_duplicate_key_update(available_rooms=stmt.inserted.available_rooms)
+            db.execute(stmt)
+        else:
+            for val in upsert_values:
+                existing = db.scalar(
+                    select(DailyInventory).where(
+                        DailyInventory.room_type_id == val["room_type_id"],
+                        DailyInventory.stay_date == val["stay_date"],
+                    )
+                )
+                if existing is not None:
+                    existing.available_rooms = val["available_rooms"]
+                else:
+                    db.add(DailyInventory(**val))
         db.commit()
     except SQLAlchemyError as exc:
         db.rollback()
@@ -262,6 +299,13 @@ def bulk_update_inventory(
         for room_id, count in deduped_items.items()
     ]
     sync_res = push_inventory_update(target_dates=target_dates, room_items=aiosell_room_items)
+    touched_rooms = [rt for rt in room_types if rt.id in deduped_items]
+    sync_property_inventory_to_php(
+        db,
+        property_id=prop.id,
+        room_types=touched_rooms,
+        target_dates=target_dates,
+    )
     msg = "Bulk Update Successful."
     if sync_res.get("pushed"):
         msg = f"Bulk Update Successful. Aiosell: {sync_res.get('message', 'Synced.')}"
@@ -693,11 +737,22 @@ def get_bulk_restriction_logs(
 @router.post("/rates", response_model=BulkUpdateResponse)
 def bulk_update_rates(
     payload: BulkRatesRequest,
-    _user: User = Depends(require_permission("bulk_update")),
+    request: Request,
+    property_id: int | None = Query(default=None, ge=1),
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
     db: Session = Depends(get_db),
 ) -> BulkUpdateResponse:
     """Apply rates across matching weekdays in the selected date range in MySQL."""
-    prop = _get_primary_property(db)
+    _user, session_row = session_ctx
+    if "bulk_update" not in get_effective_permissions(_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to access this resource.",
+        )
+    active_prop_id = get_active_hotel_access_property_id(request, _user, session_row)
+    prop = resolve_hotel_context(
+        db, _user, session_row, property_id, active_property_id=active_prop_id
+    )
     all_dates = _expand_date_range(payload.from_date, payload.to_date)
 
     allowed_weekdays = {WEEKDAY_NAME_TO_PYTHON[day] for day in payload.weekdays}
@@ -726,23 +781,37 @@ def bulk_update_rates(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Unknown rate plan '{item.rate_plan_id}'.",
             )
-        deduped_plans[rp.id] = (rp.room_type.code, rp.code, item.rate)
+        deduped_plans[rp.id] = (rp.room_type.code, rp.code, resolve_php_rateplan_code(rp), item.rate)
 
     upsert_values = [
         {"rate_plan_id": plan_id, "stay_date": stay_date, "rate": rate}
-        for plan_id, (_, _, rate) in deduped_plans.items()
+        for plan_id, (_, _, _, rate) in deduped_plans.items()
         for stay_date in target_dates
     ]
     log_payload = [
         {"rate_plan_id": code, "stay_date": stay_date.isoformat(), "rate": rate}
-        for _, (_, code, rate) in deduped_plans.items()
+        for _, (_, code, _, rate) in deduped_plans.items()
         for stay_date in target_dates
     ]
 
     try:
-        stmt = mysql_insert(DailyRate).values(upsert_values)
-        stmt = stmt.on_duplicate_key_update(rate=stmt.inserted.rate)
-        db.execute(stmt)
+        dialect = (db.bind.dialect.name if db.bind is not None else "mysql").lower()
+        if dialect in ("mysql", "mariadb"):
+            stmt = mysql_insert(DailyRate).values(upsert_values)
+            stmt = stmt.on_duplicate_key_update(rate=stmt.inserted.rate)
+            db.execute(stmt)
+        else:
+            for val in upsert_values:
+                existing = db.scalar(
+                    select(DailyRate).where(
+                        DailyRate.rate_plan_id == val["rate_plan_id"],
+                        DailyRate.stay_date == val["stay_date"],
+                    )
+                )
+                if existing is not None:
+                    existing.rate = val["rate"]
+                else:
+                    db.add(DailyRate(**val))
         db.add(
             RatePublishLog(
                 property_id=prop.id,
@@ -760,9 +829,24 @@ def bulk_update_rates(
 
     aiosell_rate_items = [
         {"room_code": room_code, "rate": rate, "rateplan_code": plan_code}
-        for _, (room_code, plan_code, rate) in deduped_plans.items()
+        for _, (room_code, plan_code, _, rate) in deduped_plans.items()
     ]
     sync_res = push_rates_update(target_dates=target_dates, rate_items=aiosell_rate_items)
+    php_rate_updates = [
+        {
+            "property_id": prop.id,
+            "room_code": room_code,
+            "rateplan_code": full_plan_code,
+            "stay_date": stay_date,
+            "rate": rate,
+        }
+        for _, (room_code, _, full_plan_code, rate) in deduped_plans.items()
+        for stay_date in target_dates
+    ]
+    sync_property_rates_to_php(
+        property_id=prop.id,
+        rate_updates=php_rate_updates,
+    )
     msg = "Bulk Update Successful."
     if sync_res.get("pushed"):
         msg = f"Bulk Update Successful. Aiosell: {sync_res.get('message', 'Synced.')}"

@@ -908,6 +908,7 @@ def owner_confirm_booking_engine_booking(
         )
 
     try:
+        deducted_now = False
         if not booking.inventory_deducted and booking.room_type is not None:
             nights = (booking.checkout_date - booking.checkin_date).days
             stay_dates = [
@@ -915,6 +916,7 @@ def owner_confirm_booking_engine_booking(
             ]
             _adjust_inventory_for_stay(db, booking.room_type, stay_dates, -booking.num_rooms)
             booking.inventory_deducted = True
+            deducted_now = True
         booking.state = "confirmed"
         db.commit()
     except HTTPException:
@@ -926,6 +928,20 @@ def owner_confirm_booking_engine_booking(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to confirm booking.",
         ) from exc
+
+    if deducted_now and booking.room_type is not None:
+        from app.services.php_inventory_sync import sync_property_inventory_to_php
+
+        nights = (booking.checkout_date - booking.checkin_date).days
+        stay_dates = [
+            booking.checkin_date + timedelta(days=i) for i in range(max(0, nights))
+        ]
+        sync_property_inventory_to_php(
+            db,
+            property_id=prop.id,
+            room_types=[booking.room_type],
+            target_dates=stay_dates,
+        )
 
     return {"booking_id": booking.booking_id, "state": booking.state, "status": "confirmed"}
 
@@ -961,6 +977,7 @@ def owner_cancel_booking_engine_booking(
         )
 
     try:
+        restored_now = False
         if booking.inventory_deducted and not booking.inventory_restored and booking.room_type is not None:
             nights = (booking.checkout_date - booking.checkin_date).days
             stay_dates = [
@@ -968,6 +985,7 @@ def owner_cancel_booking_engine_booking(
             ]
             _adjust_inventory_for_stay(db, booking.room_type, stay_dates, booking.num_rooms)
             booking.inventory_restored = True
+            restored_now = True
         booking.state = "cancelled"
         db.commit()
     except HTTPException:
@@ -979,6 +997,20 @@ def owner_cancel_booking_engine_booking(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to cancel booking.",
         ) from exc
+
+    if restored_now and booking.room_type is not None:
+        from app.services.php_inventory_sync import sync_property_inventory_to_php
+
+        nights = (booking.checkout_date - booking.checkin_date).days
+        stay_dates = [
+            booking.checkin_date + timedelta(days=i) for i in range(max(0, nights))
+        ]
+        sync_property_inventory_to_php(
+            db,
+            property_id=prop.id,
+            room_types=[booking.room_type],
+            target_dates=stay_dates,
+        )
 
     return {"booking_id": booking.booking_id, "state": booking.state, "status": "cancelled"}
 

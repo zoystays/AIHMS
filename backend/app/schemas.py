@@ -92,6 +92,7 @@ class PublishRatesResponse(BaseModel):
     updated_count: int
     published_at: datetime
     aiosell_sync: dict | None = None
+    php_sync: dict | None = None
 
 
 class CalendarScopeOut(BaseModel):
@@ -220,6 +221,7 @@ class SaveRoomsInventoryResponse(BaseModel):
     updated_count: int
     updated_at: datetime
     aiosell_sync: dict | None = None
+    php_sync: dict | None = None
 
 
 class BulkRatePlanOptionOut(BaseModel):

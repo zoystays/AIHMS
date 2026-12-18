@@ -5,6 +5,7 @@ import {
   hotelOwnerApi,
   invalidateApiCache,
   setActiveOwnerPropertyId,
+  setSaHotelPropertyId,
   setUnauthorizedHandler,
 } from '../services/api';
 
@@ -73,6 +74,7 @@ export function AuthProvider({ children }) {
   const clearSuperAdminSession = useCallback(() => {
     setSuperAdminUser(null);
     setHotelAccess(null);
+    setSaHotelPropertyId(null);
     updateSaHotelMode(false);
   }, [updateSaHotelMode]);
 
@@ -118,18 +120,24 @@ export function AuthProvider({ children }) {
           const saHotelAccess = saResult.value?.hotel_access || null;
           setHotelAccess(saHotelAccess);
           if (!saHotelAccess?.is_super_admin_hotel_mode) {
+            setSaHotelPropertyId(null);
             updateSaHotelMode(false);
-          } else if (!verifiedHoUser) {
-            updateSaHotelMode(true);
+          } else {
+            setSaHotelPropertyId(saHotelAccess.property_id ?? null);
+            if (!verifiedHoUser) {
+              updateSaHotelMode(true);
+            }
           }
         } else {
           setSuperAdminUser(null);
           setHotelAccess(null);
+          setSaHotelPropertyId(null);
           updateSaHotelMode(false);
         }
       } else {
         setSuperAdminUser(null);
         setHotelAccess(null);
+        setSaHotelPropertyId(null);
         updateSaHotelMode(false);
       }
 
@@ -169,6 +177,9 @@ export function AuthProvider({ children }) {
 
     setSuperAdminUser(authenticatedUser);
     setHotelAccess(result?.hotel_access || null);
+    setSaHotelPropertyId(
+      result?.hotel_access?.is_super_admin_hotel_mode ? (result.hotel_access.property_id ?? null) : null
+    );
     updateSaHotelMode(Boolean(result?.hotel_access?.is_super_admin_hotel_mode));
     return {
       account_type: 'super_admin',
@@ -216,6 +227,7 @@ export function AuthProvider({ children }) {
     invalidateApiCache('/rates');
     const res = await adminApi.enterHotelAccess(propertyId);
     const active = Boolean(res?.hotel_access?.is_super_admin_hotel_mode);
+    setSaHotelPropertyId(active ? (res?.hotel_access?.property_id ?? propertyId) : null);
     updateSaHotelMode(active);
     setHotelAccess(res?.hotel_access || null);
     return res;
@@ -225,6 +237,7 @@ export function AuthProvider({ children }) {
     try {
       await adminApi.exitHotelAccess();
     } finally {
+      setSaHotelPropertyId(null);
       updateSaHotelMode(false);
       setHotelAccess(null);
       invalidateApiCache('/hotel-admin/');

@@ -573,6 +573,15 @@ def create_booking(db: Session, payload: Any) -> dict[str, Any]:
         db.commit()
         db.refresh(booking)
 
+        from app.services.php_inventory_sync import sync_property_inventory_to_php
+
+        sync_property_inventory_to_php(
+            db,
+            property_id=prop.id,
+            room_types=[room],
+            target_dates=stay_dates,
+        )
+
         result = {
             "confirmation_token": booking.booking_id,
             "property_id": prop.id,

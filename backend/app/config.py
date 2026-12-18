@@ -47,6 +47,18 @@ class Settings(BaseSettings):
     aiosell_room_map: str = Field(default="{}", alias="AIOSELL_ROOM_MAP")
     aiosell_rateplan_map: str = Field(default="{}", alias="AIOSELL_RATEPLAN_MAP")
     aiosell_timeout_seconds: int = Field(default=20, alias="AIOSELL_TIMEOUT_SECONDS")
+    php_inventory_sync_url: str = Field(
+        default="https://api.aihms.co.in/cm/update.php",
+        alias="PHP_INVENTORY_SYNC_URL",
+    )
+    php_inventory_sync_enabled: bool = Field(
+        default=True,
+        alias="PHP_INVENTORY_SYNC_ENABLED",
+    )
+    php_inventory_sync_timeout_seconds: int = Field(
+        default=20,
+        alias="PHP_INVENTORY_SYNC_TIMEOUT_SECONDS",
+    )
     external_api_token: str = Field(default="", alias="EXTERNAL_API_TOKEN")
 
     model_config = SettingsConfigDict(
