@@ -5,7 +5,7 @@ from typing import Any
 
 from fastapi import HTTPException, Request, status
 from sqlalchemy import inspect, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.models import Booking, DailyInventory, Property, RoomBlock, RoomType, User
 
@@ -16,7 +16,7 @@ ALLOWED_BLOCK_REASONS = (
     "Temporary Closure",
     "Other",
 )
-NON_CONSUMING_STATES = {"cancelled", "void", "expired", "no_show"}
+NON_CONSUMING_STATES = {"cancelled", "void", "expired", "no_show", "noshow"}
 
 
 def has_room_blocks_table(db: Session) -> bool:
@@ -52,9 +52,19 @@ def is_booking_consuming_on_date(booking: Booking, stay_date: date, today: date 
     # Pending/tentative bookings only consume inventory if inventory_deducted is True.
     if state_norm in ("tentative", "pending", "on_hold") and not bool(booking.inventory_deducted):
         return False
-    if state_norm in ("new", "confirmed", "checked_in") or bool(booking.inventory_deducted):
+    if state_norm in ("new", "confirmed", "checked_in", "modify") or bool(booking.inventory_deducted):
         return True
     return False
+
+
+def _resolve_booking_room_type_id(booking: Booking) -> int | None:
+    """Resolve RoomType.id from booking.room_type_id or unambiguously via booking.rate_plan."""
+    if booking.room_type_id is not None:
+        return int(booking.room_type_id)
+    rp = getattr(booking, "rate_plan", None)
+    if rp is not None and rp.room_type_id is not None and int(rp.property_id) == int(booking.property_id):
+        return int(rp.room_type_id)
+    return None
 
 
 def is_booking_engine_channel(booking: Booking) -> bool:
@@ -86,12 +96,13 @@ def compute_room_inventory_metrics(
 
     bookings = list(
         db.scalars(
-            select(Booking).where(
+            select(Booking)
+            .where(
                 Booking.property_id == property_id,
-                Booking.room_type_id.in_(room_ids),
                 Booking.checkin_date <= end_date,
                 Booking.checkout_date > start_date,
             )
+            .options(selectinload(Booking.rate_plan))
         )
     )
 
@@ -99,16 +110,18 @@ def compute_room_inventory_metrics(
     booking_rooms_map: dict[tuple[int, date], int] = {}
     booking_counts_map: dict[tuple[int, date], int] = {}
     booking_details_map: dict[tuple[int, date], list[dict[str, Any]]] = {}
+    room_id_set = set(room_ids)
 
     for b in bookings:
-        if b.room_type_id is None:
+        resolved_rt_id = _resolve_booking_room_type_id(b)
+        if resolved_rt_id is None or resolved_rt_id not in room_id_set:
             continue
         rooms_qty = max(1, int(b.num_rooms or 1))
         is_be = is_booking_engine_channel(b)
         for d in dates:
             if not is_booking_consuming_on_date(b, d, today=today):
                 continue
-            key = (b.room_type_id, d)
+            key = (resolved_rt_id, d)
             sold_map[key] = sold_map.get(key, 0) + rooms_qty
             if is_be:
                 booking_rooms_map[key] = booking_rooms_map.get(key, 0) + rooms_qty
@@ -405,3 +418,142 @@ def release_room_block(
         target_dates=dates,
     )
     return blk
+
+
+def sync_manual_inventory_blocks(
+    db: Session,
+    *,
+    prop: Property,
+    room: RoomType,
+    stay_date: date,
+    target_available: int,
+    user: User,
+    total: int,
+    sold: int,
+) -> None:
+    """Adjust RoomBlock rows for (room, stay_date) so Blocked = max(0, total - sold - target_available)."""
+    if not has_room_blocks_table(db):
+        return
+
+    desired_blocked = max(0, total - sold - target_available)
+    active_blocks = list(
+        db.scalars(
+            select(RoomBlock)
+            .where(
+                RoomBlock.property_id == prop.id,
+                RoomBlock.room_type_id == room.id,
+                RoomBlock.status == "active",
+                RoomBlock.start_date <= stay_date,
+                RoomBlock.end_date >= stay_date,
+            )
+            .with_for_update()
+        )
+    )
+    current_blocked = sum(int(b.quantity) for b in active_blocks)
+    if desired_blocked == current_blocked:
+        return
+
+    now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    if desired_blocked > current_blocked:
+        delta = desired_blocked - current_blocked
+        manual_single = next(
+            (
+                b
+                for b in active_blocks
+                if b.start_date == stay_date
+                and b.end_date == stay_date
+                and b.reason == "Manual Adjustment"
+            ),
+            None,
+        )
+        if manual_single is not None:
+            manual_single.quantity = int(manual_single.quantity) + delta
+        else:
+            db.add(
+                RoomBlock(
+                    property_id=prop.id,
+                    room_type_id=room.id,
+                    quantity=delta,
+                    start_date=stay_date,
+                    end_date=stay_date,
+                    reason="Manual Adjustment",
+                    notes="Adjusted via Manage Rates & Inventory",
+                    status="active",
+                    created_by_user_id=user.id,
+                )
+            )
+        return
+
+    to_release = current_blocked - desired_blocked
+    # Prioritize releasing single-day manual adjustments, then other single-day blocks, then multi-day blocks.
+    ordered_blocks = sorted(
+        active_blocks,
+        key=lambda b: (
+            0 if (b.start_date == stay_date and b.end_date == stay_date and b.reason == "Manual Adjustment")
+            else 1 if (b.start_date == stay_date and b.end_date == stay_date)
+            else 2,
+            b.id,
+        ),
+    )
+
+    for blk in ordered_blocks:
+        if to_release <= 0:
+            break
+        qty = int(blk.quantity)
+        if qty <= 0:
+            continue
+        release_here = min(qty, to_release)
+        to_release -= release_here
+
+        if blk.start_date == stay_date and blk.end_date == stay_date:
+            if release_here >= qty:
+                blk.status = "released"
+                blk.released_by_user_id = user.id
+                blk.released_at = now_utc
+            else:
+                blk.quantity = qty - release_here
+            continue
+
+        # Split multi-day block around stay_date so other dates keep their original blocked count.
+        orig_start = blk.start_date
+        orig_end = blk.end_date
+        orig_reason = blk.reason
+        orig_notes = blk.notes
+        orig_creator = blk.created_by_user_id
+
+        if orig_start < stay_date:
+            blk.end_date = stay_date - timedelta(days=1)
+        elif orig_end > stay_date:
+            blk.start_date = stay_date + timedelta(days=1)
+
+        if orig_start < stay_date and orig_end > stay_date:
+            db.add(
+                RoomBlock(
+                    property_id=prop.id,
+                    room_type_id=room.id,
+                    quantity=qty,
+                    start_date=stay_date + timedelta(days=1),
+                    end_date=orig_end,
+                    reason=orig_reason,
+                    notes=orig_notes,
+                    status="active",
+                    created_by_user_id=orig_creator,
+                )
+            )
+
+        remaining_on_day = qty - release_here
+        if remaining_on_day > 0:
+            db.add(
+                RoomBlock(
+                    property_id=prop.id,
+                    room_type_id=room.id,
+                    quantity=remaining_on_day,
+                    start_date=stay_date,
+                    end_date=stay_date,
+                    reason=orig_reason,
+                    notes=orig_notes,
+                    status="active",
+                    created_by_user_id=orig_creator,
+                )
+            )

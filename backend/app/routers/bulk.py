@@ -49,6 +49,12 @@ from app.services.aiosell import (
     push_rate_restrictions,
     push_rates_update,
 )
+from app.services.inventory_service import (
+    compute_room_inventory_metrics,
+    has_room_blocks_table,
+    room_total_count,
+    sync_manual_inventory_blocks,
+)
 from app.services.php_inventory_sync import (
     resolve_php_rateplan_code,
     sync_property_inventory_to_php,
@@ -245,6 +251,8 @@ def bulk_update_inventory(
         db.scalars(select(RoomType).where(RoomType.property_id == prop.id))
     )
     rooms_by_code = {rt.code: rt for rt in room_types}
+    metrics = compute_room_inventory_metrics(db, prop.id, room_types, target_dates, {})
+    has_blocks_tbl = has_room_blocks_table(db)
 
     deduped_items: dict[int, int] = {}
     for item in payload.items:
@@ -254,11 +262,19 @@ def bulk_update_inventory(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Unknown room type '{item.room_type_id}'.",
             )
-        if item.count > rt.total_rooms:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"Inventory for {rt.name} cannot exceed total rooms ({rt.total_rooms}).",
-            )
+        rt_total = room_total_count(rt)
+        for d in target_dates:
+            sold_cnt = metrics["sold"].get((rt.id, d), 0)
+            blocked_cnt = metrics["blocked"].get((rt.id, d), 0)
+            max_eligible = max(0, rt_total - sold_cnt) if has_blocks_tbl else max(0, rt_total - sold_cnt - blocked_cnt)
+            if item.count > max_eligible:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=(
+                        f"Inventory for {rt.name} on {d.isoformat()} cannot exceed remaining eligible rooms "
+                        f"({max_eligible}; total {rt_total}, sold {sold_cnt})."
+                    ),
+                )
         deduped_items[rt.id] = item.count
 
     upsert_values = [
@@ -285,6 +301,23 @@ def bulk_update_inventory(
                     existing.available_rooms = val["available_rooms"]
                 else:
                     db.add(DailyInventory(**val))
+        if has_blocks_tbl:
+            rooms_by_id = {rt.id: rt for rt in room_types}
+            for room_id, count in deduped_items.items():
+                rt = rooms_by_id[room_id]
+                rt_total = room_total_count(rt)
+                for d in target_dates:
+                    sold_cnt = metrics["sold"].get((room_id, d), 0)
+                    sync_manual_inventory_blocks(
+                        db,
+                        prop=prop,
+                        room=rt,
+                        stay_date=d,
+                        target_available=count,
+                        user=_user,
+                        total=rt_total,
+                        sold=sold_cnt,
+                    )
         db.commit()
     except SQLAlchemyError as exc:
         db.rollback()

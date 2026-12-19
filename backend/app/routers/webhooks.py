@@ -153,12 +153,21 @@ def receive_aiosell_booking_webhook(
         if existing is None:
             return {"success": True, "message": "Booking not found; nothing to cancel.", "bookingId": payload.bookingId}
         if existing.state != "cancelled":
-            if existing.inventory_deducted and not existing.inventory_restored:
-                old_dates = _stay_dates(existing.checkin_date, existing.checkout_date)
-                _adjust_inventory_for_stay(db, existing.room_type, old_dates, existing.num_rooms)
-                existing.inventory_restored = True
-            existing.state = "cancelled"
-            db.commit()
+            try:
+                should_restore = existing.inventory_deducted and not existing.inventory_restored
+                old_room_type = existing.room_type
+                old_dates = _stay_dates(existing.checkin_date, existing.checkout_date) if should_restore else []
+                old_num_rooms = existing.num_rooms
+                existing.state = "cancelled"
+                if should_restore:
+                    existing.inventory_restored = True
+                db.flush()
+                if should_restore and old_room_type is not None:
+                    _adjust_inventory_for_stay(db, old_room_type, old_dates, old_num_rooms)
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
         logger.info("Aiosell webhook cancel processed for bookingId=%s", payload.bookingId)
         return {"success": True, "message": "Booking cancelled.", "bookingId": payload.bookingId}
 
@@ -258,39 +267,68 @@ def receive_aiosell_booking_webhook(
         logger.info("Aiosell webhook book processed for bookingId=%s", payload.bookingId)
         return {"success": True, "message": "Booking created.", "bookingId": payload.bookingId}
 
-    if existing.inventory_deducted and not existing.inventory_restored:
-        old_dates = _stay_dates(existing.checkin_date, existing.checkout_date)
-        _adjust_inventory_for_stay(db, existing.room_type, old_dates, existing.num_rooms)
-    _adjust_inventory_for_stay(db, room_type, stay_dates, -num_rooms)
+    from app.services.inventory_service import NON_CONSUMING_STATES
 
-    existing.room_type_id = room_type.id
-    existing.rate_plan_id = rate_plan.id
-    existing.channel = payload.channel
-    existing.customer_name = full_name
-    existing.customer_email = (guest.email or "") if guest else ""
-    existing.customer_phone = (guest.phone or "") if guest else ""
-    existing.address_line1 = addr.line1 if addr else None
-    existing.city = addr.city if addr else None
-    existing.state_name = addr.state if addr else None
-    existing.country = addr.country if addr else None
-    existing.zip_code = addr.zipCode if addr else None
-    existing.payment_mode = payment_mode
-    existing.state = "modify"
-    existing.inventory_deducted = True
-    existing.inventory_restored = False
-    existing.checkin_date = payload.checkin
-    existing.checkout_date = payload.checkout
-    existing.num_room_nights = len(stay_dates) * num_rooms
-    existing.num_rooms = num_rooms
-    existing.pax = pax
-    existing.meal_plan = meal_plan
-    existing.occupancy_code = occupancy_code
-    existing.total_price = total_dec
-    existing.amount_before_tax = before_dec
-    existing.tax = tax_dec
-    existing.amount_after_tax = total_dec
-    existing.net_before_tax = before_dec
-    existing.net_after_tax = total_dec
-    db.commit()
+    same_inventory_footprint = (
+        existing.room_type_id == room_type.id
+        and existing.checkin_date == payload.checkin
+        and existing.checkout_date == payload.checkout
+        and existing.num_rooms == num_rooms
+    )
+    currently_active_deducted = (
+        bool(existing.inventory_deducted)
+        and not bool(existing.inventory_restored)
+        and (existing.state or "").strip().lower() not in NON_CONSUMING_STATES
+    )
+
+    try:
+        if not (same_inventory_footprint and currently_active_deducted):
+            should_restore = bool(existing.inventory_deducted) and not bool(existing.inventory_restored)
+            old_room_type = existing.room_type
+            old_dates = _stay_dates(existing.checkin_date, existing.checkout_date) if should_restore else []
+            old_num_rooms = existing.num_rooms
+
+            # Exclude this booking from Sold counts during both old-date restoration and new-date deduction.
+            existing.state = "cancelled"
+            if should_restore:
+                existing.inventory_restored = True
+            db.flush()
+
+            if should_restore and old_room_type is not None:
+                _adjust_inventory_for_stay(db, old_room_type, old_dates, old_num_rooms)
+            _adjust_inventory_for_stay(db, room_type, stay_dates, -num_rooms)
+
+        existing.room_type_id = room_type.id
+        existing.rate_plan_id = rate_plan.id
+        existing.channel = payload.channel
+        existing.customer_name = full_name
+        existing.customer_email = (guest.email or "") if guest else ""
+        existing.customer_phone = (guest.phone or "") if guest else ""
+        existing.address_line1 = addr.line1 if addr else None
+        existing.city = addr.city if addr else None
+        existing.state_name = addr.state if addr else None
+        existing.country = addr.country if addr else None
+        existing.zip_code = addr.zipCode if addr else None
+        existing.payment_mode = payment_mode
+        existing.state = "modify"
+        existing.inventory_deducted = True
+        existing.inventory_restored = False
+        existing.checkin_date = payload.checkin
+        existing.checkout_date = payload.checkout
+        existing.num_room_nights = len(stay_dates) * num_rooms
+        existing.num_rooms = num_rooms
+        existing.pax = pax
+        existing.meal_plan = meal_plan
+        existing.occupancy_code = occupancy_code
+        existing.total_price = total_dec
+        existing.amount_before_tax = before_dec
+        existing.tax = tax_dec
+        existing.amount_after_tax = total_dec
+        existing.net_before_tax = before_dec
+        existing.net_after_tax = total_dec
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     logger.info("Aiosell webhook modify processed for bookingId=%s", payload.bookingId)
     return {"success": True, "message": "Booking modified.", "bookingId": payload.bookingId}

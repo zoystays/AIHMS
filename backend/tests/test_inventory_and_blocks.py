@@ -157,15 +157,19 @@ class TestInventoryAndBlocks(unittest.TestCase):
         self.db.flush()
 
         self.rp_std = RatePlan(
+            property_id=self.prop_a.id,
             room_type_id=self.rt_std.id,
             name="Standard EP DBL",
+            label="Standard EP, DBL",
             code="ep-dbl",
             meal_plan="EP",
             base_rate=2000,
         )
         self.rp_dlx = RatePlan(
+            property_id=self.prop_a.id,
             room_type_id=self.rt_dlx.id,
             name="Deluxe EP DBL",
+            label="Deluxe EP, DBL",
             code="ep-dbl",
             meal_plan="EP",
             base_rate=3500,
@@ -298,7 +302,7 @@ class TestInventoryAndBlocks(unittest.TestCase):
             )
         self.assertEqual(ob_err.exception.status_code, 409)
 
-        # Update Rooms cannot overwrite available_rooms above Total - Sold - Blocked (4)
+        # Update Rooms cannot overwrite available_rooms above Total - Sold (6)
         with self.assertRaises(HTTPException) as ur_err:
             save_rooms_inventory(
                 SaveRoomsInventoryRequest(
@@ -307,7 +311,7 @@ class TestInventoryAndBlocks(unittest.TestCase):
                         RoomInventoryUpdateItem(
                             room_type_id="standard-room",
                             stay_date=d1,
-                            available_rooms=9,
+                            available_rooms=10,
                         )
                     ],
                 ),
@@ -448,6 +452,416 @@ class TestInventoryAndBlocks(unittest.TestCase):
         with self.assertRaises(HTTPException) as cross_err:
             release_property_room_block(blk_a.id, req_b, property_id=self.prop_b.id, session_ctx=sess_b, db=self.db)
         self.assertEqual(cross_err.exception.status_code, 404)
+
+    def test_manual_inventory_reduction_and_increase_syncs_room_blocks_with_bookings(self):
+        req_a, sess_a = self._login_owner("owner_inv_a")
+        d1 = date.today() + timedelta(days=15)
+        d2 = d1 + timedelta(days=1)
+
+        # 5 physical rooms (rt_dlx): reduce 5 -> 3 => Available=3, Blocked=2, Sold=0
+        save_rooms_inventory(
+            SaveRoomsInventoryRequest(
+                property_id=self.prop_a.id,
+                updates=[RoomInventoryUpdateItem(room_type_id="deluxe-room", stay_date=d1, available_rooms=3)],
+            ),
+            req_a,
+            sess_a,
+            self.db,
+        )
+        grid1 = get_rates_grid(req_a, start_date=d1, days=2, property_id=self.prop_a.id, session_ctx=sess_a, db=self.db)
+        dlx_d1 = next(r for r in grid1.room_types if r.id == "deluxe-room").availability[0]
+        dlx_d2 = next(r for r in grid1.room_types if r.id == "deluxe-room").availability[1]
+        self.assertEqual((dlx_d1.available_rooms, dlx_d1.blocked_rooms, dlx_d1.sold_rooms), (3, 2, 0))
+        self.assertEqual((dlx_d2.available_rooms, dlx_d2.blocked_rooms, dlx_d2.sold_rooms), (5, 0, 0))
+
+        # Increase 3 -> 5 releases the 2 manual blocks
+        save_rooms_inventory(
+            SaveRoomsInventoryRequest(
+                property_id=self.prop_a.id,
+                updates=[RoomInventoryUpdateItem(room_type_id="deluxe-room", stay_date=d1, available_rooms=5)],
+            ),
+            req_a,
+            sess_a,
+            self.db,
+        )
+        grid2 = get_rates_grid(req_a, start_date=d1, days=1, property_id=self.prop_a.id, session_ctx=sess_a, db=self.db)
+        dlx_after_inc = next(r for r in grid2.room_types if r.id == "deluxe-room").availability[0]
+        self.assertEqual((dlx_after_inc.available_rooms, dlx_after_inc.blocked_rooms, dlx_after_inc.sold_rooms), (5, 0, 0))
+
+        # Add 2 confirmed bookings => Sold=2, Blocked=0, Available=3
+        self.db.add(
+            Booking(
+                property_id=self.prop_a.id,
+                room_type_id=self.rt_dlx.id,
+                rate_plan_id=self.rp_dlx.id,
+                booking_id="CONF-DLX-2",
+                channel="Booking Engine",
+                customer_name="Confirmed Guest",
+                customer_email="conf@example.com",
+                customer_phone="+919000000099",
+                state="confirmed",
+                checkin_date=d1,
+                checkout_date=d2,
+                num_room_nights=2,
+                num_rooms=2,
+                total_price=0,
+                amount_before_tax=0,
+                tax=0,
+                amount_after_tax=0,
+                net_before_tax=0,
+                net_after_tax=0,
+                to_be_paid_by_customer=0,
+                inventory_deducted=True,
+                inventory_restored=False,
+            )
+        )
+        self.db.commit()
+
+        # Reduce 3 -> 2 => Sold=2, Blocked=1, Available=2
+        save_rooms_inventory(
+            SaveRoomsInventoryRequest(
+                property_id=self.prop_a.id,
+                updates=[RoomInventoryUpdateItem(room_type_id="deluxe-room", stay_date=d1, available_rooms=2)],
+            ),
+            req_a,
+            sess_a,
+            self.db,
+        )
+        grid3 = get_rates_grid(req_a, start_date=d1, days=1, property_id=self.prop_a.id, session_ctx=sess_a, db=self.db)
+        dlx_with_blk = next(r for r in grid3.room_types if r.id == "deluxe-room").availability[0]
+        self.assertEqual((dlx_with_blk.available_rooms, dlx_with_blk.blocked_rooms, dlx_with_blk.sold_rooms), (2, 1, 2))
+
+        # Increase 2 -> 3 releases the 1 manual block => Sold=2, Blocked=0, Available=3
+        save_rooms_inventory(
+            SaveRoomsInventoryRequest(
+                property_id=self.prop_a.id,
+                updates=[RoomInventoryUpdateItem(room_type_id="deluxe-room", stay_date=d1, available_rooms=3)],
+            ),
+            req_a,
+            sess_a,
+            self.db,
+        )
+        grid4 = get_rates_grid(req_a, start_date=d1, days=1, property_id=self.prop_a.id, session_ctx=sess_a, db=self.db)
+        dlx_restored = next(r for r in grid4.room_types if r.id == "deluxe-room").availability[0]
+        self.assertEqual((dlx_restored.available_rooms, dlx_restored.blocked_rooms, dlx_restored.sold_rooms), (3, 0, 2))
+
+    def test_noshow_modify_bulk_legacy_null_and_missing_room_blocks_table(self):
+        from unittest.mock import patch
+        from app.routers.bookings import cancel_live_booking, create_live_booking, mark_booking_no_show
+        from app.routers.bulk import bulk_update_inventory
+        from app.schemas import BulkInventoryItemIn, BulkInventoryRequest, CreateBookingRequest
+
+        req_a, sess_a = self._login_owner("owner_inv_a")
+        d1 = date.today() + timedelta(days=20)
+        d2 = d1 + timedelta(days=1)
+
+        with (
+            patch("app.routers.bulk.push_inventory_update", return_value={"skipped": True}),
+            patch("app.routers.bulk.sync_property_inventory_to_php", return_value={"skipped": True}),
+            patch("app.services.php_inventory_sync.sync_property_inventory_to_php", return_value={"skipped": True}),
+        ):
+            # 1. Bulk inventory reduction 5 -> 3 creates 2 manual blocks; increase 3 -> 5 releases them
+            bulk_update_inventory(
+                BulkInventoryRequest(from_date=d1, to_date=d1, items=[BulkInventoryItemIn(room_type_id="deluxe-room", count=3)]),
+                req_a,
+                property_id=self.prop_a.id,
+                session_ctx=sess_a,
+                db=self.db,
+            )
+            g1 = get_rates_grid(req_a, start_date=d1, days=1, property_id=self.prop_a.id, session_ctx=sess_a, db=self.db)
+            dlx1 = next(r for r in g1.room_types if r.id == "deluxe-room").availability[0]
+            self.assertEqual((dlx1.sold_rooms, dlx1.blocked_rooms, dlx1.available_rooms), (0, 2, 3))
+
+            # 2. Booking creation respects existing 2 blocked rooms -> 2 rooms OK, 4 rooms rejected (422)
+            with self.assertRaises(HTTPException) as over_blk:
+                create_live_booking(
+                    CreateBookingRequest(
+                        property_id=self.prop_a.id,
+                        room_type_id="deluxe-room",
+                        rate_plan_id="ep-dbl",
+                        checkin_date=d1,
+                        checkout_date=d2,
+                        num_rooms=4,
+                        pax=2,
+                        num_adults=2,
+                        num_children=0,
+                        customer_name="Too Many",
+                    ),
+                    _user=self.owner_a,
+                    db=self.db,
+                )
+            self.assertEqual(over_blk.exception.status_code, 422)
+
+            b_res = create_live_booking(
+                CreateBookingRequest(
+                    property_id=self.prop_a.id,
+                    room_type_id="deluxe-room",
+                    rate_plan_id="ep-dbl",
+                    checkin_date=d1,
+                    checkout_date=d2,
+                    num_rooms=2,
+                    pax=2,
+                    num_adults=2,
+                    num_children=0,
+                    customer_name="Valid Guest",
+                ),
+                _user=self.owner_a,
+                db=self.db,
+            )
+            g2 = get_rates_grid(req_a, start_date=d1, days=1, property_id=self.prop_a.id, session_ctx=sess_a, db=self.db)
+            dlx2 = next(r for r in g2.room_types if r.id == "deluxe-room").availability[0]
+            self.assertEqual((dlx2.sold_rooms, dlx2.blocked_rooms, dlx2.available_rooms), (2, 2, 1))
+
+            # 3. Cancel booking -> restores to 3 (not 5, because 2 remain blocked!)
+            cancel_live_booking(b_res.booking.booking_id, property_id=self.prop_a.id, _user=self.owner_a, db=self.db)
+            g3 = get_rates_grid(req_a, start_date=d1, days=1, property_id=self.prop_a.id, session_ctx=sess_a, db=self.db)
+            dlx3 = next(r for r in g3.room_types if r.id == "deluxe-room").availability[0]
+            self.assertEqual((dlx3.sold_rooms, dlx3.blocked_rooms, dlx3.available_rooms), (0, 2, 3))
+
+            # 4. Bulk increase 3 -> 5 releases manual blocks
+            bulk_update_inventory(
+                BulkInventoryRequest(from_date=d1, to_date=d1, items=[BulkInventoryItemIn(room_type_id="deluxe-room", count=5)]),
+                req_a,
+                property_id=self.prop_a.id,
+                session_ctx=sess_a,
+                db=self.db,
+            )
+
+            # 5. No-show ("noshow") does NOT count as Sold; "modify" DOES count as Sold
+            d_ns = d1 + timedelta(days=5)
+            self.db.add_all(
+                [
+                    Booking(
+                        property_id=self.prop_a.id,
+                        room_type_id=self.rt_dlx.id,
+                        rate_plan_id=self.rp_dlx.id,
+                        booking_id="NS-1",
+                        channel="Direct",
+                        customer_name="NoShow Guest",
+                        customer_email="ns@example.com",
+                        customer_phone="111",
+                        state="noshow",
+                        checkin_date=d_ns,
+                        checkout_date=d_ns + timedelta(days=1),
+                        num_room_nights=1,
+                        num_rooms=1,
+                        total_price=0,
+                        amount_before_tax=0,
+                        tax=0,
+                        amount_after_tax=0,
+                        net_before_tax=0,
+                        net_after_tax=0,
+                        to_be_paid_by_customer=0,
+                        inventory_deducted=True,
+                        inventory_restored=False,
+                    ),
+                    Booking(
+                        property_id=self.prop_a.id,
+                        room_type_id=self.rt_dlx.id,
+                        rate_plan_id=self.rp_dlx.id,
+                        booking_id="MOD-1",
+                        channel="Aiosell",
+                        customer_name="Modified Guest",
+                        customer_email="mod@example.com",
+                        customer_phone="222",
+                        state="modify",
+                        checkin_date=d_ns,
+                        checkout_date=d_ns + timedelta(days=1),
+                        num_room_nights=2,
+                        num_rooms=2,
+                        total_price=0,
+                        amount_before_tax=0,
+                        tax=0,
+                        amount_after_tax=0,
+                        net_before_tax=0,
+                        net_after_tax=0,
+                        to_be_paid_by_customer=0,
+                        inventory_deducted=True,
+                        inventory_restored=False,
+                    ),
+                ]
+            )
+            self.db.commit()
+
+            g4 = get_rates_grid(req_a, start_date=d_ns, days=1, property_id=self.prop_a.id, session_ctx=sess_a, db=self.db)
+            dlx4 = next(r for r in g4.room_types if r.id == "deluxe-room").availability[0]
+            # 2 (modify) = 2 Sold; noshow skipped; Available = 3
+            self.assertEqual((dlx4.sold_rooms, dlx4.blocked_rooms, dlx4.available_rooms), (2, 0, 3))
+
+            # Legacy NULL room_type_id resolver: deterministic via rate_plan, skipped if ambiguous
+            from app.services.inventory_service import _resolve_booking_room_type_id
+
+            legacy_with_rp = Booking(
+                property_id=self.prop_a.id,
+                room_type_id=None,
+                rate_plan=self.rp_dlx,
+            )
+            legacy_ambiguous = Booking(
+                property_id=self.prop_a.id,
+                room_type_id=None,
+                rate_plan=None,
+            )
+            self.assertEqual(_resolve_booking_room_type_id(legacy_with_rp), self.rt_dlx.id)
+            self.assertIsNone(_resolve_booking_room_type_id(legacy_ambiguous))
+
+            # 6. Missing room_blocks table compatibility: safely returns blocked=0 without errors
+            with patch("app.services.inventory_service.has_room_blocks_table", return_value=False):
+                g5 = get_rates_grid(req_a, start_date=d_ns, days=1, property_id=self.prop_a.id, session_ctx=sess_a, db=self.db)
+                dlx5 = next(r for r in g5.room_types if r.id == "deluxe-room").availability[0]
+                self.assertEqual((dlx5.sold_rooms, dlx5.blocked_rooms, dlx5.available_rooms), (2, 0, 3))
+
+    def test_tentative_expiry_and_webhook_cancel_modify_idempotency(self) -> None:
+        from datetime import datetime
+        from unittest.mock import patch
+
+        from app.routers.bookings import expire_tentative_bookings
+        from app.routers.webhooks import (
+            AiosellBookingWebhookPayload,
+            WebhookOccupancy,
+            WebhookRoom,
+            receive_aiosell_booking_webhook,
+        )
+        from app.schemas import CreateBookingRequest
+        from app.routers.bookings import create_live_booking
+
+        req_a, sess_a = self._login_owner("owner_inv_a")
+        d1 = date.today() + timedelta(days=30)
+        d2 = d1 + timedelta(days=1)
+        d3 = d2 + timedelta(days=1)
+
+        with (
+            patch("app.services.aiosell.push_inventory_update", return_value={"skipped": True}),
+            patch("app.services.php_inventory_sync.sync_property_inventory_to_php", return_value={"skipped": True}),
+            patch("app.routers.webhooks._verify_webhook_basic_auth", return_value=None),
+        ):
+            # 1. Tentative booking expiry with an existing block restores full eligible availability
+            create_property_room_block(
+                RoomBlockCreateRequest(
+                    property_id=self.prop_a.id,
+                    room_type_id="deluxe-room",
+                    quantity=1,
+                    start_date=d1,
+                    end_date=d1,
+                    reason="Maintenance",
+                ),
+                req_a,
+                session_ctx=sess_a,
+                db=self.db,
+            )
+            tent_res = create_live_booking(
+                CreateBookingRequest(
+                    property_id=self.prop_a.id,
+                    room_type_id="deluxe-room",
+                    rate_plan_id="ep-dbl",
+                    checkin_date=d1,
+                    checkout_date=d2,
+                    num_rooms=2,
+                    pax=2,
+                    num_adults=2,
+                    num_children=0,
+                    customer_name="Tentative Guest",
+                    is_tentative=True,
+                    expiration_mins=15,
+                ),
+                _user=self.owner_a,
+                db=self.db,
+            )
+            g_before = get_rates_grid(req_a, start_date=d1, days=1, property_id=self.prop_a.id, session_ctx=sess_a, db=self.db)
+            dlx_before = next(r for r in g_before.room_types if r.id == "deluxe-room").availability[0]
+            self.assertEqual((dlx_before.sold_rooms, dlx_before.blocked_rooms, dlx_before.available_rooms), (2, 1, 2))
+
+            tent_row = self.db.query(Booking).filter(Booking.booking_id == tent_res.booking.booking_id).one()
+            tent_row.tentative_expires_at = datetime.now() - timedelta(minutes=5)
+            self.db.commit()
+
+            expired_count = expire_tentative_bookings(self.db)
+            self.assertEqual(expired_count, 1)
+            self.db.refresh(tent_row)
+            self.assertEqual(tent_row.state, "expired")
+            self.assertTrue(tent_row.inventory_restored)
+
+            g_after = get_rates_grid(req_a, start_date=d1, days=1, property_id=self.prop_a.id, session_ctx=sess_a, db=self.db)
+            dlx_after = next(r for r in g_after.room_types if r.id == "deluxe-room").availability[0]
+            self.assertEqual((dlx_after.sold_rooms, dlx_after.blocked_rooms, dlx_after.available_rooms), (0, 1, 4))
+
+            # 2. Webhook book on d2..d3 (2 rooms)
+            d_w1 = d3 + timedelta(days=2)
+            d_w2 = d_w1 + timedelta(days=1)
+            d_w3 = d_w2 + timedelta(days=1)
+            self.prop_a.external_hotel_id = "TEST-HC-701"
+            self.db.commit()
+
+            book_payload = AiosellBookingWebhookPayload(
+                action="book",
+                hotelCode="TEST-HC-701",
+                bookingId="WH-INV-1",
+                checkin=d_w1,
+                checkout=d_w2,
+                rooms=[
+                    WebhookRoom(roomCode="deluxe-room", rateplanCode="ep-dbl", occupancy=WebhookOccupancy(adults=2)),
+                    WebhookRoom(roomCode="deluxe-room", rateplanCode="ep-dbl", occupancy=WebhookOccupancy(adults=2)),
+                ],
+            )
+            receive_aiosell_booking_webhook(book_payload, req_a, db=self.db)
+            gw1 = get_rates_grid(req_a, start_date=d_w1, days=2, property_id=self.prop_a.id, session_ctx=sess_a, db=self.db)
+            av1 = next(r for r in gw1.room_types if r.id == "deluxe-room").availability
+            self.assertEqual((av1[0].sold_rooms, av1[0].available_rooms), (2, 3))
+            self.assertEqual((av1[1].sold_rooms, av1[1].available_rooms), (0, 5))
+
+            # 3. Webhook modify moves booking from d_w1 to d_w2 (1 room)
+            mod_payload = AiosellBookingWebhookPayload(
+                action="modify",
+                hotelCode="TEST-HC-701",
+                bookingId="WH-INV-1",
+                checkin=d_w2,
+                checkout=d_w3,
+                rooms=[
+                    WebhookRoom(roomCode="deluxe-room", rateplanCode="ep-dbl", occupancy=WebhookOccupancy(adults=2)),
+                ],
+            )
+            receive_aiosell_booking_webhook(mod_payload, req_a, db=self.db)
+            gw2 = get_rates_grid(req_a, start_date=d_w1, days=2, property_id=self.prop_a.id, session_ctx=sess_a, db=self.db)
+            av2 = next(r for r in gw2.room_types if r.id == "deluxe-room").availability
+            self.assertEqual((av2[0].sold_rooms, av2[0].available_rooms), (0, 5))
+            self.assertEqual((av2[1].sold_rooms, av2[1].available_rooms), (1, 4))
+
+            # 4. Duplicate modify webhook does not double-restore or double-deduct
+            receive_aiosell_booking_webhook(mod_payload, req_a, db=self.db)
+            gw3 = get_rates_grid(req_a, start_date=d_w1, days=2, property_id=self.prop_a.id, session_ctx=sess_a, db=self.db)
+            av3 = next(r for r in gw3.room_types if r.id == "deluxe-room").availability
+            self.assertEqual((av3[0].sold_rooms, av3[0].available_rooms), (0, 5))
+            self.assertEqual((av3[1].sold_rooms, av3[1].available_rooms), (1, 4))
+
+            # 5. Modify on same date (1 -> 2 rooms) excludes old booking from Sold during restore & deduct
+            mod_same_date = AiosellBookingWebhookPayload(
+                action="modify",
+                hotelCode="TEST-HC-701",
+                bookingId="WH-INV-1",
+                checkin=d_w2,
+                checkout=d_w3,
+                rooms=[
+                    WebhookRoom(roomCode="deluxe-room", rateplanCode="ep-dbl", occupancy=WebhookOccupancy(adults=2)),
+                    WebhookRoom(roomCode="deluxe-room", rateplanCode="ep-dbl", occupancy=WebhookOccupancy(adults=2)),
+                ],
+            )
+            receive_aiosell_booking_webhook(mod_same_date, req_a, db=self.db)
+            gw4 = get_rates_grid(req_a, start_date=d_w1, days=2, property_id=self.prop_a.id, session_ctx=sess_a, db=self.db)
+            av4 = next(r for r in gw4.room_types if r.id == "deluxe-room").availability
+            self.assertEqual((av4[1].sold_rooms, av4[1].available_rooms), (2, 3))
+
+            # 6. Webhook cancel restores d_w2 to full 5; duplicate cancel does not double-restore
+            cancel_payload = AiosellBookingWebhookPayload(
+                action="cancel",
+                hotelCode="TEST-HC-701",
+                bookingId="WH-INV-1",
+                checkin=d_w2,
+                checkout=d_w3,
+            )
+            receive_aiosell_booking_webhook(cancel_payload, req_a, db=self.db)
+            receive_aiosell_booking_webhook(cancel_payload, req_a, db=self.db)
+            gw5 = get_rates_grid(req_a, start_date=d_w1, days=2, property_id=self.prop_a.id, session_ctx=sess_a, db=self.db)
+            av5 = next(r for r in gw5.room_types if r.id == "deluxe-room").availability
+            self.assertEqual((av5[1].sold_rooms, av5[1].available_rooms), (0, 5))
 
 
 if __name__ == "__main__":

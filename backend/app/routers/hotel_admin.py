@@ -631,6 +631,7 @@ def owner_rates(
                     "room_name": rt.name,
                     "room_code": rt.code or rt.room_type_code or f"RT-{rt.id}",
                     "code": rp.code or rp.rate_plan_code or f"RP-{rp.id}",
+                    "rate_plan_code": rp.rate_plan_code or rp.code or f"RP-{rp.id}",
                     "label": rp.label or rp.name or rp.meal_plan or f"Plan #{rp.id}",
                     "meal_plan": extract_original_meal_plan(rp),
                     "base_rate": rp.base_rate if rp.base_rate is not None else int(rt.rack_rate or 0),
@@ -978,15 +979,22 @@ def owner_cancel_booking_engine_booking(
 
     try:
         restored_now = False
-        if booking.inventory_deducted and not booking.inventory_restored and booking.room_type is not None:
+        should_restore = (
+            booking.inventory_deducted
+            and not booking.inventory_restored
+            and booking.room_type is not None
+        )
+        booking.state = "cancelled"
+        if should_restore:
+            booking.inventory_restored = True
+            restored_now = True
+        db.flush()
+        if should_restore:
             nights = (booking.checkout_date - booking.checkin_date).days
             stay_dates = [
                 booking.checkin_date + timedelta(days=i) for i in range(max(0, nights))
             ]
             _adjust_inventory_for_stay(db, booking.room_type, stay_dates, booking.num_rooms)
-            booking.inventory_restored = True
-            restored_now = True
-        booking.state = "cancelled"
         db.commit()
     except HTTPException:
         db.rollback()

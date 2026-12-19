@@ -259,18 +259,28 @@ def _lock_and_ensure_inventory(
     inv_map = {row.stay_date: row for row in existing}
     missing_dates = [d for d in stay_dates if d not in inv_map]
     if missing_dates:
-        stmt = mysql_insert(DailyInventory).values(
-            [
+        from app.services.inventory_service import get_room_date_sold_and_blocked, room_total_count
+
+        rt_total = room_total_count(locked_room)
+        missing_rows = []
+        for d in missing_dates:
+            sold_cnt, blocked_cnt = get_room_date_sold_and_blocked(db, locked_room.property_id, locked_room.id, d)
+            missing_rows.append(
                 {
                     "room_type_id": locked_room.id,
                     "stay_date": d,
-                    "available_rooms": locked_room.total_rooms,
+                    "available_rooms": max(0, rt_total - sold_cnt - blocked_cnt),
                 }
-                for d in missing_dates
-            ]
-        )
-        stmt = stmt.on_duplicate_key_update(available_rooms=DailyInventory.available_rooms)
-        db.execute(stmt)
+            )
+        dialect = (db.bind.dialect.name if db.bind is not None else "mysql").lower()
+        if dialect in ("mysql", "mariadb"):
+            stmt = mysql_insert(DailyInventory).values(missing_rows)
+            stmt = stmt.on_duplicate_key_update(available_rooms=DailyInventory.available_rooms)
+            db.execute(stmt)
+        else:
+            for row_vals in missing_rows:
+                db.add(DailyInventory(**row_vals))
+            db.flush()
         refreshed = list(
             db.scalars(
                 select(DailyInventory)
@@ -295,13 +305,18 @@ def _adjust_inventory_for_stay(
     """Validate and atomically deduct (delta < 0) or restore (delta > 0) daily_inventory."""
     if not stay_dates:
         return
+    from app.services.inventory_service import get_room_date_sold_and_blocked, room_total_count
+
     inv_map = _lock_and_ensure_inventory(db, room_type, stay_dates)
+    rt_total = room_total_count(room_type)
 
     if delta < 0:
         needed = -delta
         for d in stay_dates:
             row = inv_map[d]
-            avail = max(0, min(room_type.total_rooms, row.available_rooms))
+            sold_cnt, blocked_cnt = get_room_date_sold_and_blocked(db, room_type.property_id, room_type.id, d)
+            formula_avail = max(0, rt_total - sold_cnt - blocked_cnt)
+            avail = max(0, min(formula_avail, int(row.available_rooms)))
             if avail < needed:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -313,13 +328,17 @@ def _adjust_inventory_for_stay(
         if not check_only:
             for d in stay_dates:
                 row = inv_map[d]
-                avail = max(0, min(room_type.total_rooms, row.available_rooms))
+                sold_cnt, blocked_cnt = get_room_date_sold_and_blocked(db, room_type.property_id, room_type.id, d)
+                formula_avail = max(0, rt_total - sold_cnt - blocked_cnt)
+                avail = max(0, min(formula_avail, int(row.available_rooms)))
                 row.available_rooms = max(0, avail - needed)
     elif delta > 0 and not check_only:
         for d in stay_dates:
             row = inv_map[d]
-            current = max(0, row.available_rooms)
-            row.available_rooms = min(room_type.total_rooms, current + delta)
+            sold_cnt, blocked_cnt = get_room_date_sold_and_blocked(db, room_type.property_id, room_type.id, d)
+            max_restorable = max(0, rt_total - sold_cnt - blocked_cnt)
+            current = max(0, int(row.available_rooms))
+            row.available_rooms = min(max_restorable, current + delta)
 
 
 def expire_tentative_bookings(db: Session) -> int:
@@ -355,16 +374,28 @@ def expire_tentative_bookings(db: Session) -> int:
     if not expired_rows:
         return 0
 
-    for booking in expired_rows:
-        if booking.inventory_deducted and not booking.inventory_restored:
-            nights = (booking.checkout_date - booking.checkin_date).days
-            stay_dates = [booking.checkin_date + timedelta(days=i) for i in range(max(0, nights))]
-            _adjust_inventory_for_stay(db, booking.room_type, stay_dates, booking.num_rooms)
-            booking.inventory_restored = True
-        booking.state = "expired"
-        booking.last_updated_at = now_dt
+    try:
+        to_restore: list[tuple[RoomType, list[date], int]] = []
+        for booking in expired_rows:
+            should_restore = booking.inventory_deducted and not booking.inventory_restored
+            booking.state = "expired"
+            booking.last_updated_at = now_dt
+            if should_restore:
+                booking.inventory_restored = True
+                if booking.room_type is not None:
+                    nights = (booking.checkout_date - booking.checkin_date).days
+                    stay_dates = [
+                        booking.checkin_date + timedelta(days=i) for i in range(max(0, nights))
+                    ]
+                    to_restore.append((booking.room_type, stay_dates, booking.num_rooms))
+        db.flush()
+        for room_type, stay_dates, num_rooms in to_restore:
+            _adjust_inventory_for_stay(db, room_type, stay_dates, num_rooms)
 
-    db.commit()
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     return len(expired_rows)
 
 
@@ -952,17 +983,20 @@ def cancel_live_booking(
 
     try:
         restored_inventory = False
-        if booking.inventory_deducted and not booking.inventory_restored:
+        should_restore = booking.inventory_deducted and not booking.inventory_restored
+        booking.state = "cancelled"
+        booking.last_updated_at = datetime.now()
+        if should_restore:
+            booking.inventory_restored = True
+            restored_inventory = True
+        db.flush()
+        if should_restore:
             nights = (booking.checkout_date - booking.checkin_date).days
             stay_dates = [
                 booking.checkin_date + timedelta(days=i) for i in range(max(0, nights))
             ]
             _adjust_inventory_for_stay(db, booking.room_type, stay_dates, booking.num_rooms)
-            booking.inventory_restored = True
-            restored_inventory = True
 
-        booking.state = "cancelled"
-        booking.last_updated_at = datetime.now()
         db.commit()
         db.refresh(booking)
     except HTTPException:
