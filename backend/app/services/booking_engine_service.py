@@ -34,7 +34,7 @@ from app.services.onboarding import (
 )
 
 TAX_RATE = Decimal("0.12")
-_METADATA_CACHE_TTL = 30.0
+_METADATA_CACHE_TTL = 5.0
 _METADATA_CACHE: dict[int, tuple[float, dict[str, Any]]] = {}
 _METADATA_CACHE_BINDS: dict[int, int] = {}
 _METADATA_LOCK = threading.Lock()
