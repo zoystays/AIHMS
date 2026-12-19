@@ -23,7 +23,7 @@ from app.models import (
     RoomType,
 )
 
-_METADATA_CACHE_TTL = 30.0
+_METADATA_CACHE_TTL = 5.0
 _METADATA_CACHE: dict[int, tuple[float, dict[str, Any]]] = {}
 _SLUG_CACHE: dict[str, tuple[float, int]] = {}
 _METADATA_LOCK = threading.Lock()
