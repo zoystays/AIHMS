@@ -261,7 +261,7 @@ export default function HotelDetailsPage() {
                           <tbody className="divide-y divide-slate-100 text-[12.5px]">
                             {rt.rate_plans.map((rp) => (
                               <tr key={rp.id}>
-                                <td className="py-2 pr-4 font-mono text-slate-600">{rp.code}</td>
+                                <td className="py-2 pr-4 font-mono text-slate-600">{rp.rate_plan_code || rp.code}</td>
                                 <td className="py-2 px-4 font-medium text-slate-800">{rp.label}</td>
                                 <td className="py-2 px-4 text-slate-600">{rp.meal_plan || '—'}</td>
                                 <td className="py-2 pl-4 text-right font-bold text-[#1D63C6] inline-flex items-center justify-end gap-0.5 w-full">

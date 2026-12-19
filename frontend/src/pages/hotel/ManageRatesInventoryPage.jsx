@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { BedDouble, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Lock, RotateCcw, Save, X } from 'lucide-react';
 import { adminApi } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
@@ -309,7 +308,8 @@ export default function ManageRatesInventoryPage() {
               setSaveMessage('');
               setStartDate((prev) => shiftIsoDate(prev, -7));
             }}
-            aria-label="Previous 7 days"
+            aria-label="Previous Week"
+            title="Previous Week"
             className="p-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" />
@@ -332,7 +332,8 @@ export default function ManageRatesInventoryPage() {
               setSaveMessage('');
               setStartDate((prev) => shiftIsoDate(prev, 7));
             }}
-            aria-label="Next 7 days"
+            aria-label="Next Week"
+            title="Next Week"
             className="p-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 cursor-pointer"
           >
             <ChevronRight className="w-4 h-4" />
@@ -663,8 +664,7 @@ function FragmentRoomGroup({
           const total = Number(rt.total_rooms || 0);
           const origAvail = dayInfo ? Number(dayInfo.available_rooms) : total;
           const sold = dayInfo ? Number(dayInfo.sold_rooms ?? 0) : Math.max(0, total - origAvail);
-          const blocked = dayInfo ? Number(dayInfo.blocked_rooms ?? 0) : 0;
-          const maxEditable = Math.max(0, total - sold - blocked);
+          const maxEditable = Math.max(0, total - sold);
           const editKey = `${rt.id}|${d}`;
           const isDirty = editKey in invEdits;
           const cellKey = `inv|${editKey}`;
@@ -822,12 +822,6 @@ function FragmentRoomGroup({
                     className={`sticky left-[140px] z-10 bg-slate-50/90 align-middle py-2 px-2.5 border-r border-slate-200 ${mealBorderCls}`}
                   >
                     <div className="font-bold text-slate-900">{mealGroup.mealPlan}</div>
-                    <Link
-                      to="/hotel/update-rates"
-                      className="inline-block mt-1 text-[10px] font-bold tracking-wide text-[#0E63C6] hover:underline uppercase"
-                    >
-                      UPDATE RATE
-                    </Link>
                   </td>
                 )}
 

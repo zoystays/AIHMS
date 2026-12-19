@@ -15,12 +15,6 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 
-const ACTIVE_PROPERTY = {
-  code: 'SA',
-  name: 'AIHMS SUPER ADMIN',
-  cityUpper: 'MULTI-PROPERTY',
-};
-
 const PRIMARY_NAV = [
   { label: 'Dashboard', to: '/admin/dashboard', icon: LayoutGrid },
   { label: 'Hotels', to: '/admin/hotels', icon: Building2 },
@@ -70,6 +64,12 @@ function prefetchAdminRoute(path) {
 const Sidebar = memo(function Sidebar({ isOpen, onClose, onPayNowClick }) {
   const [channelOpen, setChannelOpen] = useState(true);
 
+  const handleNavClick = () => {
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      onClose();
+    }
+  };
+
   const navLinkClass = ({ isActive }) =>
     `flex items-center gap-3 px-3 py-2.5 rounded-lg text-[13px] font-medium transition-colors ${
       isActive
@@ -88,8 +88,8 @@ const Sidebar = memo(function Sidebar({ isOpen, onClose, onPayNowClick }) {
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-[250px] bg-[#0F2138] text-white flex flex-col transition-transform duration-200 ease-out lg:static lg:translate-x-0 shrink-0 ${
-          isOpen ? 'translate-x-0' : '-translate-x-full'
+        className={`fixed inset-y-0 left-0 z-50 w-[250px] bg-[#0F2138] text-white flex flex-col transition-all duration-200 ease-out lg:static shrink-0 overflow-hidden ${
+          isOpen ? 'translate-x-0 lg:w-[250px]' : '-translate-x-full lg:translate-x-0 lg:w-0'
         }`}
       >
         {/* Brand Header */}
@@ -116,23 +116,6 @@ const Sidebar = memo(function Sidebar({ isOpen, onClose, onPayNowClick }) {
           </button>
         </div>
 
-        {/* Active Property Selector Card */}
-        <div className="px-3.5 pb-4">
-          <div className="rounded-lg bg-[#1C314D] border border-white/[0.07] px-3 py-2.5 flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-md bg-white text-[#0F2138] font-bold text-xs flex items-center justify-center shrink-0">
-              {ACTIVE_PROPERTY.code}
-            </div>
-            <div className="min-w-0">
-              <div className="text-[11.5px] font-bold tracking-wide text-white truncate">
-                {ACTIVE_PROPERTY.name}
-              </div>
-              <div className="text-[10px] text-slate-400 tracking-wider uppercase truncate">
-                {ACTIVE_PROPERTY.cityUpper}
-              </div>
-            </div>
-          </div>
-        </div>
-
         {/* Navigation Links */}
         <nav className="flex-1 overflow-y-auto sidebar-scroll px-3 space-y-1">
           {PRIMARY_NAV.map((item) => {
@@ -141,7 +124,7 @@ const Sidebar = memo(function Sidebar({ isOpen, onClose, onPayNowClick }) {
               <NavLink
                 key={item.label}
                 to={item.to}
-                onClick={onClose}
+                onClick={handleNavClick}
                 onMouseEnter={() => prefetchAdminRoute(item.to)}
                 onFocus={() => prefetchAdminRoute(item.to)}
                 className={navLinkClass}
@@ -177,7 +160,7 @@ const Sidebar = memo(function Sidebar({ isOpen, onClose, onPayNowClick }) {
                   <NavLink
                     key={item.label}
                     to={item.to}
-                    onClick={onClose}
+                    onClick={handleNavClick}
                     onMouseEnter={() => prefetchAdminRoute(item.to)}
                     onFocus={() => prefetchAdminRoute(item.to)}
                     className={({ isActive }) =>
@@ -199,7 +182,7 @@ const Sidebar = memo(function Sidebar({ isOpen, onClose, onPayNowClick }) {
           <div className="space-y-1 pt-0.5">
             <NavLink
               to="/admin/sub-users"
-              onClick={onClose}
+              onClick={handleNavClick}
               onMouseEnter={() => prefetchAdminRoute('/admin/sub-users')}
               onFocus={() => prefetchAdminRoute('/admin/sub-users')}
               className={navLinkClass}
@@ -209,7 +192,7 @@ const Sidebar = memo(function Sidebar({ isOpen, onClose, onPayNowClick }) {
             </NavLink>
             <NavLink
               to="/admin/settings"
-              onClick={onClose}
+              onClick={handleNavClick}
               onMouseEnter={() => prefetchAdminRoute('/admin/settings')}
               onFocus={() => prefetchAdminRoute('/admin/settings')}
               className={navLinkClass}

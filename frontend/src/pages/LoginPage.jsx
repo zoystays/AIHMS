@@ -56,7 +56,7 @@ export default function LoginPage() {
               A
             </div>
             <h1 className="text-lg font-bold text-[#0F2138] tracking-tight">
-              AIHMS Hotel PMS &amp; RMS Super Admin
+              AIHMS
             </h1>
           </div>
 

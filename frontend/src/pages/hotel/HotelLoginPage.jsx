@@ -103,7 +103,7 @@ export default function HotelLoginPage() {
               A
             </div>
             <h1 className="text-lg font-bold text-[#0F2138] tracking-tight">
-              AIHMS Hotel Owner Portal
+              AIHMS
             </h1>
           </div>
 

@@ -20,6 +20,7 @@ import {
   Globe,
   SlidersHorizontal,
   CalendarRange,
+  Search,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
@@ -96,14 +97,21 @@ export default function HotelLayout() {
     logout,
   } = useAuth();
   const navigate = useNavigate();
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
   const [exiting, setExiting] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [openDropdown, setOpenDropdown] = useState('channel');
   const [ownedProperties, setOwnedProperties] = useState(() => user?.owned_properties || []);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchResults, setSearchResults] = useState({ bookings: [], rooms: [], rates: [] });
   const switcherRef = useRef(null);
   const profileRef = useRef(null);
+  const searchRef = useRef(null);
 
   const showOwnerSwitcher = Boolean(isHotelOwner && !isSuperAdminHotelMode);
 
@@ -135,7 +143,7 @@ export default function HotelLayout() {
   }, [showOwnerSwitcher, user?.id, user?.owned_properties, selectedPropertyId, selectOwnerProperty]);
 
   useEffect(() => {
-    if (!switcherOpen && !profileOpen) return undefined;
+    if (!switcherOpen && !profileOpen && !searchOpen) return undefined;
     const handlePointerDown = (e) => {
       if (switcherOpen && switcherRef.current && !switcherRef.current.contains(e.target)) {
         setSwitcherOpen(false);
@@ -143,11 +151,15 @@ export default function HotelLayout() {
       if (profileOpen && profileRef.current && !profileRef.current.contains(e.target)) {
         setProfileOpen(false);
       }
+      if (searchOpen && searchRef.current && !searchRef.current.contains(e.target)) {
+        setSearchOpen(false);
+      }
     };
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
         setSwitcherOpen(false);
         setProfileOpen(false);
+        setSearchOpen(false);
       }
     };
     document.addEventListener('mousedown', handlePointerDown);
@@ -156,7 +168,55 @@ export default function HotelLayout() {
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [switcherOpen, profileOpen]);
+  }, [switcherOpen, profileOpen, searchOpen]);
+
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (q.length < 2) {
+      setSearchResults({ bookings: [], rooms: [], rates: [] });
+      setSearchLoading(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setSearchLoading(true);
+    const timer = setTimeout(async () => {
+      try {
+        const [bRes, rRes, rtRes] = await Promise.all([
+          hotelOwnerApi.getBookings({ search: q }).catch(() => ({ bookings: [] })),
+          hotelOwnerApi.getRooms().catch(() => ({ rooms: [] })),
+          hotelOwnerApi.getRates().catch(() => ({ rates: [] })),
+        ]);
+        if (cancelled) return;
+        const ql = q.toLowerCase();
+        const bookings = (bRes?.bookings || []).slice(0, 5);
+        const rooms = (rRes?.rooms || [])
+          .filter(
+            (r) =>
+              (r.name || '').toLowerCase().includes(ql) ||
+              (r.code || '').toLowerCase().includes(ql)
+          )
+          .slice(0, 5);
+        const rates = (rtRes?.rates || [])
+          .filter(
+            (rp) =>
+              (rp.rate_plan_code || rp.code || '').toLowerCase().includes(ql) ||
+              (rp.label || '').toLowerCase().includes(ql) ||
+              (rp.room_name || '').toLowerCase().includes(ql) ||
+              (rp.meal_plan || '').toLowerCase().includes(ql)
+          )
+          .slice(0, 5);
+        setSearchResults({ bookings, rooms, rates });
+      } finally {
+        if (!cancelled) setSearchLoading(false);
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchQuery, selectedPropertyId, hotelAccess?.property_id]);
 
   const approvedProperties = ownedProperties.filter((p) => p.approval_status === 'approved');
   const unapprovedProperties = ownedProperties.filter((p) => p.approval_status !== 'approved');
@@ -180,6 +240,12 @@ export default function HotelLayout() {
     }
   };
 
+  const closeSidebarOnMobile = () => {
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setSidebarOpen(false);
+    }
+  };
+
   const navClass = ({ isActive }) =>
     `flex items-center gap-3 px-3 py-2.5 rounded-lg text-[13px] font-medium transition-colors ${
       isActive
@@ -197,8 +263,8 @@ export default function HotelLayout() {
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-[250px] bg-[#0F2138] text-white flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 shrink-0 ${
-          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        className={`fixed inset-y-0 left-0 z-50 w-[250px] bg-[#0F2138] text-white flex flex-col transition-all duration-200 lg:static shrink-0 overflow-hidden ${
+          sidebarOpen ? 'translate-x-0 lg:w-[250px]' : '-translate-x-full lg:translate-x-0 lg:w-0'
         }`}
       >
         <div className="flex items-center justify-between px-4 pt-5 pb-4">
@@ -222,11 +288,11 @@ export default function HotelLayout() {
         </div>
 
         <nav className="flex-1 overflow-y-auto px-3 space-y-1 py-2">
-          {isHotelOwner && !isSuperAdminHotelMode ? (
+          {isHotelOwner || isSuperAdminHotelMode ? (
             <>
               <NavLink
                 to="/hotel/dashboard"
-                onClick={() => setSidebarOpen(false)}
+                onClick={closeSidebarOnMobile}
                 onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/dashboard']?.()}
                 onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/dashboard']?.()}
                 className={navClass}
@@ -236,7 +302,7 @@ export default function HotelLayout() {
               </NavLink>
               <NavLink
                 to="/hotel/manage-rates-inventory"
-                onClick={() => setSidebarOpen(false)}
+                onClick={closeSidebarOnMobile}
                 onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/manage-rates-inventory']?.()}
                 onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/manage-rates-inventory']?.()}
                 className={navClass}
@@ -246,7 +312,7 @@ export default function HotelLayout() {
               </NavLink>
               <NavLink
                 to="/hotel/reservations"
-                onClick={() => setSidebarOpen(false)}
+                onClick={closeSidebarOnMobile}
                 onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/reservations']?.()}
                 onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/reservations']?.()}
                 className={navClass}
@@ -256,7 +322,7 @@ export default function HotelLayout() {
               </NavLink>
               <NavLink
                 to="/hotel/booking-engine"
-                onClick={() => setSidebarOpen(false)}
+                onClick={closeSidebarOnMobile}
                 onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/booking-engine']?.()}
                 onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/booking-engine']?.()}
                 className={navClass}
@@ -289,7 +355,7 @@ export default function HotelLayout() {
                 <div className="space-y-1 pt-0.5">
                   <NavLink
                     to="/hotel/update-rooms"
-                    onClick={() => setSidebarOpen(false)}
+                    onClick={closeSidebarOnMobile}
                     onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/update-rooms']?.()}
                     onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/update-rooms']?.()}
                     className={navClass}
@@ -299,7 +365,7 @@ export default function HotelLayout() {
                   </NavLink>
                   <NavLink
                     to="/hotel/update-rates"
-                    onClick={() => setSidebarOpen(false)}
+                    onClick={closeSidebarOnMobile}
                     onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/update-rates']?.()}
                     onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/update-rates']?.()}
                     className={navClass}
@@ -332,7 +398,7 @@ export default function HotelLayout() {
                 <div className="space-y-1 pl-4">
                   <NavLink
                     to="/hotel/property"
-                    onClick={() => setSidebarOpen(false)}
+                    onClick={closeSidebarOnMobile}
                     onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/property']?.()}
                     onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/property']?.()}
                     className={navClass}
@@ -342,7 +408,7 @@ export default function HotelLayout() {
                   </NavLink>
                   <NavLink
                     to="/hotel/rooms"
-                    onClick={() => setSidebarOpen(false)}
+                    onClick={closeSidebarOnMobile}
                     onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/rooms']?.()}
                     onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/rooms']?.()}
                     className={navClass}
@@ -352,7 +418,7 @@ export default function HotelLayout() {
                   </NavLink>
                   <NavLink
                     to="/hotel/rates"
-                    onClick={() => setSidebarOpen(false)}
+                    onClick={closeSidebarOnMobile}
                     onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/rates']?.()}
                     onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/rates']?.()}
                     className={navClass}
@@ -387,7 +453,7 @@ export default function HotelLayout() {
               </button>
               <NavLink
                 to="/hotel/hotels"
-                onClick={() => setSidebarOpen(false)}
+                onClick={closeSidebarOnMobile}
                 className={navClass}
               >
                 <Building2 className="w-4 h-4 shrink-0" />
@@ -395,7 +461,7 @@ export default function HotelLayout() {
               </NavLink>
               <NavLink
                 to="/hotel/staff-management"
-                onClick={() => setSidebarOpen(false)}
+                onClick={closeSidebarOnMobile}
                 className={navClass}
               >
                 <Users className="w-4 h-4 shrink-0" />
@@ -403,7 +469,7 @@ export default function HotelLayout() {
               </NavLink>
               <NavLink
                 to="/hotel/guests"
-                onClick={() => setSidebarOpen(false)}
+                onClick={closeSidebarOnMobile}
                 onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/guests']?.()}
                 onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/guests']?.()}
                 className={navClass}
@@ -413,7 +479,7 @@ export default function HotelLayout() {
               </NavLink>
               <NavLink
                 to="/hotel/profile"
-                onClick={() => setSidebarOpen(false)}
+                onClick={closeSidebarOnMobile}
                 onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/profile']?.()}
                 onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/profile']?.()}
                 className={navClass}
@@ -429,7 +495,7 @@ export default function HotelLayout() {
                 <NavLink
                   key={item.to}
                   to={item.to}
-                  onClick={() => setSidebarOpen(false)}
+                  onClick={closeSidebarOnMobile}
                   onMouseEnter={() => HOTEL_PREFETCH_ROUTES[item.to]?.()}
                   onFocus={() => HOTEL_PREFETCH_ROUTES[item.to]?.()}
                   className={navClass}
@@ -459,15 +525,112 @@ export default function HotelLayout() {
 
       <div className="flex-1 flex flex-col min-w-0">
         <header className="sticky top-0 z-30 h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-3 min-w-0 flex-1 max-w-xl">
             <button
               type="button"
               onClick={() => setSidebarOpen((p) => !p)}
-              className="lg:hidden w-9 h-9 rounded-lg border border-slate-200 flex items-center justify-center text-slate-600 cursor-pointer shrink-0"
+              className="w-9 h-9 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-center text-slate-600 cursor-pointer shrink-0"
               aria-label="Toggle menu"
             >
               <Menu className="w-4 h-4" />
             </button>
+            <div ref={searchRef} className="relative flex-1 min-w-0 max-w-xs hidden sm:block">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onFocus={() => setSearchOpen(true)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setSearchOpen(true);
+                }}
+                placeholder="Search bookings, rooms, or rates..."
+                className="w-full pl-9 pr-3 py-1.5 text-[12.5px] bg-[#F8FAFC] border border-slate-200 rounded-lg text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0E63C6]/15 focus:border-[#0E63C6]"
+              />
+              {searchOpen && searchQuery.trim().length >= 2 && (
+                <div className="absolute left-0 right-0 mt-1.5 w-80 bg-white border border-slate-200 rounded-xl shadow-xl z-50 max-h-96 overflow-y-auto divide-y divide-slate-100 text-xs">
+                  {searchLoading ? (
+                    <div className="px-3.5 py-3 text-slate-500">Searching...</div>
+                  ) : searchResults.bookings.length === 0 &&
+                    searchResults.rooms.length === 0 &&
+                    searchResults.rates.length === 0 ? (
+                    <div className="px-3.5 py-3 text-slate-500">No matching bookings, rooms, or rates.</div>
+                  ) : (
+                    <>
+                      {searchResults.bookings.length > 0 && (
+                        <div className="py-1.5">
+                          <div className="px-3.5 py-1 text-[10.5px] font-semibold text-slate-400 uppercase tracking-wider">
+                            Bookings
+                          </div>
+                          {searchResults.bookings.map((b) => (
+                            <button
+                              key={b.booking_id}
+                              type="button"
+                              onClick={() => {
+                                setSearchOpen(false);
+                                navigate('/hotel/reservations');
+                              }}
+                              className="w-full px-3.5 py-2 text-left hover:bg-slate-50 flex items-center justify-between gap-2 cursor-pointer"
+                            >
+                              <span className="font-semibold text-slate-900 truncate">
+                                {b.booking_id} · {b.customer_name}
+                              </span>
+                              <span className="text-[11px] text-slate-500 shrink-0">{b.channel}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {searchResults.rooms.length > 0 && (
+                        <div className="py-1.5">
+                          <div className="px-3.5 py-1 text-[10.5px] font-semibold text-slate-400 uppercase tracking-wider">
+                            Rooms
+                          </div>
+                          {searchResults.rooms.map((rt) => (
+                            <button
+                              key={rt.id}
+                              type="button"
+                              onClick={() => {
+                                setSearchOpen(false);
+                                navigate('/hotel/rooms');
+                              }}
+                              className="w-full px-3.5 py-2 text-left hover:bg-slate-50 flex items-center justify-between gap-2 cursor-pointer"
+                            >
+                              <span className="font-semibold text-slate-900 truncate">{rt.name}</span>
+                              <span className="text-[11px] text-slate-500 shrink-0">{rt.code}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {searchResults.rates.length > 0 && (
+                        <div className="py-1.5">
+                          <div className="px-3.5 py-1 text-[10.5px] font-semibold text-slate-400 uppercase tracking-wider">
+                            Rates
+                          </div>
+                          {searchResults.rates.map((rp) => (
+                            <button
+                              key={rp.id}
+                              type="button"
+                              onClick={() => {
+                                setSearchOpen(false);
+                                navigate('/hotel/rates');
+                              }}
+                              className="w-full px-3.5 py-2 text-left hover:bg-slate-50 flex items-center justify-between gap-2 cursor-pointer"
+                            >
+                              <span className="font-semibold text-slate-900 truncate">
+                                {rp.rate_plan_code || rp.code} · {rp.room_name}
+                              </span>
+                              <span className="text-[11px] font-semibold text-[#0E63C6] shrink-0">
+                                ₹{Number(rp.base_rate || 0).toLocaleString('en-IN')}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
             <div className="text-xs font-semibold text-slate-500 truncate">
               {isSuperAdminHotelMode
                 ? `${hotelAccess?.property_name || 'Hotel'} (Property #${hotelAccess?.property_id})`

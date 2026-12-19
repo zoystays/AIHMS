@@ -124,7 +124,7 @@ export default function RoomsPage() {
                     {(rt.rate_plans || []).map((rp) => (
                       <tr key={rp.id} className="hover:bg-slate-50/70">
                         <td className="py-2.5 pr-4 font-mono text-xs text-slate-600">
-                          {rp.code}
+                          {rp.rate_plan_code || rp.code}
                         </td>
                         <td className="py-2.5 px-4 font-semibold text-slate-900">{rp.label}</td>
                         <td className="py-2.5 pl-4 text-right font-bold text-[#1D63C6]">

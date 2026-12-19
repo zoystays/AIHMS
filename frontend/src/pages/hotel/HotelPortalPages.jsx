@@ -424,7 +424,12 @@ export function HotelRatesPage() {
                             rp.isNewRoomGroup ? '!border-t-[1.5px] !border-t-slate-400' : ''
                           }`}
                         >
-                          {rp.mealPlan}
+                          <div>{rp.mealPlan}</div>
+                          {(rp.rate_plan_code || rp.code) && (
+                            <div className="font-mono text-[11px] font-normal text-slate-500 mt-0.5">
+                              {rp.rate_plan_code || rp.code}
+                            </div>
+                          )}
                         </td>
                         <td
                           className={`py-2.5 px-4 text-right ${
