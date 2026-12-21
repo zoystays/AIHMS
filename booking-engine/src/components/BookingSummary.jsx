@@ -76,10 +76,6 @@ export default function BookingSummary({
                     <div style={{ fontWeight: 600 }}>
                       {qty}x {room.name}
                     </div>
-                    <div style={{ fontSize: "0.76rem", color: "var(--text-light)" }}>
-                      {plan.name} &middot; {HOTEL_INFO.currency}
-                      {plan.pricePerNight.toLocaleString()} &times; {nights}n
-                    </div>
                   </div>
                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                     <strong>
@@ -134,53 +130,6 @@ export default function BookingSummary({
           )}
 
           <hr className="summary-divider" />
-
-          {/* Promo code */}
-          <div style={{ marginBottom: 10 }}>
-            {!promoCode ? (
-              <div style={{ display: "flex", gap: 6 }}>
-                <input
-                  type="text"
-                  className="field-input"
-                  style={{ height: 36, fontSize: "0.84rem" }}
-                  placeholder="Promo code (e.g. WELCOME10)"
-                  value={promoInput}
-                  onChange={(e) => setPromoInput(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className="btn btn-outline"
-                  style={{ height: 36, padding: "0 12px", fontSize: "0.82rem" }}
-                  onClick={() => onApplyPromo(promoInput)}
-                >
-                  Apply
-                </button>
-              </div>
-            ) : (
-              <div
-                className="badge badge-success"
-                style={{ width: "100%", justifyContent: "space-between", padding: "6px 10px" }}
-              >
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                  <Tag size={13} /> {promoCode.code} ({promoCode.label})
-                </span>
-                <button
-                  type="button"
-                  onClick={onRemovePromo}
-                  style={{
-                    border: "none",
-                    background: "transparent",
-                    color: "inherit",
-                    cursor: "pointer",
-                    fontWeight: 700,
-                  }}
-                >
-                  &times;
-                </button>
-              </div>
-            )}
-            {promoError && <div className="error-text" style={{ marginTop: 4 }}>{promoError}</div>}
-          </div>
 
           <div className="summary-row">
             <span style={{ color: "var(--text-muted)" }}>Subtotal</span>

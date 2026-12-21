@@ -174,20 +174,7 @@ export default function App() {
         })),
       }));
       setAvailableRooms(mapped);
-      if (mapped.length > 0 && mapped[0].ratePlans.length > 0) {
-        const firstRoom = mapped[0];
-        const firstPlan = firstRoom.ratePlans[0];
-        const qty = Math.min(guests.rooms || 1, firstRoom.availableCount);
-        setSelectedRooms({
-          [`${firstRoom.id}__${firstPlan.id}`]: {
-            room: firstRoom,
-            plan: firstPlan,
-            qty,
-          },
-        });
-      } else {
-        setSelectedRooms({});
-      }
+      setSelectedRooms({});
     } catch (err) {
       setApiError(err.message || "Failed to check room availability.");
       setAvailableRooms([]);
@@ -340,6 +327,13 @@ export default function App() {
     setPromoError("");
     setConfirmedBooking(null);
     setBookingRef("");
+    setGuestInfo({
+      firstName: "",
+      lastName: "",
+      email: "",
+      phone: "",
+      specialRequests: "",
+    });
     setCurrentStep(1);
     loadAvailability();
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -347,6 +341,23 @@ export default function App() {
 
   if (!urlSlug) {
     return null;
+  }
+
+  if (loadingHotels && !selectedHotel) {
+    return (
+      <div
+        style={{
+          minHeight: "100vh",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          color: "var(--text-muted)",
+          fontSize: "1rem",
+        }}
+      >
+        Loading hotel...
+      </div>
+    );
   }
 
   return (
@@ -446,6 +457,8 @@ export default function App() {
           </div>
         ) : currentStep === 4 ? (
           <ConfirmationScreen
+            hotel={selectedHotel}
+            confirmedBooking={confirmedBooking}
             bookingRef={bookingRef}
             checkIn={confirmedBooking?.check_in || checkIn}
             checkOut={confirmedBooking?.check_out || checkOut}
@@ -555,7 +568,7 @@ export default function App() {
                         No rooms available for the selected dates. Please try different dates.
                       </div>
                     ) : (
-                      availableRooms.slice(0, 1).map((room) => (
+                      availableRooms.map((room) => (
                         <RoomCard
                           key={room.id}
                           room={room}
@@ -563,68 +576,6 @@ export default function App() {
                           onUpdateRoomQty={handleUpdateRoomQty}
                         />
                       ))
-                    )}
-
-                    {Object.keys(selectedRooms).length > 0 && (
-                      <div
-                        className="card"
-                        style={{
-                          marginTop: 18,
-                          padding: "16px 20px",
-                          border: "1px solid #e8d5a7",
-                          background: "#fffdf8",
-                          display: "flex",
-                          flexWrap: "wrap",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: 16,
-                        }}
-                      >
-                        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                          <Calendar size={18} color="#b4882b" />
-                          <div>
-                            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Your Stay</div>
-                            <div style={{ fontWeight: 600, fontSize: 14 }}>
-                              {checkIn} – {checkOut} ({nights} {nights === 1 ? "Night" : "Nights"})
-                            </div>
-                          </div>
-                        </div>
-                        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                          <Users size={18} color="#b4882b" />
-                          <div>
-                            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Guests</div>
-                            <div style={{ fontWeight: 600, fontSize: 14 }}>
-                              {guests.adults} {guests.adults === 1 ? "Adult" : "Adults"}, {guests.children}{" "}
-                              {guests.children === 1 ? "Child" : "Children"}
-                            </div>
-                          </div>
-                        </div>
-                        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                          <BedDouble size={18} color="#b4882b" />
-                          <div>
-                            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Rooms</div>
-                            <div style={{ fontWeight: 600, fontSize: 14 }}>
-                              {Object.values(selectedRooms).reduce((s, x) => s + x.qty, 0)} Room(s)
-                            </div>
-                          </div>
-                        </div>
-                        <div style={{ display: "flex", alignItems: "center", gap: 16, marginLeft: "auto" }}>
-                          <div>
-                            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Total Payable</div>
-                            <div style={{ fontWeight: 700, fontSize: 20, color: "#1c1917" }}>
-                              ₹{Number(pricing.total || 0).toLocaleString("en-IN")}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            className="btn btn-gold"
-                            onClick={() => setCurrentStep(3)}
-                            style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "12px 20px" }}
-                          >
-                            Continue Booking <ArrowRight size={16} />
-                          </button>
-                        </div>
-                      </div>
                     )}
                   </section>
                 )}

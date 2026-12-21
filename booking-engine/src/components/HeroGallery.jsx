@@ -24,15 +24,6 @@ export default function HeroGallery({ hotel }) {
     <section className="hero-section">
       <div className="hero-top">
         <div>
-          <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
-            {Array.from({ length: HOTEL_INFO.stars }).map((_, idx) => (
-              <Star key={idx} size={15} fill="#f59e0b" color="#f59e0b" />
-            ))}
-            <span style={{ fontSize: "0.8rem", color: "var(--text-light)", fontWeight: 600 }}>
-              {hotelCategory}
-            </span>
-          </div>
-          <h1 className="hotel-title">{hotelName}</h1>
           <div className="hotel-meta">
             <span className="rating-pill">
               {HOTEL_INFO.rating} / 5

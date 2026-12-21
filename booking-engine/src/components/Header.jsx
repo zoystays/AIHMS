@@ -23,7 +23,7 @@ export default function Header({ currentStep, onStepClick, hotel, hotelNotFound 
         <div className="brand">
           <div className="brand-mark">{initials}</div>
           <div>
-            <div className="brand-name">{hotelName}</div>
+            <div className="brand-name" style={{ fontSize: "1.35rem", fontWeight: 700 }}>{hotelName}</div>
             <div className="brand-sub" style={{ display: "flex", alignItems: "center", gap: 6 }}>
               <MapPin size={12} color="var(--gold)" />
               <span>{hotelLocation} &middot; Official Direct Booking</span>

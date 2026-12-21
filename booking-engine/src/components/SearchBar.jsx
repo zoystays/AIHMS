@@ -26,7 +26,24 @@ export default function SearchBar({
 
   const updateCount = (key, delta, min, max) => {
     const nextVal = Math.min(max, Math.max(min, guests[key] + delta));
+    if (key === "children") {
+      const currentAges = Array.isArray(guests.childAges) ? guests.childAges : [];
+      const nextAges =
+        nextVal > currentAges.length
+          ? [...currentAges, ...Array(nextVal - currentAges.length).fill(5)]
+          : currentAges.slice(0, nextVal);
+      onChangeGuests({ ...guests, children: nextVal, childAges: nextAges });
+      return;
+    }
     onChangeGuests({ ...guests, [key]: nextVal });
+  };
+
+  const updateChildAge = (index, age) => {
+    const currentAges = Array.isArray(guests.childAges)
+      ? [...guests.childAges]
+      : Array(guests.children).fill(5);
+    currentAges[index] = Number(age);
+    onChangeGuests({ ...guests, childAges: currentAges });
   };
 
   const today = new Date().toISOString().split("T")[0];
@@ -136,6 +153,48 @@ export default function SearchBar({
                   </button>
                 </div>
               </div>
+
+              {guests.children > 0 && (
+                <div
+                  style={{
+                    padding: "8px 0 10px",
+                    borderBottom: "1px solid var(--border)",
+                    display: "grid",
+                    gridTemplateColumns: "1fr 1fr",
+                    gap: 8,
+                  }}
+                >
+                  {Array.from({ length: guests.children }).map((_, idx) => {
+                    const ageVal = guests.childAges?.[idx] ?? 5;
+                    return (
+                      <label
+                        key={idx}
+                        style={{
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 4,
+                          fontSize: "0.75rem",
+                          color: "var(--text-light)",
+                        }}
+                      >
+                        <span>Child {idx + 1} Age</span>
+                        <select
+                          className="field-input"
+                          style={{ height: 32, padding: "0 8px", fontSize: "0.82rem" }}
+                          value={ageVal}
+                          onChange={(e) => updateChildAge(idx, e.target.value)}
+                        >
+                          {Array.from({ length: 13 }).map((__, age) => (
+                            <option key={age} value={age}>
+                              {age === 0 ? "Under 1 yr" : `${age} ${age === 1 ? "yr" : "yrs"}`}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
 
               <div className="counter-row">
                 <div>

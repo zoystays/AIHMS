@@ -278,10 +278,6 @@ def search_room_availability(
 
     results: list[dict[str, Any]] = []
     for room in meta["room_types"]:
-        room_max_guests = room["max_guests"] if room["max_guests"] is not None else 2
-        if guests_per_room > int(room_max_guests) or total_guests > int(room_max_guests) * num_rooms:
-            continue
-
         default_inv = room["total_inventory"]
         min_avail = min(metrics["available"].get((room["id"], d), default_inv) for d in stay_dates)
         if min_avail < num_rooms:
@@ -292,6 +288,11 @@ def search_room_availability(
             key=lambda p: (p.get("sort_order", 0), p["id"]),
         )
         has_occupancy_plans = any(rp.get("occupancy_guests") is not None for rp in active_plans)
+        target_occ = (
+            guests_per_room
+            if any(rp.get("occupancy_guests") == guests_per_room for rp in active_plans)
+            else max((rp.get("occupancy_guests") for rp in active_plans if rp.get("occupancy_guests") is not None), default=None)
+        )
 
         plans_out = []
         for rp in active_plans:
@@ -299,7 +300,7 @@ def search_room_availability(
                 continue
             plan_occ = rp.get("occupancy_guests")
             if has_occupancy_plans:
-                if plan_occ != guests_per_room:
+                if plan_occ != target_occ:
                     continue
             elif plan_occ is not None:
                 continue
@@ -448,31 +449,12 @@ def create_booking(db: Session, payload: Any) -> dict[str, Any]:
             if payload.num_rooms <= 1
             else max(1, (total_guests + payload.num_rooms - 1) // payload.num_rooms)
         )
-        room_max_guests = room.max_guests if room.max_guests is not None else 2
-        effective_max = min(room_max_guests, MAX_SUPPORTED_OCCUPANCY)
-        if guests_per_room > effective_max or total_guests > effective_max * payload.num_rooms:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=(
-                    f"Requested guest count ({total_guests}) exceeds maximum occupancy "
-                    f"({effective_max * payload.num_rooms}) for {room.name}."
-                ),
-            )
-
         has_occupancy_plans = any(
             extract_rate_plan_occupancy_guests(rp) is not None
             for rp in room.rate_plans
             if getattr(rp, "is_active", True) is not False
         )
         plan_occ = extract_rate_plan_occupancy_guests(plan)
-        if plan_occ is not None and plan_occ != guests_per_room:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=(
-                    f"Selected rate plan occupancy ({plan_occ} guests) does not match "
-                    f"requested guest count ({guests_per_room})."
-                ),
-            )
         if plan_occ is None and has_occupancy_plans:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
