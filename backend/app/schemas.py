@@ -199,6 +199,35 @@ class RoomBlockOut(BaseModel):
     released_at: datetime | None = None
 
 
+class RoomBlockUnblockRequest(BaseModel):
+    """Payload to unblock a specific quantity of blocked rooms for a room category and date range."""
+
+    property_id: int | None = Field(default=None, ge=1)
+    room_type_id: str = Field(..., min_length=1, max_length=50)
+    quantity: int = Field(..., ge=1, le=500)
+    start_date: date
+    end_date: date | None = None
+
+
+class RoomBlockUnblockDateOut(BaseModel):
+    """Authoritative per-date inventory summary returned after unblocking."""
+
+    stay_date: date
+    total_rooms: int
+    sold_rooms: int
+    blocked_rooms: int
+    available_rooms: int
+
+
+class RoomBlockUnblockResponse(BaseModel):
+    """Response returned after unblocking rooms."""
+
+    message: str
+    room_type_id: str
+    unblocked_quantity: int
+    dates: list[RoomBlockUnblockDateOut]
+
+
 class RoomInventoryUpdateItem(BaseModel):
     """Single room-date availability update submitted by Update Rooms."""
 

@@ -863,6 +863,161 @@ class TestInventoryAndBlocks(unittest.TestCase):
             av5 = next(r for r in gw5.room_types if r.id == "deluxe-room").availability
             self.assertEqual((av5[1].sold_rooms, av5[1].available_rooms), (0, 5))
 
+    def test_unblock_quantity_scenarios_and_cross_property_isolation(self) -> None:
+        from unittest.mock import patch
+
+        from app.routers.bookings import create_live_booking
+        from app.routers.rooms import unblock_property_rooms
+        from app.schemas import CreateBookingRequest, RoomBlockUnblockRequest
+
+        req_a, sess_a = self._login_owner("owner_inv_a")
+        req_b, sess_b = self._login_owner("owner_inv_b")
+        d1 = date.today() + timedelta(days=40)
+        d2 = d1 + timedelta(days=1)
+
+        with (
+            patch("app.services.aiosell.push_inventory_update", return_value={"skipped": True}),
+            patch("app.services.php_inventory_sync.sync_property_inventory_to_php", return_value={"skipped": True}) as php_mock,
+        ):
+            # Scenario G: Two blocks across d1..d2 totaling 3 blocked rooms (2 + 1)
+            create_property_room_block(
+                RoomBlockCreateRequest(
+                    property_id=self.prop_a.id,
+                    room_type_id="deluxe-room",
+                    quantity=2,
+                    start_date=d1,
+                    end_date=d2,
+                    reason="Maintenance",
+                ),
+                req_a,
+                session_ctx=sess_a,
+                db=self.db,
+            )
+            create_property_room_block(
+                RoomBlockCreateRequest(
+                    property_id=self.prop_a.id,
+                    room_type_id="deluxe-room",
+                    quantity=1,
+                    start_date=d1,
+                    end_date=d1,
+                    reason="Owner Use",
+                ),
+                req_a,
+                session_ctx=sess_a,
+                db=self.db,
+            )
+            g_blk = get_rates_grid(req_a, start_date=d1, days=2, property_id=self.prop_a.id, session_ctx=sess_a, db=self.db)
+            av_blk = next(r for r in g_blk.room_types if r.id == "deluxe-room").availability
+            self.assertEqual((av_blk[0].sold_rooms, av_blk[0].blocked_rooms, av_blk[0].available_rooms), (0, 3, 2))
+            self.assertEqual((av_blk[1].sold_rooms, av_blk[1].blocked_rooms, av_blk[1].available_rooms), (0, 2, 3))
+
+            # Unblock 2 on d1 only -> d1 becomes Blocked=1, Avail=4; d2 stays Blocked=2, Avail=3
+            res = unblock_property_rooms(
+                RoomBlockUnblockRequest(
+                    property_id=self.prop_a.id,
+                    room_type_id="deluxe-room",
+                    quantity=2,
+                    start_date=d1,
+                    end_date=d1,
+                ),
+                req_a,
+                session_ctx=sess_a,
+                db=self.db,
+            )
+            self.assertEqual(res.unblocked_quantity, 2)
+            self.assertEqual((res.dates[0].blocked_rooms, res.dates[0].available_rooms), (1, 4))
+            self.assertTrue(php_mock.called)
+
+            g_after_u = get_rates_grid(req_a, start_date=d1, days=2, property_id=self.prop_a.id, session_ctx=sess_a, db=self.db)
+            av_u = next(r for r in g_after_u.room_types if r.id == "deluxe-room").availability
+            self.assertEqual((av_u[0].blocked_rooms, av_u[0].available_rooms), (1, 4))
+            self.assertEqual((av_u[1].blocked_rooms, av_u[1].available_rooms), (2, 3))
+
+            # Scenario H: Invalid unblock (Blocked=1 on d1, attempt 2) -> 422, DB unchanged
+            with self.assertRaises(HTTPException) as bad_u:
+                unblock_property_rooms(
+                    RoomBlockUnblockRequest(
+                        property_id=self.prop_a.id,
+                        room_type_id="deluxe-room",
+                        quantity=2,
+                        start_date=d1,
+                        end_date=d1,
+                    ),
+                    req_a,
+                    session_ctx=sess_a,
+                    db=self.db,
+                )
+            self.assertEqual(bad_u.exception.status_code, 422)
+
+            # Scenario I: Overbooking prevention (Total=5, Blocked=1, Book 4 OK, then Book 1 -> 422)
+            create_live_booking(
+                CreateBookingRequest(
+                    property_id=self.prop_a.id,
+                    room_type_id="deluxe-room",
+                    rate_plan_id="ep-dbl",
+                    checkin_date=d1,
+                    checkout_date=d2,
+                    num_rooms=4,
+                    pax=4,
+                    num_adults=4,
+                    num_children=0,
+                    customer_name="Four Rooms",
+                ),
+                _user=self.owner_a,
+                db=self.db,
+            )
+            with self.assertRaises(HTTPException) as over_bk:
+                create_live_booking(
+                    CreateBookingRequest(
+                        property_id=self.prop_a.id,
+                        room_type_id="deluxe-room",
+                        rate_plan_id="ep-dbl",
+                        checkin_date=d1,
+                        checkout_date=d2,
+                        num_rooms=1,
+                        pax=1,
+                        num_adults=1,
+                        num_children=0,
+                        customer_name="Overbook Attempt",
+                    ),
+                    _user=self.owner_a,
+                    db=self.db,
+                )
+            self.assertEqual(over_bk.exception.status_code, 422)
+
+            # Scenario K: Cross-property unblock rejected (403)
+            with self.assertRaises(HTTPException) as cross_u:
+                unblock_property_rooms(
+                    RoomBlockUnblockRequest(
+                        property_id=self.prop_a.id,
+                        room_type_id="deluxe-room",
+                        quantity=1,
+                        start_date=d1,
+                        end_date=d1,
+                    ),
+                    req_b,
+                    session_ctx=sess_b,
+                    db=self.db,
+                )
+            self.assertEqual(cross_u.exception.status_code, 403)
+
+            # Missing room_blocks table returns 503 safely
+            with patch("app.services.inventory_service.has_room_blocks_table", return_value=False):
+                with self.assertRaises(HTTPException) as missing_tbl:
+                    unblock_property_rooms(
+                        RoomBlockUnblockRequest(
+                            property_id=self.prop_a.id,
+                            room_type_id="deluxe-room",
+                            quantity=1,
+                            start_date=d1,
+                            end_date=d1,
+                        ),
+                        req_a,
+                        session_ctx=sess_a,
+                        db=self.db,
+                    )
+                self.assertEqual(missing_tbl.exception.status_code, 503)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -18,7 +18,11 @@ export default function ProtectedRoute() {
     );
   }
 
-  if (!isAuthenticated || (user?.role !== 'SUPER_ADMIN' && user?.role !== 'super_admin')) {
+  const role = user?.role;
+  const isAllowed =
+    role === 'SUPER_ADMIN' || role === 'super_admin' || role === 'ADMIN' || role === 'admin';
+
+  if (!isAuthenticated || !isAllowed) {
     return <Navigate to="/login" replace state={{ from: location }} />;
   }
 

@@ -3,7 +3,7 @@
 from datetime import date, timedelta
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import case, func, select, text
 from sqlalchemy.exc import SQLAlchemyError
@@ -1124,3 +1124,72 @@ def owner_update_profile(
         "property_id": prop.id,
         "property_name": prop.name,
     }
+
+
+@router.get("/booking-engine/settings")
+def owner_get_booking_engine_settings(
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Fetch property-scoped Booking Engine CMS settings for the Hotel Owner."""
+    from app.services.booking_engine_cms import get_property_cms_settings
+
+    _user, prop = ctx
+    return get_property_cms_settings(db, prop)
+
+
+@router.put("/booking-engine/settings")
+def owner_update_booking_engine_settings(
+    payload: dict[str, Any] = Body(...),
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Update property-scoped Booking Engine CMS settings for the authorized Hotel Owner."""
+    from app.services.booking_engine_cms import upsert_property_cms_settings
+
+    user, prop = ctx
+    if normalize_role(user.role) not in ("HOTEL_OWNER", "SUPER_ADMIN"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the Hotel Owner or Super Admin can update Booking Engine settings.",
+        )
+    return upsert_property_cms_settings(db, prop=prop, user=user, payload=payload)
+
+
+@router.post("/booking-engine/media")
+def owner_upload_booking_engine_media(
+    payload: dict[str, Any] = Body(...),
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+) -> dict[str, str]:
+    """Upload a property-scoped image for the Booking Engine."""
+    from app.services.booking_engine_cms import save_property_media_base64
+
+    user, prop = ctx
+    if normalize_role(user.role) not in ("HOTEL_OWNER", "SUPER_ADMIN"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the Hotel Owner or Super Admin can upload Booking Engine media.",
+        )
+    return save_property_media_base64(
+        prop.id,
+        content_type=str(payload.get("content_type") or ""),
+        data_base64=str(payload.get("data_base64") or ""),
+    )
+
+
+@router.delete("/booking-engine/media/{filename}")
+def owner_delete_booking_engine_media(
+    filename: str,
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+) -> dict[str, str]:
+    """Delete an uploaded property-scoped Booking Engine image."""
+    from app.services.booking_engine_cms import delete_property_media_file
+
+    user, prop = ctx
+    if normalize_role(user.role) not in ("HOTEL_OWNER", "SUPER_ADMIN"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the Hotel Owner or Super Admin can delete Booking Engine media.",
+        )
+    delete_property_media_file(prop.id, filename)
+    return {"message": "Media deleted."}

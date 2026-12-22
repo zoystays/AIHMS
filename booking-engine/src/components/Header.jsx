@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Phone, Mail, Check, MapPin } from "lucide-react";
 import { HOTEL_INFO } from "../data/hotelData";
+import { resolveMediaUrl } from "../api/bookingEngineApi";
 
 const STEPS = [
   { id: 1, label: "1. Select Rooms" },
@@ -9,7 +10,8 @@ const STEPS = [
 ];
 
 export default function Header({ currentStep, onStepClick, hotel, hotelNotFound = false }) {
-  const hotelName = hotel?.name || (hotelNotFound ? "Direct Booking Engine" : "Loading...");
+  const cms = hotel?.cms || null;
+  const hotelName = cms?.hotel_name_override || hotel?.name || (hotelNotFound ? "Direct Booking Engine" : "Loading...");
   const hotelLocation = hotel ? `${hotel.city}, ${hotel.state}` : "Official Direct Booking";
   const initials = hotelName
     .split(/\s+/)
@@ -21,25 +23,45 @@ export default function Header({ currentStep, onStepClick, hotel, hotelNotFound 
     <header className="site-header">
       <div className="container header-inner">
         <div className="brand">
-          <div className="brand-mark">{initials}</div>
+          {cms?.logo_url ? (
+            <img
+              src={resolveMediaUrl(cms.logo_url)}
+              alt={hotelName}
+              className="brand-mark"
+              style={{ objectFit: "cover" }}
+            />
+          ) : (
+            <div
+              className="brand-mark"
+              style={cms?.theme_color ? { background: cms.theme_color } : undefined}
+            >
+              {initials}
+            </div>
+          )}
           <div>
             <div className="brand-name">{hotelName}</div>
             <div className="brand-sub" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <MapPin size={12} color="var(--gold)" />
-              <span>{hotelLocation} &middot; Official Direct Booking</span>
+              <MapPin size={12} color={cms?.theme_color || "var(--gold)"} />
+              <span>{cms?.tagline || `${hotelLocation} · Official Direct Booking`}</span>
             </div>
           </div>
         </div>
 
         <div className="header-right">
-          {!hotel && (
+          {(cms?.contact_phone || cms?.contact_email || !hotel) && (
             <div className="header-contact">
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                <Phone size={14} color="var(--gold)" /> {HOTEL_INFO.phone}
-              </span>
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                <Mail size={14} color="var(--gold)" /> {HOTEL_INFO.email}
-              </span>
+              {(cms?.contact_phone || !hotel) && (
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  <Phone size={14} color={cms?.theme_color || "var(--gold)"} />{" "}
+                  {cms?.contact_phone || HOTEL_INFO.phone}
+                </span>
+              )}
+              {(cms?.contact_email || !hotel) && (
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  <Mail size={14} color={cms?.theme_color || "var(--gold)"} />{" "}
+                  {cms?.contact_email || HOTEL_INFO.email}
+                </span>
+              )}
             </div>
           )}
         </div>

@@ -3,7 +3,7 @@
 import os
 import sys
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -238,7 +238,8 @@ class TestDynamicOccupancyPricing(unittest.TestCase):
         self.assertEqual(extract_rate_plan_occupancy_guests(rp_d), 2)
         self.assertEqual(extract_rate_plan_occupancy_code(rp_d), "DBL")
 
-        ci, co = date(2026, 12, 20), date(2026, 12, 22)
+        ci = date.today() + timedelta(days=5)
+        co = ci + timedelta(days=2)
 
         # 1 guest -> matches legacy S
         r1 = search_availability(property_id=prop.id, check_in=ci, check_out=co, adults=1, children=0, meal_plan=None, db=self.db)
@@ -299,8 +300,8 @@ class TestDynamicOccupancyPricing(unittest.TestCase):
         self.db.commit()
 
         # Verify SGL..10PAX availability and exact pricing
-        checkin = date(2026, 12, 20)
-        checkout = date(2026, 12, 21)
+        checkin = date.today() + timedelta(days=5)
+        checkout = checkin + timedelta(days=1)
         for guests in range(1, 11):
             occ_code = OCCUPANCY_CODES_BY_GUESTS[guests]
             data = search_availability(

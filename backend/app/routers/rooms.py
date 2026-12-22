@@ -22,11 +22,16 @@ from app.services.inventory_service import (
     create_room_block,
     has_room_blocks_table,
     release_room_block,
+    sync_manual_inventory_blocks,
+    unblock_room_quantity,
 )
 from app.models import AuthSession, DailyInventory, Property, RoomBlock, RoomType, User
 from app.schemas import (
     RoomBlockCreateRequest,
     RoomBlockOut,
+    RoomBlockUnblockDateOut,
+    RoomBlockUnblockRequest,
+    RoomBlockUnblockResponse,
     RoomInventoryTypeOut,
     RoomsInventoryResponse,
     SaveRoomsInventoryRequest,
@@ -218,7 +223,8 @@ def save_rooms_inventory(
     update_dates = sorted({item.stay_date for item in payload.updates})
     metrics = compute_room_inventory_metrics(db, prop.id, room_types, update_dates, {})
 
-    deduped: dict[tuple[int, date], tuple[str, int]] = {}
+    has_blocks_tbl = has_room_blocks_table(db)
+    deduped: dict[tuple[int, date], tuple[str, int, int, int]] = {}
     for item in payload.updates:
         rt = rooms_by_code.get(item.room_type_id)
         if rt is None:
@@ -229,20 +235,20 @@ def save_rooms_inventory(
         rt_total = _rt_total_rooms(rt)
         sold_cnt = metrics["sold"].get((rt.id, item.stay_date), 0)
         blocked_cnt = metrics["blocked"].get((rt.id, item.stay_date), 0)
-        max_eligible = max(0, rt_total - sold_cnt - blocked_cnt)
+        max_eligible = max(0, rt_total - sold_cnt) if has_blocks_tbl else max(0, rt_total - sold_cnt - blocked_cnt)
         if item.available_rooms > max_eligible:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=(
                     f"Available rooms for {rt.name} on {item.stay_date.isoformat()} "
-                    f"cannot exceed remaining eligible rooms ({max_eligible}; total {rt_total}, sold {sold_cnt}, blocked {blocked_cnt})."
+                    f"cannot exceed remaining eligible rooms ({max_eligible}; total {rt_total}, sold {sold_cnt})."
                 ),
             )
-        deduped[(rt.id, item.stay_date)] = (_rt_code(rt), item.available_rooms)
+        deduped[(rt.id, item.stay_date)] = (_rt_code(rt), item.available_rooms, rt_total, sold_cnt)
 
     upsert_values = [
         {"room_type_id": room_id, "stay_date": stay_date, "available_rooms": avail}
-        for (room_id, stay_date), (_, avail) in deduped.items()
+        for (room_id, stay_date), (_, avail, _, _) in deduped.items()
     ]
 
     try:
@@ -263,6 +269,19 @@ def save_rooms_inventory(
                     existing.available_rooms = val["available_rooms"]
                 else:
                     db.add(DailyInventory(**val))
+        if has_blocks_tbl:
+            rooms_by_id = {rt.id: rt for rt in room_types}
+            for (room_id, stay_date), (_, avail, rt_total, sold_cnt) in deduped.items():
+                sync_manual_inventory_blocks(
+                    db,
+                    prop=prop,
+                    room=rooms_by_id[room_id],
+                    stay_date=stay_date,
+                    target_available=avail,
+                    user=_user,
+                    total=rt_total,
+                    sold=sold_cnt,
+                )
         db.commit()
     except SQLAlchemyError as exc:
         db.rollback()
@@ -272,7 +291,7 @@ def save_rooms_inventory(
         ) from exc
 
     updates_by_date: dict[date, list[dict]] = {}
-    for (_, stay_date), (room_code, avail) in deduped.items():
+    for (_, stay_date), (room_code, avail, _, _) in deduped.items():
         updates_by_date.setdefault(stay_date, []).append(
             {"room_code": room_code, "available": avail}
         )
@@ -411,6 +430,51 @@ def create_property_room_block(
         created_by_user_id=blk.created_by_user_id,
         created_at=blk.created_at,
         released_at=blk.released_at,
+    )
+
+
+@router.post("/blocks/unblock", response_model=RoomBlockUnblockResponse)
+def unblock_property_rooms(
+    payload: RoomBlockUnblockRequest,
+    request: Request,
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+    db: Session = Depends(get_db),
+) -> RoomBlockUnblockResponse:
+    """Unblock a specific quantity of blocked rooms for a room category and date range."""
+    _user, session_row = session_ctx
+    if "update_rooms" not in get_effective_permissions(_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to access this resource.",
+        )
+    active_prop_id = get_active_hotel_access_property_id(request, _user, session_row)
+    prop = resolve_hotel_context(
+        db, _user, session_row, payload.property_id, active_property_id=active_prop_id
+    )
+    room_types = list(db.scalars(select(RoomType).where(RoomType.property_id == prop.id)))
+    rooms_by_code = {_rt_code(rt): rt for rt in room_types}
+    room = rooms_by_code.get(payload.room_type_id)
+    if room is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown room type '{payload.room_type_id}'.",
+        )
+
+    date_results = unblock_room_quantity(
+        db,
+        prop=prop,
+        room=room,
+        user=_user,
+        quantity=payload.quantity,
+        start_date=payload.start_date,
+        end_date=payload.end_date,
+        request=request,
+    )
+    return RoomBlockUnblockResponse(
+        message=f"Unblocked {payload.quantity} room(s) for {room.name}.",
+        room_type_id=_rt_code(room),
+        unblocked_quantity=payload.quantity,
+        dates=[RoomBlockUnblockDateOut(**row) for row in date_results],
     )
 
 

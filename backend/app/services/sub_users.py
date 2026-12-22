@@ -1129,3 +1129,94 @@ def get_strict_hotel_owner_property(
         )
     prop = resolve_hotel_context(db, user, session_row, property_id, active_property_id=None)
     return user, prop
+
+
+def get_or_create_default_platform_role(
+    db: Session, created_by_user_id: int | None = None
+) -> PlatformRole:
+    """Return an existing active full-access PlatformRole, or create one if none exists."""
+    catalog = ensure_platform_permissions_seeded(db)
+    all_codes = set(catalog.keys())
+    existing_roles = list(
+        db.scalars(
+            select(PlatformRole)
+            .where(PlatformRole.is_active.is_(True))
+            .options(selectinload(PlatformRole.role_permissions).selectinload(PlatformRolePermission.permission))
+            .order_by(PlatformRole.id.asc())
+        )
+    )
+    for role in existing_roles:
+        role_codes = {
+            rp.permission.code for rp in (role.role_permissions or []) if rp.permission is not None
+        }
+        if all_codes.issubset(role_codes):
+            return role
+
+    slug = "super-admin-access"
+    existing_by_slug = db.scalar(select(PlatformRole).where(PlatformRole.slug == slug))
+    if existing_by_slug is not None:
+        existing_by_slug.is_active = True
+        existing_codes = {
+            rp.permission_id
+            for rp in db.scalars(
+                select(PlatformRolePermission).where(PlatformRolePermission.role_id == existing_by_slug.id)
+            )
+        }
+        for perm in catalog.values():
+            if perm.id not in existing_codes:
+                db.add(PlatformRolePermission(role_id=existing_by_slug.id, permission_id=perm.id))
+        db.flush()
+        return existing_by_slug
+
+    creator_id = created_by_user_id
+    if creator_id is None:
+        creator_id = db.scalar(
+            select(User.id).where(User.role.in_(("SUPER_ADMIN", "super_admin"))).order_by(User.id.asc()).limit(1)
+        )
+    role = PlatformRole(
+        name="Super Admin Access",
+        slug=slug,
+        description="Default full Super Admin access for system users",
+        is_active=True,
+        created_by_user_id=creator_id or 1,
+    )
+    db.add(role)
+    db.flush()
+    for perm in catalog.values():
+        db.add(PlatformRolePermission(role_id=role.id, permission_id=perm.id))
+    db.flush()
+    return role
+
+
+def require_super_admin_or_admin(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> Any:
+    """Allow active SUPER_ADMIN (core session) or active ADMIN / platform_sub_user (platform session)."""
+    from app.security import SESSION_COOKIE_NAME, decode_and_validate_session
+
+    tab_scope = (request.headers.get("X-AIHMS-Admin-Session") or "").strip().lower()
+    if tab_scope not in ("core", "platform"):
+        tab_scope = ""
+
+    core_token = request.cookies.get(SESSION_COOKIE_NAME)
+    if core_token and tab_scope in ("", "core"):
+        try:
+            user, sess = decode_and_validate_session(core_token, db)
+            scope_ok = (not get_schema_capabilities(db).has_session_scope) or (sess.session_scope == "core")
+            if scope_ok and normalize_role(user.role) == "SUPER_ADMIN" and user.account_status == "active":
+                return user
+        except HTTPException:
+            if tab_scope == "core":
+                raise
+
+    platform_token = request.cookies.get(PLATFORM_SESSION_COOKIE_NAME)
+    if platform_token and tab_scope in ("", "platform"):
+        sub_user, role, _sess, _perms = decode_and_validate_platform_session(platform_token, db)
+        if getattr(sub_user, "account_status", None) == "active" and role and role.is_active:
+            return sub_user
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Authentication required.",
+    )

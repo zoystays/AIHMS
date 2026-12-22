@@ -84,6 +84,12 @@ export default function ManageRatesInventoryPage() {
   const [collapsedRooms, setCollapsedRooms] = useState({});
   const [expandedInventory, setExpandedInventory] = useState({});
   const [bookingModal, setBookingModal] = useState(null);
+  const [inventoryModal, setInventoryModal] = useState(null);
+  const [modalUnblockQty, setModalUnblockQty] = useState('1');
+  const [modalBlockQty, setModalBlockQty] = useState('1');
+  const [modalBlockReason, setModalBlockReason] = useState('Maintenance');
+  const [modalSubmitting, setModalSubmitting] = useState(false);
+  const [modalError, setModalError] = useState('');
   const requestSeqRef = useRef(0);
 
   const loadGrid = useCallback(async (dateStr) => {
@@ -464,6 +470,26 @@ export default function ManageRatesInventoryPage() {
                       onOpenBookingModal={(dateIso, bookings) =>
                         setBookingModal({ roomName: rt.name, dateIso, bookings })
                       }
+                      onOpenInventoryModal={(dateIso, dayInfo) => {
+                        const total = Number(rt.total_rooms || 0);
+                        const sold = Number(dayInfo?.sold_rooms ?? 0);
+                        const blocked = Number(dayInfo?.blocked_rooms ?? 0);
+                        const available = Math.max(0, Number(dayInfo?.available_rooms ?? total - sold - blocked));
+                        setModalError('');
+                        setModalUnblockQty(blocked > 0 ? '1' : '0');
+                        setModalBlockQty(available > 0 ? '1' : '0');
+                        setModalBlockReason('Maintenance');
+                        setInventoryModal({
+                          roomTypeId: rt.id,
+                          roomName: rt.name,
+                          dateIso,
+                          total,
+                          sold,
+                          blocked,
+                          available,
+                          bookings: dayInfo?.bookings || [],
+                        });
+                      }}
                     />
                   );
                 })
@@ -543,6 +569,205 @@ export default function ManageRatesInventoryPage() {
         </div>
       </div>
 
+      {inventoryModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-lg p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900">
+                Inventory Details — {inventoryModal.roomName} ({inventoryModal.dateIso})
+              </h3>
+              <button
+                type="button"
+                disabled={modalSubmitting}
+                onClick={() => {
+                  setInventoryModal(null);
+                  setModalError('');
+                }}
+                className="p-1 rounded text-slate-400 hover:text-slate-700 cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-4 gap-2 text-center text-xs">
+              <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5">
+                <div className="text-slate-500 font-medium">Total</div>
+                <div className="text-base font-bold text-slate-900 mt-0.5">{inventoryModal.total}</div>
+              </div>
+              <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-2.5">
+                <div className="text-emerald-700 font-medium">Sold</div>
+                <div className="text-base font-bold text-emerald-800 mt-0.5">{inventoryModal.sold}</div>
+              </div>
+              <div className="rounded-lg bg-amber-50 border border-amber-200 p-2.5">
+                <div className="text-amber-700 font-medium">Blocked</div>
+                <div className="text-base font-bold text-amber-800 mt-0.5">{inventoryModal.blocked}</div>
+              </div>
+              <div className="rounded-lg bg-blue-50 border border-blue-200 p-2.5">
+                <div className="text-[#0E63C6] font-medium">Available</div>
+                <div className="text-base font-bold text-[#0E63C6] mt-0.5">{inventoryModal.available}</div>
+              </div>
+            </div>
+
+            {modalError && (
+              <div className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-red-700">
+                {modalError}
+              </div>
+            )}
+
+            {inventoryModal.blocked > 0 && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-3.5 space-y-2.5">
+                <div className="text-xs font-bold text-amber-900">Unblock Rooms</div>
+                <div className="flex items-center gap-3">
+                  <label className="text-xs text-slate-700 font-medium shrink-0">
+                    Quantity to unblock:
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={inventoryModal.blocked}
+                    step={1}
+                    value={modalUnblockQty}
+                    onChange={(e) => {
+                      setModalError('');
+                      setModalUnblockQty(e.target.value);
+                    }}
+                    className="w-20 px-2 py-1 text-center rounded-md border border-slate-300 bg-white text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0E63C6]/20"
+                  />
+                  <span className="text-[11px] text-slate-500">
+                    (max {inventoryModal.blocked})
+                  </span>
+                </div>
+                {(() => {
+                  const qtyNum = Number(modalUnblockQty);
+                  const valid = Number.isInteger(qtyNum) && qtyNum >= 1 && qtyNum <= inventoryModal.blocked;
+                  return valid ? (
+                    <div className="text-[11px] text-slate-600">
+                      After Unblock: <strong className="text-amber-800">Blocked = {inventoryModal.blocked - qtyNum}</strong>
+                      {' · '}
+                      <strong className="text-[#0E63C6]">Available = {inventoryModal.available + qtyNum}</strong>
+                    </div>
+                  ) : null;
+                })()}
+                <button
+                  type="button"
+                  disabled={modalSubmitting}
+                  onClick={async () => {
+                    const qtyNum = Number(modalUnblockQty);
+                    if (!Number.isInteger(qtyNum) || qtyNum < 1 || qtyNum > inventoryModal.blocked) {
+                      setModalError(`Enter a valid quantity between 1 and ${inventoryModal.blocked}.`);
+                      return;
+                    }
+                    setModalSubmitting(true);
+                    setModalError('');
+                    try {
+                      const res = await adminApi.unblockRooms({
+                        roomTypeId: inventoryModal.roomTypeId,
+                        quantity: qtyNum,
+                        startDate: inventoryModal.dateIso,
+                        endDate: inventoryModal.dateIso,
+                      });
+                      setSaveMessage(res?.message || `Unblocked ${qtyNum} room(s) successfully.`);
+                      setInventoryModal(null);
+                      await loadGrid(startDate);
+                    } catch (err) {
+                      setModalError(err?.message || 'Failed to unblock rooms.');
+                    } finally {
+                      setModalSubmitting(false);
+                    }
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-[#0E63C6] hover:bg-[#0B4FA0] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {modalSubmitting ? 'Unblocking...' : 'Confirm Unblock'}
+                </button>
+              </div>
+            )}
+
+            {inventoryModal.available > 0 && (
+              <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3.5 space-y-2.5">
+                <div className="text-xs font-bold text-slate-800">Block Rooms</div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="text-xs text-slate-700 font-medium">Qty:</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={inventoryModal.available}
+                    step={1}
+                    value={modalBlockQty}
+                    onChange={(e) => {
+                      setModalError('');
+                      setModalBlockQty(e.target.value);
+                    }}
+                    className="w-20 px-2 py-1 text-center rounded-md border border-slate-300 bg-white text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0E63C6]/20"
+                  />
+                  <select
+                    value={modalBlockReason}
+                    onChange={(e) => setModalBlockReason(e.target.value)}
+                    className="px-2 py-1 rounded-md border border-slate-300 bg-white text-xs text-slate-800"
+                  >
+                    <option value="Maintenance">Maintenance</option>
+                    <option value="Renovation">Renovation</option>
+                    <option value="Owner Use">Owner Use</option>
+                    <option value="Temporary Closure">Temporary Closure</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  disabled={modalSubmitting}
+                  onClick={async () => {
+                    const qtyNum = Number(modalBlockQty);
+                    if (!Number.isInteger(qtyNum) || qtyNum < 1 || qtyNum > inventoryModal.available) {
+                      setModalError(`Enter a valid quantity between 1 and ${inventoryModal.available}.`);
+                      return;
+                    }
+                    setModalSubmitting(true);
+                    setModalError('');
+                    try {
+                      await adminApi.createRoomBlock({
+                        roomTypeId: inventoryModal.roomTypeId,
+                        quantity: qtyNum,
+                        startDate: inventoryModal.dateIso,
+                        endDate: inventoryModal.dateIso,
+                        reason: modalBlockReason,
+                      });
+                      setSaveMessage(`Blocked ${qtyNum} room(s) for ${inventoryModal.roomName} on ${inventoryModal.dateIso}.`);
+                      setInventoryModal(null);
+                      await loadGrid(startDate);
+                    } catch (err) {
+                      setModalError(err?.message || 'Failed to block rooms.');
+                    } finally {
+                      setModalSubmitting(false);
+                    }
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {modalSubmitting ? 'Blocking...' : 'Confirm Block'}
+                </button>
+              </div>
+            )}
+
+            {inventoryModal.bookings.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-xs font-bold text-slate-700">Booking Engine Reservations</div>
+                <div className="divide-y divide-slate-100 max-h-40 overflow-y-auto text-xs border border-slate-100 rounded-lg px-3">
+                  {inventoryModal.bookings.map((b) => (
+                    <div key={b.booking_id} className="py-1.5 flex items-center justify-between gap-2">
+                      <div>
+                        <span className="font-semibold text-slate-900">{b.booking_id}</span>
+                        <span className="text-slate-500"> · {b.customer_name} ({b.num_rooms} room)</span>
+                      </div>
+                      <span className="px-1.5 py-0.5 rounded bg-blue-50 text-[#0E63C6] font-semibold capitalize">
+                        {b.state}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {bookingModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-lg p-5 space-y-3">
@@ -599,6 +824,7 @@ function FragmentRoomGroup({
   onToggle,
   onToggleInventory,
   onOpenBookingModal,
+  onOpenInventoryModal,
 }) {
   return (
     <>
@@ -790,13 +1016,21 @@ function FragmentRoomGroup({
               </span>
             </td>
             {dates.map((d) => {
-              const blocked = Number(rt.availByDate[d]?.blocked_rooms ?? 0);
+              const dayInfo = rt.availByDate[d];
+              const blocked = Number(dayInfo?.blocked_rooms ?? 0);
               return (
                 <td
                   key={`${rt.id}-blocked-${d}`}
                   className="py-2 px-2 text-center border-r border-slate-200 last:border-r-0 font-bold text-amber-700"
                 >
-                  <span>{blocked}</span>
+                  <button
+                    type="button"
+                    onClick={() => onOpenInventoryModal(d, dayInfo)}
+                    title="Manage blocked / unblocked rooms"
+                    className="px-2 py-0.5 rounded hover:bg-amber-100 underline decoration-dotted cursor-pointer"
+                  >
+                    {blocked}
+                  </button>
                 </td>
               );
             })}

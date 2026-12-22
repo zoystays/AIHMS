@@ -557,3 +557,169 @@ def sync_manual_inventory_blocks(
                     created_by_user_id=orig_creator,
                 )
             )
+
+
+def unblock_room_quantity(
+    db: Session,
+    *,
+    prop: Property,
+    room: RoomType,
+    user: User,
+    quantity: int,
+    start_date: date,
+    end_date: date | None = None,
+    request: Request | None = None,
+) -> list[dict[str, Any]]:
+    """Transactionally unblock a requested quantity of rooms across [start_date..end_date].
+
+    Rejects the entire request without modifying the database if any date has fewer
+    blocked rooms than requested.
+    """
+    if not has_room_blocks_table(db):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Room blocking table is not available in the current database.",
+        )
+
+    resolved_end = end_date if end_date is not None else start_date
+    if start_date > resolved_end:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="end_date must be on or after start_date.",
+        )
+    if (resolved_end - start_date).days > 90:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Unblock date range cannot exceed 90 days.",
+        )
+    if quantity <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Unblock quantity must be at least 1.",
+        )
+
+    # Lock room type row to serialize concurrent block/unblock/booking operations
+    db.scalars(select(RoomType).where(RoomType.id == room.id).with_for_update()).first()
+    dates = [start_date + timedelta(days=i) for i in range((resolved_end - start_date).days + 1)]
+    inv_rows = list(
+        db.scalars(
+            select(DailyInventory)
+            .where(
+                DailyInventory.room_type_id == room.id,
+                DailyInventory.stay_date.in_(dates),
+            )
+            .with_for_update()
+        )
+    )
+    inv_by_date = {row.stay_date: row for row in inv_rows}
+
+    active_blocks = list(
+        db.scalars(
+            select(RoomBlock)
+            .where(
+                RoomBlock.property_id == prop.id,
+                RoomBlock.room_type_id == room.id,
+                RoomBlock.status == "active",
+                RoomBlock.start_date <= resolved_end,
+                RoomBlock.end_date >= start_date,
+            )
+            .with_for_update()
+        )
+    )
+
+    blocked_by_date: dict[date, int] = {d: 0 for d in dates}
+    for blk in active_blocks:
+        for d in dates:
+            if blk.start_date <= d <= blk.end_date:
+                blocked_by_date[d] += int(blk.quantity)
+
+    for d in dates:
+        cur_blocked = blocked_by_date[d]
+        if quantity > cur_blocked:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    f"Cannot unblock {quantity} room(s) for {room.name} on {d.isoformat()}: "
+                    f"only {cur_blocked} room(s) currently blocked."
+                ),
+            )
+
+    total = room_total_count(room)
+    try:
+        before_metrics = compute_room_inventory_metrics(db, prop.id, [room], dates, {})
+        for d in dates:
+            sold_cnt = before_metrics["sold"].get((room.id, d), 0)
+            new_blocked = max(0, blocked_by_date[d] - quantity)
+            target_avail = max(0, total - sold_cnt - new_blocked)
+            sync_manual_inventory_blocks(
+                db,
+                prop=prop,
+                room=room,
+                stay_date=d,
+                target_available=target_avail,
+                user=user,
+                total=total,
+                sold=sold_cnt,
+            )
+        db.flush()
+
+        after_metrics = compute_room_inventory_metrics(db, prop.id, [room], dates, {})
+        results: list[dict[str, Any]] = []
+        for d in dates:
+            sold_cnt = after_metrics["sold"].get((room.id, d), 0)
+            blocked_cnt = after_metrics["blocked"].get((room.id, d), 0)
+            avail_cnt = max(0, total - sold_cnt - blocked_cnt)
+            row = inv_by_date.get(d)
+            if row is None:
+                db.add(DailyInventory(room_type_id=room.id, stay_date=d, available_rooms=avail_cnt))
+            else:
+                row.available_rooms = avail_cnt
+            results.append(
+                {
+                    "stay_date": d,
+                    "total_rooms": total,
+                    "sold_rooms": sold_cnt,
+                    "blocked_rooms": blocked_cnt,
+                    "available_rooms": avail_cnt,
+                }
+            )
+
+        from app.services.sub_users import record_sub_user_audit
+
+        if inspect(db.connection()).has_table("sub_user_audit_logs"):
+            record_sub_user_audit(
+                db,
+                system_scope="hotel",
+                property_id=prop.id,
+                actor_type="user",
+                actor_id=user.id,
+                actor_identifier=user.email,
+                action="room_block.unblock",
+                target_type="room_block",
+                target_id=room.id,
+                details={
+                    "room_type_id": room.id,
+                    "quantity": quantity,
+                    "start_date": start_date.isoformat(),
+                    "end_date": resolved_end.isoformat(),
+                },
+                request=request,
+            )
+
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
+
+    from app.services.php_inventory_sync import sync_property_inventory_to_php
+
+    sync_property_inventory_to_php(
+        db,
+        property_id=prop.id,
+        room_types=[room],
+        target_dates=dates,
+    )
+    return results

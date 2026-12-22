@@ -14,6 +14,7 @@ import {
   searchAvailability,
   createPublicBooking,
   fetchBookingConfirmation,
+  resolveMediaUrl,
 } from "./api/bookingEngineApi";
 
 function computeNights(checkIn, checkOut) {
@@ -152,27 +153,37 @@ export default function App() {
         children: guests.children,
         numRooms: guests.rooms,
       });
-      // Map backend AvailableRoomOut to RoomCard shape
-      const mapped = data.map((r) => ({
-        id: r.room_type_id,
-        name: r.name,
-        description: `Available for ${r.nights} night(s) at ${selectedHotel?.name || "this property"}.`,
-        size: "Standard",
-        bedType: "King / Twin",
-        maxAdults: r.max_guests ?? 2,
-        maxChildren: 0,
-        availableCount: r.available_rooms,
-        image:
-          "https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&w=800&q=80",
-        amenities: ["Free Wi-Fi", "Air Conditioning", "24/7 Concierge"],
-        ratePlans: r.rate_plans.map((rp) => ({
-          id: rp.rate_plan_id,
-          name: rp.name,
-          perks: [`Meal Plan: ${rp.meal_plan}`],
-          pricePerNight: Number(rp.avg_nightly_rate),
-          originalPrice: Math.round(Number(rp.avg_nightly_rate) * 1.15),
-        })),
-      }));
+      // Map backend AvailableRoomOut to RoomCard shape using CMS room content when available
+      const cmsRooms = selectedHotel?.cms?.room_content || {};
+      const mapped = data.map((r) => {
+        const roomCms = cmsRooms[String(r.room_type_id)] || {};
+        return {
+          id: r.room_type_id,
+          name: r.name,
+          description:
+            roomCms.description ||
+            `Available for ${r.nights} night(s) at ${selectedHotel?.cms?.hotel_name_override || selectedHotel?.name || "this property"}.`,
+          size: roomCms.size || "Standard",
+          bedType: roomCms.bed_type || "King / Twin",
+          maxAdults: roomCms.max_adults ?? r.max_guests ?? 2,
+          maxChildren: roomCms.max_children ?? 0,
+          availableCount: r.available_rooms,
+          image:
+            resolveMediaUrl(roomCms.image_url) ||
+            "https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&w=800&q=80",
+          amenities:
+            Array.isArray(roomCms.amenities) && roomCms.amenities.length > 0
+              ? roomCms.amenities
+              : ["Free Wi-Fi", "Air Conditioning", "24/7 Concierge"],
+          ratePlans: r.rate_plans.map((rp) => ({
+            id: rp.rate_plan_id,
+            name: rp.name,
+            perks: [`Meal Plan: ${rp.meal_plan}`],
+            pricePerNight: Number(rp.avg_nightly_rate),
+            originalPrice: Math.round(Number(rp.avg_nightly_rate) * 1.15),
+          })),
+        };
+      });
       setAvailableRooms(mapped);
       if (mapped.length > 0 && mapped[0].ratePlans.length > 0) {
         const firstRoom = mapped[0];
@@ -681,14 +692,20 @@ export default function App() {
           }}
         >
           <div>
-            <strong>{selectedHotel?.name || (hotelNotFound ? "Direct Booking Engine" : "")}</strong> &middot;{" "}
+            <strong>{selectedHotel?.cms?.hotel_name_override || selectedHotel?.name || (hotelNotFound ? "Direct Booking Engine" : "")}</strong> &middot;{" "}
             {selectedHotel
-              ? `${selectedHotel.address_line1}, ${selectedHotel.city}`
+              ? `${selectedHotel?.cms?.address_override || selectedHotel.address_line1}, ${selectedHotel.city}`
               : HOTEL_INFO.address}
           </div>
           <div>
             {selectedHotel
-              ? `${selectedHotel.city}, ${selectedHotel.state}`
+              ? [
+                  selectedHotel?.cms?.contact_phone,
+                  selectedHotel?.cms?.contact_email,
+                  `${selectedHotel.city}, ${selectedHotel.state}`,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
               : `Reservations: ${HOTEL_INFO.phone} · ${HOTEL_INFO.email}`}
           </div>
         </div>

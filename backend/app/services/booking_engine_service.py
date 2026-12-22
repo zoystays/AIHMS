@@ -101,6 +101,10 @@ def _get_property_metadata(db: Session, property_id: int) -> dict[str, Any]:
             }
         )
 
+    from app.services.booking_engine_cms import get_public_published_cms
+
+    cms_data = get_public_published_cms(db, prop, prop.room_types)
+
     metadata = {
         "id": prop.id,
         "name": prop.name,
@@ -112,11 +116,23 @@ def _get_property_metadata(db: Session, property_id: int) -> dict[str, Any]:
         "postal_code": prop.postal_code,
         "total_rooms": prop.total_rooms,
         "room_types": room_types_meta,
+        "cms": cms_data,
     }
     with _METADATA_LOCK:
         _METADATA_CACHE[property_id] = (time.monotonic() + _METADATA_CACHE_TTL, metadata)
         _METADATA_CACHE_BINDS[property_id] = bind_id
     return metadata
+
+
+def invalidate_hotel_metadata_cache(property_id: int | None = None) -> None:
+    """Clear cached public hotel metadata after CMS updates."""
+    with _METADATA_LOCK:
+        if property_id is None:
+            _METADATA_CACHE.clear()
+            _METADATA_CACHE_BINDS.clear()
+        else:
+            _METADATA_CACHE.pop(property_id, None)
+            _METADATA_CACHE_BINDS.pop(property_id, None)
 
 
 def _get_room_inventory_for_date(
@@ -185,6 +201,7 @@ def get_hotel_details(db: Session, property_id: int) -> dict[str, Any]:
         "state": meta["state"],
         "postal_code": meta["postal_code"],
         "total_rooms": meta["total_rooms"],
+        "cms": meta.get("cms"),
         "room_types": [
             {
                 "id": rt["id"],

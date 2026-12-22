@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CalendarCheck, CheckCircle2, Globe, Search, XCircle } from 'lucide-react';
+import { CalendarCheck, CheckCircle2, Globe, Search, Settings, XCircle } from 'lucide-react';
 import { hotelOwnerApi } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import StatusBadge from '../../components/common/StatusBadge';
 import { TableSkeleton } from '../../components/common/Skeleton';
+import BookingEngineCmsTab from '../../components/hotel/BookingEngineCmsTab';
 
 const STATUS_VARIANTS = {
   pending: 'orange',
@@ -24,6 +25,7 @@ export default function HotelBookingEnginePage() {
   const [propertyName, setPropertyName] = useState('');
   const [readOnly, setReadOnly] = useState(false);
   const [statusFilter, setStatusFilter] = useState('all');
+  const [activeTab, setActiveTab] = useState('bookings');
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search, 250);
   const [loading, setLoading] = useState(true);
@@ -101,6 +103,30 @@ export default function HotelBookingEnginePage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg mr-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab('bookings')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold cursor-pointer ${
+                activeTab === 'bookings' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              <CalendarCheck className="w-3.5 h-3.5" />
+              Reservations
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('website')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold cursor-pointer ${
+                activeTab === 'website' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              <Settings className="w-3.5 h-3.5" />
+              Website &amp; Content
+            </button>
+          </div>
+          {activeTab === 'bookings' && (
+          <>
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -128,8 +154,15 @@ export default function HotelBookingEnginePage() {
               </button>
             ))}
           </div>
+          </>
+          )}
         </div>
       </div>
+
+      {activeTab === 'website' ? (
+        <BookingEngineCmsTab selectedPropertyId={selectedPropertyId} readOnly={readOnly} />
+      ) : (
+      <>
 
       {error && (
         <div
@@ -265,6 +298,8 @@ export default function HotelBookingEnginePage() {
           </table>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }

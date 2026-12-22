@@ -1,16 +1,40 @@
 import React, { useState } from "react";
 import { Star, MapPin, Images, CheckCircle2, X, ChevronLeft, ChevronRight } from "lucide-react";
 import { HOTEL_INFO } from "../data/hotelData";
+import { resolveMediaUrl } from "../api/bookingEngineApi";
 
 export default function HeroGallery({ hotel }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
-  const gallery = HOTEL_INFO.gallery;
-  const hotelName = hotel?.name || HOTEL_INFO.name;
+  const cms = hotel?.cms || null;
+  const cmsGallery =
+    Array.isArray(cms?.gallery) && cms.gallery.length > 0
+      ? cms.gallery.map((img) => ({ ...img, url: resolveMediaUrl(img.url) }))
+      : null;
+  const gallery = cmsGallery
+    ? cmsGallery
+    : cms?.banner_image_url
+      ? [
+          {
+            id: "banner",
+            url: resolveMediaUrl(cms.banner_image_url),
+            title: cms.banner_title || hotel?.name || "Property Banner",
+            category: "Banner",
+          },
+          ...HOTEL_INFO.gallery.slice(1),
+        ]
+      : HOTEL_INFO.gallery;
+  const hotelName = cms?.hotel_name_override || hotel?.name || HOTEL_INFO.name;
   const hotelAddress = hotel
-    ? [hotel.address_line1, hotel.city, hotel.state, hotel.postal_code].filter(Boolean).join(", ")
+    ? [cms?.address_override || hotel.address_line1, hotel.city, hotel.state, hotel.postal_code]
+        .filter(Boolean)
+        .join(", ")
     : HOTEL_INFO.address;
   const hotelCategory = hotel?.category || "5-Star Luxury Resort";
+  const checkInTime = cms?.check_in_time || HOTEL_INFO.checkInTime;
+  const checkOutTime = cms?.check_out_time || HOTEL_INFO.checkOutTime;
+  const highlights =
+    Array.isArray(cms?.amenities) && cms.amenities.length > 0 ? cms.amenities : HOTEL_INFO.highlights;
 
   const openAt = (idx) => {
     setActiveIndex(idx);
@@ -44,8 +68,8 @@ export default function HeroGallery({ hotel }) {
           </div>
         </div>
         <div style={{ fontSize: "0.84rem", color: "var(--text-muted)" }}>
-          Check-in: <strong>{HOTEL_INFO.checkInTime}</strong> &middot; Check-out:{" "}
-          <strong>{HOTEL_INFO.checkOutTime}</strong>
+          Check-in: <strong>{checkInTime}</strong> &middot; Check-out:{" "}
+          <strong>{checkOutTime}</strong>
         </div>
       </div>
 
@@ -65,16 +89,18 @@ export default function HeroGallery({ hotel }) {
       </div>
 
       <p style={{ margin: "14px 0 0", color: "var(--text-muted)", fontSize: "0.94rem" }}>
-        {hotel?.description ||
+        {cms?.description ||
+          cms?.about_text ||
+          hotel?.description ||
           (hotel
             ? `Welcome to ${hotelName}, located at ${hotelAddress}. Book directly for best available rates and instant confirmation.`
             : HOTEL_INFO.description)}
       </p>
 
       <div className="highlights-bar">
-        {HOTEL_INFO.highlights.map((item) => (
+        {highlights.map((item) => (
           <span key={item} className="highlight-chip">
-            <CheckCircle2 size={14} color="var(--accent)" />
+            <CheckCircle2 size={14} color={cms?.theme_color || "var(--accent)"} />
             {item}
           </span>
         ))}

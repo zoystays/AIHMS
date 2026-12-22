@@ -34,7 +34,7 @@ export default function LoginPage() {
     try {
       const res = await login(email.trim(), password, rememberMe);
       if (res?.account_type === 'platform_sub_user') {
-        navigate(res.redirect_to || '/platform/dashboard', { replace: true });
+        navigate('/admin/dashboard', { replace: true });
       } else {
         navigate(from, { replace: true });
       }

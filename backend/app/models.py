@@ -918,3 +918,50 @@ class RoomBlock(Base):
     )
 
     room_type: Mapped["RoomType"] = relationship()
+
+
+class BookingEngineSettings(Base):
+    """Property-scoped public Booking Engine CMS content, media, and appearance."""
+
+    __tablename__ = "booking_engine_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    property_id: Mapped[int] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        ForeignKey("properties.property_id", ondelete="RESTRICT"),
+        nullable=False,
+        unique=True,
+    )
+    hotel_name_override: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    tagline: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    about_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    logo_url: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    banner_image_url: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    banner_title: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    banner_subtitle: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    banner_cta_text: Mapped[str] = mapped_column(String(80), nullable=False, default="Book Now")
+    gallery_json: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
+    amenities_json: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    room_content_json: Mapped[dict[str, dict] | None] = mapped_column(JSON, nullable=True)
+    contact_phone: Mapped[str] = mapped_column(String(60), nullable=False, default="")
+    contact_email: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    address_override: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    location_notes: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    check_in_time: Mapped[str] = mapped_column(String(40), nullable=False, default="2:00 PM")
+    check_out_time: Mapped[str] = mapped_column(String(40), nullable=False, default="12:00 PM")
+    cancellation_policy: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    hotel_policies: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    theme_color: Mapped[str] = mapped_column(String(20), nullable=False, default="#b4882b")
+    is_published: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    updated_by_user_id: Mapped[int | None] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        ForeignKey("users.user_id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    property: Mapped["Property"] = relationship()

@@ -22,14 +22,16 @@ from app.security import hash_password, require_roles, validate_password_strengt
 from app.services.sub_users import (
     compute_platform_effective_permissions,
     ensure_platform_permissions_seeded,
+    get_or_create_default_platform_role,
     record_sub_user_audit,
+    require_super_admin_or_admin,
     slugify_role_name,
 )
 
 router = APIRouter(
     prefix="/api/super-admin",
     tags=["Super Admin Platform Sub-Users"],
-    dependencies=[Depends(require_roles("super_admin"))],
+    dependencies=[Depends(require_super_admin_or_admin)],
 )
 
 
@@ -53,7 +55,7 @@ class PlatformSubUserCreateRequest(BaseModel):
     email: str = Field(..., min_length=5, max_length=160)
     phone_number: str = Field(default="", max_length=40)
     password: str = Field(..., min_length=8, max_length=128)
-    role_id: int
+    role_id: int | None = None
     grants: list[str] = Field(default_factory=list)
     revokes: list[str] = Field(default_factory=list)
 
@@ -168,7 +170,7 @@ def list_platform_roles(db: Session = Depends(get_db)) -> dict[str, Any]:
 def create_platform_role(
     payload: PlatformRoleCreateRequest,
     request: Request,
-    admin: User = Depends(require_roles("super_admin")),
+    admin: Any = Depends(require_super_admin_or_admin),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     perm_map = _validate_permission_codes(db, payload.permission_codes)
@@ -218,7 +220,7 @@ def update_platform_role(
     role_id: int,
     payload: PlatformRoleUpdateRequest,
     request: Request,
-    admin: User = Depends(require_roles("super_admin")),
+    admin: Any = Depends(require_super_admin_or_admin),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     role = db.scalar(
@@ -282,7 +284,7 @@ def update_platform_role(
 def delete_platform_role(
     role_id: int,
     request: Request,
-    admin: User = Depends(require_roles("super_admin")),
+    admin: Any = Depends(require_super_admin_or_admin),
     db: Session = Depends(get_db),
 ) -> dict[str, str]:
     role = db.get(PlatformRole, role_id)
@@ -333,7 +335,7 @@ def list_platform_sub_users(db: Session = Depends(get_db)) -> dict[str, Any]:
 def create_platform_sub_user(
     payload: PlatformSubUserCreateRequest,
     request: Request,
-    admin: User = Depends(require_roles("super_admin")),
+    admin: Any = Depends(require_super_admin_or_admin),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     email_clean = payload.email.strip().lower()
@@ -344,9 +346,12 @@ def create_platform_sub_user(
     if pw_err:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=pw_err)
 
-    role = db.get(PlatformRole, payload.role_id)
-    if role is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Platform role not found.")
+    if payload.role_id is not None:
+        role = db.get(PlatformRole, payload.role_id)
+        if role is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Platform role not found.")
+    else:
+        role = get_or_create_default_platform_role(db, created_by_user_id=getattr(admin, "id", None))
 
     conflict = db.scalar(
         select(PlatformSubUser.id).where(
@@ -410,7 +415,7 @@ def update_platform_sub_user(
     sub_user_id: int,
     payload: PlatformSubUserUpdateRequest,
     request: Request,
-    admin: User = Depends(require_roles("super_admin")),
+    admin: Any = Depends(require_super_admin_or_admin),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     sub_user = db.scalar(

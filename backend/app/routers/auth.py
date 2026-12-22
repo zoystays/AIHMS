@@ -48,6 +48,7 @@ from app.services.sub_users import (
     PLATFORM_REFRESH_COOKIE_NAME,
     PLATFORM_SESSION_COOKIE_NAME,
     clear_scoped_session_cookie,
+    require_super_admin_or_admin,
     compute_central_hotel_effective_permissions,
     compute_central_platform_effective_permissions,
     compute_hotel_effective_permissions,
@@ -548,41 +549,108 @@ def login(
     )
 
 
+def _optional_core_session() -> Any:
+    return None
+
+
 @router.get("/me", response_model=AuthSessionResponse)
 def get_me(
     request: Request,
     response: Response,
-    session_ctx: tuple[User, AuthSession] = Depends(get_core_session),
+    session_ctx: Any = Depends(_optional_core_session),
     db: Session = Depends(get_db),
 ) -> AuthSessionResponse:
-    """Return currently authenticated Super Admin profile and active hotel access context."""
-    user, session_row = session_ctx
-    hotel_access: HotelAccessContextOut | None = None
-    active_prop_id = get_active_hotel_access_property_id(request, user, session_row)
-    if normalize_role(user.role) == "SUPER_ADMIN" and active_prop_id is not None:
-        prop = db.scalar(select(Property).where(Property.id == active_prop_id))
-        if prop is not None:
-            hotel_access = HotelAccessContextOut(
-                is_super_admin_hotel_mode=True,
-                property_id=prop.id,
-                property_name=prop.name,
-                city=prop.city or "",
-            )
-        else:
-            secure, samesite = cookie_security_params(request)
-            response.delete_cookie(
-                key=HOTEL_ACCESS_COOKIE_NAME,
-                path="/",
-                httponly=True,
-                samesite=samesite,  # type: ignore[arg-type]
-                secure=secure,
+    """Return currently authenticated Super Admin or Platform Admin profile and active hotel access context."""
+    from app.security import SESSION_COOKIE_NAME, decode_and_validate_session
+    from app.services.sub_users import decode_and_validate_platform_session
+
+    if session_ctx is not None and not hasattr(session_ctx, "dependency"):
+        user, session_row = session_ctx
+        hotel_access: HotelAccessContextOut | None = None
+        active_prop_id = get_active_hotel_access_property_id(request, user, session_row)
+        if normalize_role(user.role) == "SUPER_ADMIN" and active_prop_id is not None:
+            prop = db.scalar(select(Property).where(Property.id == active_prop_id))
+            if prop is not None:
+                hotel_access = HotelAccessContextOut(
+                    is_super_admin_hotel_mode=True,
+                    property_id=prop.id,
+                    property_name=prop.name,
+                    city=prop.city or "",
+                )
+        response.headers["Cache-Control"] = "no-store"
+        return AuthSessionResponse(
+            message="Authenticated",
+            user=_serialize_user(user, db=db),
+            hotel_access=hotel_access,
+        )
+
+    tab_scope = (request.headers.get("X-AIHMS-Admin-Session") or "").strip().lower()
+    if tab_scope not in ("core", "platform"):
+        tab_scope = ""
+
+    core_token = request.cookies.get(SESSION_COOKIE_NAME)
+    if core_token and tab_scope in ("", "core"):
+        try:
+            user, session_row = decode_and_validate_session(core_token, db)
+            if (not get_schema_capabilities(db).has_session_scope) or (session_row.session_scope == "core"):
+                hotel_access = None
+                active_prop_id = get_active_hotel_access_property_id(request, user, session_row)
+                if normalize_role(user.role) == "SUPER_ADMIN" and active_prop_id is not None:
+                    prop = db.scalar(select(Property).where(Property.id == active_prop_id))
+                    if prop is not None:
+                        hotel_access = HotelAccessContextOut(
+                            is_super_admin_hotel_mode=True,
+                            property_id=prop.id,
+                            property_name=prop.name,
+                            city=prop.city or "",
+                        )
+                    else:
+                        secure, samesite = cookie_security_params(request)
+                        response.delete_cookie(
+                            key=HOTEL_ACCESS_COOKIE_NAME,
+                            path="/",
+                            httponly=True,
+                            samesite=samesite,  # type: ignore[arg-type]
+                            secure=secure,
+                        )
+
+                response.headers["Cache-Control"] = "no-store"
+                return AuthSessionResponse(
+                    message="Authenticated",
+                    user=_serialize_user(user, db=db),
+                    hotel_access=hotel_access,
+                )
+        except HTTPException:
+            if tab_scope == "core":
+                raise
+
+    platform_token = request.cookies.get(PLATFORM_SESSION_COOKIE_NAME)
+    if platform_token and tab_scope in ("", "platform"):
+        sub_user, role, _sess, perms = decode_and_validate_platform_session(platform_token, db)
+        if getattr(sub_user, "account_status", None) == "active" and role and role.is_active:
+            response.headers["Cache-Control"] = "no-store"
+            return AuthSessionResponse(
+                message="Authenticated",
+                user=AuthUserOut(
+                    id=sub_user.id,
+                    property_id=None,
+                    full_name=sub_user.full_name,
+                    username=sub_user.username,
+                    email=sub_user.email,
+                    phone_number=sub_user.phone_number or "",
+                    role="ADMIN",
+                    permissions=perms,
+                    account_status=sub_user.account_status,
+                    must_change_password=False,
+                    last_login_at=sub_user.last_login_at,
+                    created_at=sub_user.created_at,
+                ),
+                hotel_access=None,
             )
 
-    response.headers["Cache-Control"] = "no-store"
-    return AuthSessionResponse(
-        message="Authenticated",
-        user=_serialize_user(user, db=db),
-        hotel_access=hotel_access,
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Authentication required.",
     )
 
 
@@ -1250,7 +1318,7 @@ def hotel_owner_reset_password_with_old(
 
 @router.get("/users", response_model=AdminUsersListResponse)
 def list_users(
-    _admin: User = Depends(require_roles("super_admin")),
+    _admin: User = Depends(require_super_admin_or_admin),
     db: Session = Depends(get_db),
 ) -> AdminUsersListResponse:
     """List all registered users for Super Admin approval and RBAC management."""
@@ -1261,7 +1329,7 @@ def list_users(
 @router.post("/users", response_model=AuthUserOut, status_code=status.HTTP_201_CREATED)
 def admin_create_user(
     payload: AdminCreateUserRequest,
-    _admin: User = Depends(require_roles("super_admin")),
+    _admin: User = Depends(require_super_admin_or_admin),
     db: Session = Depends(get_db),
 ) -> AuthUserOut:
     """Super Admin creates a user with explicit role, permissions, and status."""
@@ -1334,7 +1402,7 @@ def admin_create_user(
 def admin_update_user(
     user_id: int,
     payload: AdminUpdateUserRequest,
-    admin: User = Depends(require_roles("SUPER_ADMIN")),
+    admin: User = Depends(require_super_admin_or_admin),
     db: Session = Depends(get_db),
 ) -> AuthUserOut:
     """Super Admin approves, suspends, or updates role and permissions of a user."""

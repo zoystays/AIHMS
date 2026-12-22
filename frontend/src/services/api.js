@@ -249,8 +249,14 @@ async function fetchJson(endpoint, options = {}) {
   }
 
   const portal = resolvePortalForRequest(endpoint);
+  const adminTabScope = portal === 'super_admin' ? getAdminTabScope() : '';
   const portalHeader =
-    portal === 'super_admin' || portal === 'hotel_owner' ? { 'X-AIHMS-Portal': portal } : {};
+    portal === 'super_admin' || portal === 'hotel_owner'
+      ? {
+          'X-AIHMS-Portal': portal,
+          ...(adminTabScope ? { 'X-AIHMS-Admin-Session': adminTabScope } : {}),
+        }
+      : {};
 
   try {
     const response = await fetch(`${API_BASE}${endpoint}`, {
@@ -357,6 +363,29 @@ async function request(endpoint, options = {}) {
   }
 
   return fetchJson(endpoint, options);
+}
+
+export const ADMIN_TAB_SCOPE_KEY = 'aihms_admin_tab_scope';
+
+export function getAdminTabScope() {
+  try {
+    const val = window.sessionStorage.getItem(ADMIN_TAB_SCOPE_KEY);
+    return val === 'core' || val === 'platform' ? val : '';
+  } catch {
+    return '';
+  }
+}
+
+export function setAdminTabScope(scope) {
+  try {
+    if (scope === 'core' || scope === 'platform') {
+      window.sessionStorage.setItem(ADMIN_TAB_SCOPE_KEY, scope);
+    } else {
+      window.sessionStorage.removeItem(ADMIN_TAB_SCOPE_KEY);
+    }
+  } catch {
+    // Ignore storage errors in restricted contexts
+  }
 }
 
 export const adminApi = {
@@ -488,6 +517,25 @@ export const adminApi = {
     const qs = params.toString() ? `?${params.toString()}` : '';
     const res = await request(`/rooms/blocks/${encodeURIComponent(blockId)}/release${qs}`, {
       method: 'POST',
+    });
+    invalidateApiCache('/rooms/');
+    invalidateApiCache('/rates');
+    invalidateApiCache('/hotel-admin/');
+    return res;
+  },
+
+  async unblockRooms({ propertyId, roomTypeId, quantity, startDate, endDate }) {
+    const body = {
+      room_type_id: roomTypeId,
+      quantity: Number(quantity),
+      start_date: startDate,
+      end_date: endDate || startDate,
+    };
+    const resolvedPropId = propertyId || getEffectiveHotelPropertyId();
+    if (resolvedPropId) body.property_id = Number(resolvedPropId);
+    const res = await request('/rooms/blocks/unblock', {
+      method: 'POST',
+      body: JSON.stringify(body),
     });
     invalidateApiCache('/rooms/');
     invalidateApiCache('/rates');
@@ -741,6 +789,43 @@ export const hotelOwnerApi = {
   async getBookingEngineBookings({ search = '', status = 'all' } = {}) {
     const params = new URLSearchParams({ search, status_filter: status });
     return request(withOwnerProperty(`/hotel-admin/booking-engine/bookings?${params.toString()}`));
+  },
+
+  async getBookingEngineSettings() {
+    return request(withOwnerProperty('/hotel-admin/booking-engine/settings'));
+  },
+
+  async updateBookingEngineSettings(payload) {
+    const res = await request(withOwnerProperty('/hotel-admin/booking-engine/settings'), {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    invalidateApiCache('/hotel-admin/booking-engine/settings');
+    return res;
+  },
+
+  async uploadBookingEngineMedia(file) {
+    const dataBase64 = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Failed to read image file.'));
+      reader.readAsDataURL(file);
+    });
+    return request(withOwnerProperty('/hotel-admin/booking-engine/media'), {
+      method: 'POST',
+      body: JSON.stringify({
+        filename: file.name || 'image.png',
+        content_type: file.type || 'image/png',
+        data_base64: dataBase64,
+      }),
+    });
+  },
+
+  async deleteBookingEngineMedia(filename) {
+    return request(
+      withOwnerProperty(`/hotel-admin/booking-engine/media/${encodeURIComponent(filename)}`),
+      { method: 'DELETE' }
+    );
   },
 
   async confirmBookingEngineBooking(bookingId) {

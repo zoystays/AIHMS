@@ -2,9 +2,10 @@
 
 from datetime import date
 from decimal import Decimal
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
 
@@ -45,6 +46,7 @@ class PublicHotelSummaryOut(BaseModel):
 
 class PublicHotelDetailOut(PublicHotelSummaryOut):
     room_types: List[PublicRoomTypeOut] = []
+    cms: Optional[dict[str, Any]] = None
 
 
 class AvailableRatePlanOut(BaseModel):
@@ -175,3 +177,12 @@ def create_public_booking(payload: PublicBookingCreate, db: Session = Depends(ge
 def get_public_booking(confirmation_token: str, db: Session = Depends(get_db)):
     """Fetch booking confirmation details using the unguessable confirmation token."""
     return PublicBookingOut(**booking_engine_service.get_booking_by_token(db, confirmation_token))
+
+
+@router.get("/media/{property_id}/{filename}")
+def get_booking_engine_media(property_id: int, filename: str):
+    """Serve uploaded Booking Engine property images safely."""
+    from app.services.booking_engine_cms import resolve_property_media_path
+
+    file_path = resolve_property_media_path(property_id, filename)
+    return FileResponse(file_path)

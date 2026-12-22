@@ -39,6 +39,7 @@ from app.security import (
     normalize_role,
     require_roles,
 )
+from app.services.sub_users import require_super_admin_or_admin
 
 _AUDIT_LOG_PATH = Path(__file__).resolve().parents[2] / "logs" / "super_admin_hotel_access.log"
 _AUDIT_LOG_LOCK = Lock()
@@ -86,7 +87,7 @@ def _record_hotel_access_audit(
 router = APIRouter(
     prefix="/api/super-admin",
     tags=["Super Admin"],
-    dependencies=[Depends(require_roles("super_admin"))],
+    dependencies=[Depends(require_super_admin_or_admin)],
 )
 
 
@@ -674,6 +675,7 @@ def get_hotel_details(
                     {
                         "id": rp.id,
                         "code": rp.code or rp.rate_plan_code or f"RP-{rp.id}",
+                        "rate_plan_code": rp.rate_plan_code or rp.code or f"RP-{rp.id}",
                         "label": rp.label or rp.name or rp.meal_plan or f"Plan #{rp.id}",
                         "meal_plan": extract_original_meal_plan(rp),
                         "base_rate": rp.base_rate if rp.base_rate is not None else int(rt.rack_rate or 0),
@@ -812,6 +814,7 @@ def list_rooms_and_rate_plans(
                     {
                         "id": rp.id,
                         "code": rp.code or rp.rate_plan_code or f"RP-{rp.id}",
+                        "rate_plan_code": rp.rate_plan_code or rp.code or f"RP-{rp.id}",
                         "label": rp.label or rp.name or rp.meal_plan or f"Plan #{rp.id}",
                         "base_rate": rp.base_rate if rp.base_rate is not None else int(rt.rack_rate or 0),
                         "is_bold": bool(rp.is_bold),

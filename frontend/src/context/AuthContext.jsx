@@ -5,6 +5,7 @@ import {
   hotelOwnerApi,
   invalidateApiCache,
   setActiveOwnerPropertyId,
+  setAdminTabScope,
   setSaHotelPropertyId,
   setUnauthorizedHandler,
 } from '../services/api';
@@ -14,7 +15,10 @@ const AuthContext = createContext(null);
 function isAuthorizedSuperAdmin(user) {
   return Boolean(
     user &&
-      (user.role === 'SUPER_ADMIN' || user.role === 'super_admin') &&
+      (user.role === 'SUPER_ADMIN' ||
+        user.role === 'super_admin' ||
+        user.role === 'ADMIN' ||
+        user.role === 'admin') &&
       user.account_status === 'active'
   );
 }
@@ -153,12 +157,17 @@ export function AuthProvider({ children }) {
   const login = useCallback(async (email, password, rememberMe = false) => {
     const result = await adminApi.login({ email, password, rememberMe });
     if (result?.account_type === 'platform_sub_user' && result?.platform_user) {
-      setSuperAdminUser(null);
+      setAdminTabScope('platform');
+      setSuperAdminUser({
+        ...result.platform_user,
+        role: 'ADMIN',
+        account_status: result.platform_user.account_status || 'active',
+      });
       setHotelAccess(null);
       updateSaHotelMode(false);
       return {
         account_type: 'platform_sub_user',
-        redirect_to: result.redirect_to || '/platform/dashboard',
+        redirect_to: result.redirect_to || '/admin/dashboard',
         platform_user: result.platform_user,
       };
     }
@@ -175,6 +184,7 @@ export function AuthProvider({ children }) {
       );
     }
 
+    setAdminTabScope('core');
     setSuperAdminUser(authenticatedUser);
     setHotelAccess(result?.hotel_access || null);
     setSaHotelPropertyId(
