@@ -40,6 +40,13 @@ export default function ConfirmationScreen({
   const guestName = `${guestInfo.firstName || ""} ${guestInfo.lastName || ""}`.trim() || "Guest";
   const totalRooms = roomItems.reduce((sum, item) => sum + item.qty, 0) || guests.rooms || 1;
 
+  const initials =
+    hotelName
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase() || "")
+      .join("") || "HT";
+
   const bookingDate = new Date().toLocaleDateString("en-GB", {
     day: "2-digit",
     month: "short",
@@ -151,6 +158,7 @@ export default function ConfirmationScreen({
             onClick={(e) => e.stopPropagation()}
           >
             <div
+              id="printable-voucher"
               className="card"
               style={{
                 padding: "28px 32px",
@@ -160,6 +168,23 @@ export default function ConfirmationScreen({
                 position: "relative",
               }}
             >
+              <style>{`
+                @page { size: A4; margin: 12mm; }
+                @media print {
+                  body * { visibility: hidden !important; }
+                  #printable-voucher, #printable-voucher * { visibility: visible !important; }
+                  #printable-voucher {
+                    position: absolute !important;
+                    left: 0 !important;
+                    top: 0 !important;
+                    width: 100% !important;
+                    border: none !important;
+                    box-shadow: none !important;
+                    padding: 0 !important;
+                  }
+                  .no-print { display: none !important; }
+                }
+              `}</style>
         {/* Voucher Header */}
         <div
           style={{
@@ -172,12 +197,23 @@ export default function ConfirmationScreen({
             borderBottom: "1px solid #d4d4d8",
           }}
         >
-          <div>
-            <h1 style={{ margin: 0, fontSize: "1.4rem", fontWeight: 700, letterSpacing: "0.02em" }}>
-              {hotelName.toUpperCase()}
-            </h1>
-            <div style={{ fontSize: "0.82rem", color: "#52525b", marginTop: 4 }}>
-              {hotelLocation.toUpperCase()}
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            {hotel?.logo_url ? (
+              <img
+                src={hotel.logo_url}
+                alt={hotelName}
+                style={{ width: 48, height: 48, objectFit: "contain", borderRadius: 8 }}
+              />
+            ) : (
+              <div className="brand-mark">{initials}</div>
+            )}
+            <div>
+              <h1 style={{ margin: 0, fontSize: "1.4rem", fontWeight: 700, letterSpacing: "0.02em" }}>
+                {hotelName.toUpperCase()}
+              </h1>
+              <div style={{ fontSize: "0.82rem", color: "#52525b", marginTop: 4 }}>
+                {hotelLocation.toUpperCase()}
+              </div>
             </div>
           </div>
           <div style={{ textAlign: "right", fontSize: "0.82rem", lineHeight: 1.6 }}>
@@ -290,7 +326,8 @@ export default function ConfirmationScreen({
             <tbody>
               {roomItems.map(({ room, plan, qty }, idx) => {
                 const lineNet = plan.pricePerNight * qty * nights;
-                const lineGst = Math.round(lineNet * 0.12);
+                const slab = plan.pricePerNight > 7500 ? 0.18 : 0.05;
+                const lineGst = Math.round(lineNet * slab);
                 const lineTotal = lineNet + lineGst;
                 return (
                   <tr key={`${room.id}__${plan.id}`}>
@@ -421,7 +458,7 @@ export default function ConfirmationScreen({
       </div>
 
       {/* Action Buttons */}
-      <div style={{ display: "flex", gap: 12, justifyContent: "center", marginTop: 18 }}>
+      <div className="no-print" style={{ display: "flex", gap: 12, justifyContent: "center", marginTop: 18 }}>
         <button type="button" className="btn btn-outline" onClick={() => window.print()}>
           <Printer size={16} /> Print Voucher
         </button>

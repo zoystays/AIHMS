@@ -69,7 +69,7 @@ class TestCorsConfiguration(unittest.TestCase):
             db_user="u",
             db_password="p",
             jwt_secret_key="x" * 32,
-            cors_origins="https://extranet.aihms.co.in/, *, http://localhost:5173/",
+            CORS_ORIGINS="https://extranet.aihms.co.in/, *, http://localhost:5173/",
         )
         self.assertEqual(
             custom.cors_origin_list,

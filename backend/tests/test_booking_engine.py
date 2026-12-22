@@ -4,6 +4,7 @@ os.environ.setdefault("DB_USER", "test_user")
 os.environ.setdefault("DB_PASSWORD", "test_pass")
 os.environ.setdefault("JWT_SECRET_KEY", "test_secret_key_for_pytest_only_32_chars_min")
 
+from datetime import date, timedelta
 from decimal import Decimal
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -13,6 +14,9 @@ from sqlalchemy.pool import StaticPool
 from app.database import Base, get_db
 from app.main import app
 from app.models import Property, RatePlan, RoomType
+
+_CI = (date.today() + timedelta(days=1)).isoformat()
+_CO = (date.today() + timedelta(days=3)).isoformat()
 
 SQLALCHEMY_DATABASE_URL = "sqlite://"
 engine = create_engine(
@@ -91,7 +95,7 @@ def test_public_booking_engine_flow():
 
     # 3. Availability search
     res_avail = client.get(
-        f"/api/booking-engine/availability?property_id={prop_id}&check_in=2026-12-20&check_out=2026-12-22&adults=2&children=0"
+        f"/api/booking-engine/availability?property_id={prop_id}&check_in={_CI}&check_out={_CO}&adults=2&children=0"
     )
     assert res_avail.status_code == 200
     assert res_avail.json()[0]["available_rooms"] == 2
@@ -102,8 +106,8 @@ def test_public_booking_engine_flow():
         "property_id": prop_id,
         "room_type_id": room_id,
         "rate_plan_id": plan_id,
-        "check_in": "2026-12-20",
-        "check_out": "2026-12-22",
+        "check_in": _CI,
+        "check_out": _CO,
         "num_rooms": 2,
         "adults": 2,
         "children": 0,
@@ -168,7 +172,7 @@ def test_metadata_cache_expiry_and_live_inventory():
 
     # 1. Populate cache
     res1 = client.get(
-        f"/api/booking-engine/availability?property_id={prop_id}&check_in=2026-12-20&check_out=2026-12-22"
+        f"/api/booking-engine/availability?property_id={prop_id}&check_in={_CI}&check_out={_CO}"
     )
     assert res1.status_code == 200
     assert res1.json()[0]["available_rooms"] == 2
@@ -177,17 +181,17 @@ def test_metadata_cache_expiry_and_live_inventory():
     with TestingSessionLocal() as db:
         inv = (
             db.query(DailyInventory)
-            .filter(DailyInventory.room_type_id == room_id, DailyInventory.stay_date == date(2026, 12, 20))
+            .filter(DailyInventory.room_type_id == room_id, DailyInventory.stay_date == date.fromisoformat(_CI))
             .first()
         )
         if inv is None:
-            db.add(DailyInventory(room_type_id=room_id, stay_date=date(2026, 12, 20), available_rooms=1))
+            db.add(DailyInventory(room_type_id=room_id, stay_date=date.fromisoformat(_CI), available_rooms=1))
         else:
             inv.available_rooms = 1
         db.commit()
 
     res2 = client.get(
-        f"/api/booking-engine/availability?property_id={prop_id}&check_in=2026-12-20&check_out=2026-12-22"
+        f"/api/booking-engine/availability?property_id={prop_id}&check_in={_CI}&check_out={_CO}"
     )
     assert res2.status_code == 200
     assert res2.json()[0]["available_rooms"] == 1
@@ -203,7 +207,7 @@ def test_metadata_cache_expiry_and_live_inventory():
         booking_engine_service._METADATA_CACHE[prop_id] = (0.0, data)
 
     res3 = client.get(
-        f"/api/booking-engine/availability?property_id={prop_id}&check_in=2026-12-20&check_out=2026-12-22"
+        f"/api/booking-engine/availability?property_id={prop_id}&check_in={_CI}&check_out={_CO}"
     )
     assert res3.status_code == 404
     booking_engine_service.clear_metadata_cache()
@@ -220,8 +224,8 @@ def test_sequential_booking_reference_format():
         "property_id": prop_id,
         "room_type_id": room_id,
         "rate_plan_id": plan_id,
-        "check_in": "2026-12-20",
-        "check_out": "2026-12-22",
+        "check_in": _CI,
+        "check_out": _CO,
         "num_rooms": 1,
         "adults": 2,
         "children": 0,

@@ -280,10 +280,22 @@ export default function App() {
     const subtotal = roomsTotal + addonsTotal;
     const discount = promoCode ? Math.round((subtotal * promoCode.discountPercent) / 100) : 0;
     const taxable = Math.max(0, subtotal - discount);
-    const taxes = Math.round(taxable * HOTEL_INFO.taxRate);
+    const propTaxRate =
+      selectedHotel?.tax_rate != null
+        ? Number(selectedHotel.tax_rate) > 1
+          ? Number(selectedHotel.tax_rate) / 100
+          : Number(selectedHotel.tax_rate)
+        : null;
+    const taxes =
+      propTaxRate != null
+        ? Math.round(taxable * propTaxRate)
+        : Object.values(selectedRooms).reduce((sum, { plan, qty }) => {
+            const slab = plan.pricePerNight > 7500 ? 0.18 : 0.05;
+            return sum + Math.round(plan.pricePerNight * qty * nights * slab);
+          }, 0);
     const total = taxable + taxes;
     return { subtotal, discount, taxes, total };
-  }, [selectedRooms, selectedAddons, nights, totalGuests, promoCode]);
+  }, [selectedRooms, selectedAddons, nights, totalGuests, promoCode, selectedHotel]);
 
   const handleConfirmBooking = async () => {
     const firstSelected = Object.values(selectedRooms)[0];

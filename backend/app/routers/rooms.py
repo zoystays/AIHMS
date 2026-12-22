@@ -18,6 +18,7 @@ from app.security import (
 from app.services.aiosell import check_sandbox_property_guard, push_dated_inventory_updates
 from app.services.php_inventory_sync import sync_property_inventory_to_php
 from app.services.inventory_service import (
+    sync_manual_inventory_blocks,
     compute_room_inventory_metrics,
     create_room_block,
     has_room_blocks_table,
@@ -228,14 +229,13 @@ def save_rooms_inventory(
             )
         rt_total = _rt_total_rooms(rt)
         sold_cnt = metrics["sold"].get((rt.id, item.stay_date), 0)
-        blocked_cnt = metrics["blocked"].get((rt.id, item.stay_date), 0)
-        max_eligible = max(0, rt_total - sold_cnt - blocked_cnt)
+        max_eligible = max(0, rt_total - sold_cnt)
         if item.available_rooms > max_eligible:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=(
                     f"Available rooms for {rt.name} on {item.stay_date.isoformat()} "
-                    f"cannot exceed remaining eligible rooms ({max_eligible}; total {rt_total}, sold {sold_cnt}, blocked {blocked_cnt})."
+                    f"cannot exceed remaining eligible rooms ({max_eligible}; total {rt_total}, sold {sold_cnt})."
                 ),
             )
         deduped[(rt.id, item.stay_date)] = (_rt_code(rt), item.available_rooms)
@@ -263,6 +263,19 @@ def save_rooms_inventory(
                     existing.available_rooms = val["available_rooms"]
                 else:
                     db.add(DailyInventory(**val))
+        rooms_by_id = {rt.id: rt for rt in room_types}
+        for (room_id, stay_date), (_, avail) in deduped.items():
+            rt = rooms_by_id[room_id]
+            sync_manual_inventory_blocks(
+                db,
+                prop=prop,
+                room=rt,
+                stay_date=stay_date,
+                target_available=avail,
+                user=_user,
+                total=_rt_total_rooms(rt),
+                sold=metrics["sold"].get((room_id, stay_date), 0),
+            )
         db.commit()
     except SQLAlchemyError as exc:
         db.rollback()
