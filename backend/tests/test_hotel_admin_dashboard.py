@@ -264,6 +264,113 @@ class TestHotelAdminDashboard(unittest.TestCase):
                 owner_dashboard(property_id=self.prop2_id, ctx=(owner1, prop1), db=db)
             self.assertEqual(ctx_prop.exception.status_code, 403)
 
+    def test_owner_dashboard_kpis_tasks_and_todays_bookings_table(self):
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        now_utc = datetime.now(timezone.utc)
+        try:
+            ist_tz = ZoneInfo("Asia/Kolkata")
+        except ZoneInfoNotFoundError:
+            ist_tz = timezone(timedelta(hours=5, minutes=30))
+        today_ist = now_utc.astimezone(ist_tz).date()
+        with self.SessionLocal() as db:
+            # Confirmed booking booked today, checking in today
+            db.add(
+                Booking(
+                    booking_id="BK-KPI-1",
+                    property_id=self.prop1_id,
+                    room_type_id=self.rt1_id,
+                    rate_plan_id=self.rp1_id,
+                    customer_name="Today Guest",
+                    channel="Booking Engine",
+                    state="confirmed",
+                    checkin_date=today_ist,
+                    checkout_date=today_ist + timedelta(days=2),
+                    booked_on=now_utc,
+                    last_updated_at=now_utc,
+                    num_room_nights=2,
+                    num_rooms=1,
+                    pax=2,
+                    total_price=Decimal("3200.00"),
+                    amount_before_tax=Decimal("2800.00"),
+                    tax=Decimal("400.00"),
+                    amount_after_tax=Decimal("3200.00"),
+                    net_before_tax=Decimal("2800.00"),
+                    net_after_tax=Decimal("3200.00"),
+                )
+            )
+            # Checked-in booking checking out today
+            db.add(
+                Booking(
+                    booking_id="BK-KPI-2",
+                    property_id=self.prop1_id,
+                    room_type_id=self.rt1_id,
+                    rate_plan_id=self.rp1_id,
+                    customer_name="Checkout Guest",
+                    channel="Direct",
+                    state="checked_in",
+                    checkin_date=today_ist - timedelta(days=1),
+                    checkout_date=today_ist,
+                    booked_on=now_utc - timedelta(days=1),
+                    last_updated_at=now_utc,
+                    num_room_nights=1,
+                    num_rooms=1,
+                    pax=1,
+                    total_price=Decimal("1800.00"),
+                    amount_before_tax=Decimal("1600.00"),
+                    tax=Decimal("200.00"),
+                    amount_after_tax=Decimal("1800.00"),
+                    net_before_tax=Decimal("1600.00"),
+                    net_after_tax=Decimal("1800.00"),
+                )
+            )
+            # Cancelled booking today must be excluded from all KPIs
+            db.add(
+                Booking(
+                    booking_id="BK-KPI-CANCEL",
+                    property_id=self.prop1_id,
+                    room_type_id=self.rt1_id,
+                    rate_plan_id=self.rp1_id,
+                    customer_name="Cancelled Guest",
+                    channel="Direct",
+                    state="cancelled",
+                    checkin_date=today_ist,
+                    checkout_date=today_ist + timedelta(days=1),
+                    booked_on=now_utc,
+                    last_updated_at=now_utc,
+                    num_room_nights=1,
+                    num_rooms=1,
+                    pax=1,
+                    total_price=Decimal("5000.00"),
+                    amount_before_tax=Decimal("4500.00"),
+                    tax=Decimal("500.00"),
+                    amount_after_tax=Decimal("5000.00"),
+                    net_before_tax=Decimal("4500.00"),
+                    net_after_tax=Decimal("5000.00"),
+                )
+            )
+            db.commit()
+
+            owner1 = db.get(User, self.owner1_id)
+            prop1 = db.get(Property, self.prop1_id)
+            res = owner_dashboard(property_id=None, ctx=(owner1, prop1), db=db)
+
+        kpis = res["kpis"]
+        self.assertEqual(kpis["todays_bookings"], 1)
+        self.assertEqual(kpis["todays_earning"], 3200.0)
+        self.assertEqual(kpis["todays_check_in"], 1)
+        self.assertEqual(kpis["todays_check_out"], 1)
+        self.assertGreaterEqual(kpis["current_month_bookings"], 1)
+        self.assertGreaterEqual(kpis["current_month_earning"], 3200.0)
+
+        self.assertEqual(res["system_updates"], [])
+        self.assertTrue(any(t["id"] == "pending-checkins" for t in res["todays_tasks"]))
+        self.assertTrue(any(t["id"] == "pending-checkouts" for t in res["todays_tasks"]))
+        self.assertEqual(len(res["todays_bookings_table"]), 1)
+        self.assertEqual(res["todays_bookings_table"][0]["booking_id"], "BK-KPI-1")
+        self.assertEqual(res["todays_bookings_table"][0]["guest_name"], "Today Guest")
+        self.assertEqual(res["todays_bookings_table"][0]["room_assigned"], "Unassigned")
+
 
 if __name__ == "__main__":
     unittest.main()

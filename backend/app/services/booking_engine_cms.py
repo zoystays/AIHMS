@@ -220,55 +220,63 @@ def upsert_property_cms_settings(
     )
     valid_room_ids = {str(rt.id): rt for rt in room_types}
 
-    theme_color = str(payload.get("theme_color") or "#b4882b").strip()
-    if not _HEX_COLOR_RE.match(theme_color):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="theme_color must be a valid 6-digit hex color (e.g. #b4882b).",
-        )
+    theme_color = None
+    if "theme_color" in payload:
+        theme_color = str(payload.get("theme_color") or "#b4882b").strip()
+        if not _HEX_COLOR_RE.match(theme_color):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="theme_color must be a valid 6-digit hex color (e.g. #b4882b).",
+            )
 
-    clean_gallery: list[dict[str, str]] = []
-    for idx, item in enumerate(payload.get("gallery") or []):
-        if not isinstance(item, dict):
-            continue
-        url = str(item.get("url") or "").strip()[:500]
-        if not url:
-            continue
-        clean_gallery.append(
-            {
-                "id": str(item.get("id") or f"img-{idx + 1}")[:64],
-                "url": url,
-                "title": str(item.get("title") or "").strip()[:160],
-                "category": str(item.get("category") or "Property").strip()[:60],
-            }
-        )
-
-    clean_amenities = [
-        str(a).strip()[:80]
-        for a in (payload.get("amenities") or [])
-        if str(a).strip()
-    ][:40]
-
-    raw_rooms = payload.get("room_content") or {}
-    clean_rooms: dict[str, dict[str, Any]] = {}
-    if isinstance(raw_rooms, dict):
-        for rt_key, rt_val in raw_rooms.items():
-            if str(rt_key) not in valid_room_ids or not isinstance(rt_val, dict):
+    clean_gallery: list[dict[str, str]] | None = None
+    if "gallery" in payload:
+        clean_gallery = []
+        for idx, item in enumerate(payload.get("gallery") or []):
+            if not isinstance(item, dict):
                 continue
-            rt_obj = valid_room_ids[str(rt_key)]
-            clean_rooms[str(rt_key)] = {
-                "description": str(rt_val.get("description") or "").strip()[:1000],
-                "image_url": str(rt_val.get("image_url") or "").strip()[:500],
-                "size": str(rt_val.get("size") or "").strip()[:40],
-                "bed_type": str(rt_val.get("bed_type") or "").strip()[:80],
-                "max_adults": max(1, min(20, int(rt_val.get("max_adults") or rt_obj.max_guests or 2))),
-                "max_children": max(0, min(20, int(rt_val.get("max_children") or 0))),
-                "amenities": [
-                    str(a).strip()[:60]
-                    for a in (rt_val.get("amenities") or [])
-                    if str(a).strip()
-                ][:20],
-            }
+            url = str(item.get("url") or "").strip()[:500]
+            if not url:
+                continue
+            clean_gallery.append(
+                {
+                    "id": str(item.get("id") or f"img-{idx + 1}")[:64],
+                    "url": url,
+                    "title": str(item.get("title") or "").strip()[:160],
+                    "category": str(item.get("category") or "Property").strip()[:60],
+                }
+            )
+
+    clean_amenities: list[str] | None = None
+    if "amenities" in payload:
+        clean_amenities = [
+            str(a).strip()[:80]
+            for a in (payload.get("amenities") or [])
+            if str(a).strip()
+        ][:40]
+
+    clean_rooms: dict[str, dict[str, Any]] | None = None
+    if "room_content" in payload:
+        raw_rooms = payload.get("room_content") or {}
+        clean_rooms = {}
+        if isinstance(raw_rooms, dict):
+            for rt_key, rt_val in raw_rooms.items():
+                if str(rt_key) not in valid_room_ids or not isinstance(rt_val, dict):
+                    continue
+                rt_obj = valid_room_ids[str(rt_key)]
+                clean_rooms[str(rt_key)] = {
+                    "description": str(rt_val.get("description") or "").strip()[:1000],
+                    "image_url": str(rt_val.get("image_url") or "").strip()[:500],
+                    "size": str(rt_val.get("size") or "").strip()[:40],
+                    "bed_type": str(rt_val.get("bed_type") or "").strip()[:80],
+                    "max_adults": max(1, min(20, int(rt_val.get("max_adults") or rt_obj.max_guests or 2))),
+                    "max_children": max(0, min(20, int(rt_val.get("max_children") or 0))),
+                    "amenities": [
+                        str(a).strip()[:60]
+                        for a in (rt_val.get("amenities") or [])
+                        if str(a).strip()
+                    ][:20],
+                }
 
     row = db.scalar(
         select(BookingEngineSettings).where(BookingEngineSettings.property_id == prop.id)
@@ -277,28 +285,52 @@ def upsert_property_cms_settings(
         row = BookingEngineSettings(property_id=prop.id)
         db.add(row)
 
-    row.hotel_name_override = str(payload.get("hotel_name_override") or "").strip()[:160]
-    row.tagline = str(payload.get("tagline") or "").strip()[:200]
-    row.description = str(payload.get("description") or "").strip()[:4000]
-    row.about_text = str(payload.get("about_text") or "").strip()[:4000]
-    row.logo_url = str(payload.get("logo_url") or "").strip()[:500]
-    row.banner_image_url = str(payload.get("banner_image_url") or "").strip()[:500]
-    row.banner_title = str(payload.get("banner_title") or "").strip()[:200]
-    row.banner_subtitle = str(payload.get("banner_subtitle") or "").strip()[:300]
-    row.banner_cta_text = str(payload.get("banner_cta_text") or "Book Now").strip()[:80]
-    row.gallery_json = clean_gallery
-    row.amenities_json = clean_amenities
-    row.room_content_json = clean_rooms
-    row.contact_phone = str(payload.get("contact_phone") or "").strip()[:60]
-    row.contact_email = str(payload.get("contact_email") or "").strip()[:160]
-    row.address_override = str(payload.get("address_override") or "").strip()[:300]
-    row.location_notes = str(payload.get("location_notes") or "").strip()[:300]
-    row.check_in_time = str(payload.get("check_in_time") or "2:00 PM").strip()[:40]
-    row.check_out_time = str(payload.get("check_out_time") or "12:00 PM").strip()[:40]
-    row.cancellation_policy = str(payload.get("cancellation_policy") or "").strip()[:2000]
-    row.hotel_policies = str(payload.get("hotel_policies") or "").strip()[:2000]
-    row.theme_color = theme_color
-    row.is_published = bool(payload.get("is_published", True))
+    if "hotel_name_override" in payload:
+        row.hotel_name_override = str(payload.get("hotel_name_override") or "").strip()[:160]
+    if "tagline" in payload:
+        row.tagline = str(payload.get("tagline") or "").strip()[:200]
+    if "description" in payload:
+        row.description = str(payload.get("description") or "").strip()[:4000]
+    if "about_text" in payload:
+        row.about_text = str(payload.get("about_text") or "").strip()[:4000]
+    if "logo_url" in payload:
+        row.logo_url = str(payload.get("logo_url") or "").strip()[:500]
+    if "banner_image_url" in payload:
+        row.banner_image_url = str(payload.get("banner_image_url") or "").strip()[:500]
+    if "banner_title" in payload:
+        row.banner_title = str(payload.get("banner_title") or "").strip()[:200]
+    if "banner_subtitle" in payload:
+        row.banner_subtitle = str(payload.get("banner_subtitle") or "").strip()[:300]
+    if "banner_cta_text" in payload:
+        row.banner_cta_text = str(payload.get("banner_cta_text") or "Book Now").strip()[:80]
+    if clean_gallery is not None:
+        row.gallery_json = clean_gallery
+    if clean_amenities is not None:
+        row.amenities_json = clean_amenities
+    if clean_rooms is not None:
+        existing_rooms = dict(row.room_content_json or {})
+        existing_rooms.update(clean_rooms)
+        row.room_content_json = existing_rooms
+    if "contact_phone" in payload:
+        row.contact_phone = str(payload.get("contact_phone") or "").strip()[:60]
+    if "contact_email" in payload:
+        row.contact_email = str(payload.get("contact_email") or "").strip()[:160]
+    if "address_override" in payload:
+        row.address_override = str(payload.get("address_override") or "").strip()[:300]
+    if "location_notes" in payload:
+        row.location_notes = str(payload.get("location_notes") or "").strip()[:300]
+    if "check_in_time" in payload:
+        row.check_in_time = str(payload.get("check_in_time") or "2:00 PM").strip()[:40]
+    if "check_out_time" in payload:
+        row.check_out_time = str(payload.get("check_out_time") or "12:00 PM").strip()[:40]
+    if "cancellation_policy" in payload:
+        row.cancellation_policy = str(payload.get("cancellation_policy") or "").strip()[:2000]
+    if "hotel_policies" in payload:
+        row.hotel_policies = str(payload.get("hotel_policies") or "").strip()[:2000]
+    if theme_color is not None:
+        row.theme_color = theme_color
+    if "is_published" in payload:
+        row.is_published = bool(payload.get("is_published", True))
     row.updated_by_user_id = user.id
 
     db.commit()

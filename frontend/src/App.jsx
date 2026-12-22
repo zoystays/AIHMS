@@ -24,6 +24,8 @@ const OnboardPropertyPage = lazy(() => import('./pages/OnboardPropertyPage'));
 const RoomsPage = lazy(() => import('./pages/RoomsPage'));
 const UpdateRatesPage = lazy(() => import('./pages/UpdateRatesPage'));
 const UpdateRoomsPage = lazy(() => import('./pages/UpdateRoomsPage'));
+const BookingEngineCmsSectionPage = lazy(() => import('./pages/hotel/BookingEngineCmsSectionPage'));
+const HotelSectionPlaceholderPage = lazy(() => import('./pages/hotel/HotelSectionPlaceholderPage'));
 const BookingsPage = lazy(() => import('./pages/BookingsPage'));
 const UsersPage = lazy(() => import('./pages/UsersPage'));
 const PlatformSubUsersPage = lazy(() => import('./pages/PlatformSubUsersPage'));
@@ -167,9 +169,26 @@ export default function App() {
                 <Route path="rates" element={<HotelRatesPage />} />
                 <Route path="reservations" element={<HotelReservationsPage />} />
                 <Route path="booking-engine" element={<HotelBookingEnginePage />} />
+                <Route path="booking-engine/profile" element={<BookingEngineCmsSectionPage section="profile" />} />
+                <Route path="booking-engine/banner" element={<BookingEngineCmsSectionPage section="banner" />} />
+                <Route path="booking-engine/gallery" element={<BookingEngineCmsSectionPage section="gallery" />} />
+                <Route path="booking-engine/rooms" element={<BookingEngineCmsSectionPage section="rooms" />} />
+                <Route path="booking-engine/amenities" element={<BookingEngineCmsSectionPage section="amenities" />} />
+                <Route path="booking-engine/policies" element={<BookingEngineCmsSectionPage section="policies" />} />
+                <Route path="booking-engine/contact" element={<BookingEngineCmsSectionPage section="contact" />} />
+                <Route path="booking-engine/preview" element={<BookingEngineCmsSectionPage section="preview" />} />
                 <Route path="manage-rates-inventory" element={<ManageRatesInventoryPage />} />
                 <Route path="guests" element={<HotelGuestsPage />} />
                 <Route path="reports" element={<HotelReportsPage />} />
+                <Route path="reports/revenue" element={<HotelSectionPlaceholderPage title="Revenue Report" />} />
+                <Route path="reports/occupancy" element={<HotelSectionPlaceholderPage title="Occupancy Report" />} />
+                <Route path="reports/inventory-logs" element={<HotelSectionPlaceholderPage title="Inventory Logs" />} />
+                <Route path="reports/rate-logs" element={<HotelSectionPlaceholderPage title="Rate Logs" />} />
+                <Route path="reports/booking-analytics" element={<HotelSectionPlaceholderPage title="Booking Analytics" />} />
+                <Route path="reports/administration" element={<HotelSectionPlaceholderPage title="Administration Report" />} />
+                <Route path="reports/payment" element={<HotelSectionPlaceholderPage title="Payment Report" />} />
+                <Route path="ota" element={<HotelSectionPlaceholderPage title="OTA" description="OTA channel integration is not yet implemented." />} />
+                <Route path="payment-request" element={<HotelSectionPlaceholderPage title="Payment Request" description="Payment Request management is not yet implemented." />} />
                 <Route path="profile" element={<HotelProfilePage />} />
                 <Route path="staff-management" element={<HotelStaffManagementPage />} />
               </Route>

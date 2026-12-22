@@ -516,6 +516,137 @@ def owner_dashboard(
         except SQLAlchemyError:
             pass
 
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    from app.models import HotelSetting
+
+    tz_name = "Asia/Kolkata"
+    try:
+        setting = db.query(HotelSetting).filter(HotelSetting.property_id == prop.id).first()
+        if setting and getattr(setting, "timezone", None):
+            tz_name = setting.timezone
+    except SQLAlchemyError:
+        pass
+    try:
+        prop_tz = ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError:
+        try:
+            prop_tz = ZoneInfo("Asia/Kolkata")
+        except ZoneInfoNotFoundError:
+            prop_tz = timezone(timedelta(hours=5, minutes=30))
+
+    today_local = datetime.now(prop_tz).date()
+    month_start = today_local.replace(day=1)
+
+    excluded_states = {"cancelled", "canceled", "void", "expired", "no_show", "noshow"}
+    todays_bookings = 0
+    todays_earning = 0.0
+    todays_check_out = 0
+    todays_check_in = 0
+    current_month_bookings = 0
+    current_month_earning = 0.0
+    todays_bookings_table = []
+    pending_checkins = 0
+    pending_checkouts = 0
+    pending_be_reservations = 0
+
+    try:
+        prop_bookings = (
+            db.query(Booking)
+            .filter(Booking.property_id == prop.id)
+            .order_by(Booking.id.desc())
+            .all()
+        )
+        seen_booking_ids = set()
+        for b in prop_bookings:
+            if b.id in seen_booking_ids:
+                continue
+            seen_booking_ids.add(b.id)
+            state_norm = (b.state or "").strip().lower()
+            if state_norm in excluded_states:
+                continue
+
+            booked_local_date = None
+            if getattr(b, "booked_on", None):
+                dt = b.booked_on
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                booked_local_date = dt.astimezone(prop_tz).date()
+
+            amount_val = float(getattr(b, "total_price", 0.0) or 0.0)
+
+            if booked_local_date == today_local:
+                todays_bookings += 1
+                todays_earning += amount_val
+
+            if booked_local_date and month_start <= booked_local_date <= today_local:
+                current_month_bookings += 1
+                current_month_earning += amount_val
+
+            if b.checkin_date == today_local:
+                todays_check_in += 1
+                if state_norm in {"confirmed", "tentative", "pending"}:
+                    pending_checkins += 1
+
+            if b.checkout_date == today_local:
+                todays_check_out += 1
+                if state_norm in {"checked_in", "in_house"}:
+                    pending_checkouts += 1
+
+            if state_norm in {"tentative", "pending"} and (b.channel or "").strip().lower() in {
+                "booking engine",
+                "booking_engine",
+                "website",
+                "direct",
+            }:
+                pending_be_reservations += 1
+
+            if booked_local_date == today_local or b.checkin_date == today_local:
+                room_name = b.room_type.name if getattr(b, "room_type", None) else "-"
+                todays_bookings_table.append({
+                    "id": b.id,
+                    "booking_id": b.booking_id or f"BK-{b.id}",
+                    "source": b.channel or "Direct",
+                    "guest_name": b.customer_name or "-",
+                    "check_in": str(b.checkin_date) if b.checkin_date else "-",
+                    "check_out": str(b.checkout_date) if b.checkout_date else "-",
+                    "room_name": room_name,
+                    "room_assigned": getattr(b, "assigned_room_number", None) or "Unassigned",
+                    "status": b.state or "confirmed",
+                })
+    except SQLAlchemyError:
+        pass
+
+    todays_tasks = []
+    if pending_checkins > 0:
+        todays_tasks.append({
+            "id": "pending-checkins",
+            "title": f"{pending_checkins} pending check-in(s) today",
+            "category": "Front Desk",
+            "status": "pending",
+        })
+    if pending_checkouts > 0:
+        todays_tasks.append({
+            "id": "pending-checkouts",
+            "title": f"{pending_checkouts} pending check-out(s) today",
+            "category": "Front Desk",
+            "status": "pending",
+        })
+    if pending_be_reservations > 0:
+        todays_tasks.append({
+            "id": "pending-be",
+            "title": f"{pending_be_reservations} pending Booking Engine reservation(s)",
+            "category": "Booking Engine",
+            "status": "pending",
+        })
+    if not getattr(prop, "external_hotel_id", None):
+        todays_tasks.append({
+            "id": "missing-ota-mapping",
+            "title": "Channel Manager external hotel ID is not mapped",
+            "category": "Channel Manager",
+            "status": "attention",
+        })
+
     return {
         "property": {"id": prop.id, "name": prop.name, "city": prop.city},
         "summary": {
@@ -527,6 +658,17 @@ def owner_dashboard(
             "total_revenue": total_revenue,
             "room_categories": len(room_types),
         },
+        "kpis": {
+            "todays_bookings": todays_bookings,
+            "todays_earning": round(todays_earning, 2),
+            "todays_check_out": todays_check_out,
+            "todays_check_in": todays_check_in,
+            "current_month_bookings": current_month_bookings,
+            "current_month_earning": round(current_month_earning, 2),
+        },
+        "system_updates": [],
+        "todays_tasks": todays_tasks,
+        "todays_bookings_table": todays_bookings_table,
         "recent_bookings": recent_bookings[:5],
     }
 

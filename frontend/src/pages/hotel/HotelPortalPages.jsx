@@ -44,7 +44,10 @@ export function HotelDashboardOverview() {
       .finally(() => setLoading(false));
   }, [selectedPropertyId, hotelAccess?.property_id]);
 
-  const s = data?.summary || {};
+  const k = data?.kpis || {};
+  const systemUpdates = data?.system_updates || [];
+  const todaysTasks = data?.todays_tasks || [];
+  const todaysBookings = data?.todays_bookings_table || [];
 
   return (
     <div className="space-y-5 max-w-[1440px] mx-auto">
@@ -53,65 +56,127 @@ export function HotelDashboardOverview() {
           {data?.property?.name || 'Dashboard Overview'}
         </h1>
         <p className="text-[12.5px] text-slate-500 mt-0.5">
-          {data?.property?.city ? `${data.property.city} · Property overview` : 'Property overview'}
+          {data?.property?.city
+            ? `${data.property.city} · ${data?.property?.timezone || 'Asia/Kolkata'}`
+            : 'Property overview'}
         </p>
       </div>
 
       <PageState loading={loading} error={error} showHotelsLink={isHotelOwner && !isSuperAdminHotelMode}>
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          <div className="bg-white rounded-xl border border-slate-200 p-5">
-            <div className="text-xs font-semibold text-[#1D63C6]">Total Rooms</div>
-            <div className="mt-2 text-2xl font-bold text-slate-900">{s.total_rooms ?? 0}</div>
-            <div className="mt-1 text-xs text-slate-500">{s.room_categories ?? 0} categories</div>
+        {/* 6 Dynamic KPI Cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+          <div className="bg-white rounded-xl border border-slate-200 p-4">
+            <div className="text-xs font-semibold text-[#1D63C6]">Today&apos;s Bookings</div>
+            <div className="mt-2 text-2xl font-bold text-slate-900">{k.todays_bookings ?? 0}</div>
           </div>
-          <div className="bg-[#EAF9F0] rounded-xl border border-[#C6F0D8] p-5">
-            <div className="text-xs font-semibold text-[#15803D]">Available Today</div>
-            <div className="mt-2 text-2xl font-bold text-slate-900">{s.available_today ?? 0}</div>
-            <div className="mt-1 text-xs text-slate-600">{s.occupancy_pct ?? 0}% occupied</div>
-          </div>
-          <div className="bg-[#FDF2EA] rounded-xl border border-[#FCD9BD] p-5">
-            <div className="text-xs font-semibold text-[#C2410C]">Total Reservations</div>
-            <div className="mt-2 text-2xl font-bold text-slate-900">{s.total_bookings ?? 0}</div>
-            <div className="mt-1 text-xs text-slate-600">Assigned property only</div>
-          </div>
-          <div className="bg-[#F6EEFC] rounded-xl border border-[#E9D5FF] p-5">
-            <div className="text-xs font-semibold text-[#7E22CE]">Gross Revenue</div>
+          <div className="bg-[#EAF9F0] rounded-xl border border-[#C6F0D8] p-4">
+            <div className="text-xs font-semibold text-[#15803D]">Today&apos;s Earning</div>
             <div className="mt-2 text-2xl font-bold text-slate-900">
-              ₹{Number(s.total_revenue || 0).toLocaleString('en-IN')}
+              ₹{Number(k.todays_earning || 0).toLocaleString('en-IN')}
             </div>
-            <div className="mt-1 text-xs text-slate-600">Confirmed &amp; active bookings</div>
+          </div>
+          <div className="bg-[#FDF2EA] rounded-xl border border-[#FCD9BD] p-4">
+            <div className="text-xs font-semibold text-[#C2410C]">Today&apos;s Check Out</div>
+            <div className="mt-2 text-2xl font-bold text-slate-900">{k.todays_check_out ?? 0}</div>
+          </div>
+          <div className="bg-[#EFF6FF] rounded-xl border border-[#BFDBFE] p-4">
+            <div className="text-xs font-semibold text-[#1D4ED8]">Today&apos;s Check In</div>
+            <div className="mt-2 text-2xl font-bold text-slate-900">{k.todays_check_in ?? 0}</div>
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-4">
+            <div className="text-xs font-semibold text-slate-700">Current Month Bookings</div>
+            <div className="mt-2 text-2xl font-bold text-slate-900">
+              {k.current_month_bookings ?? 0}
+            </div>
+          </div>
+          <div className="bg-[#F6EEFC] rounded-xl border border-[#E9D5FF] p-4">
+            <div className="text-xs font-semibold text-[#7E22CE]">Current Month Earning</div>
+            <div className="mt-2 text-2xl font-bold text-slate-900">
+              ₹{Number(k.current_month_earning || 0).toLocaleString('en-IN')}
+            </div>
           </div>
         </div>
 
+        {/* System Updates & Today's Tasks */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="bg-white rounded-xl border border-slate-200 p-5">
+            <h2 className="text-[15px] font-bold text-slate-900 mb-3">System Updates</h2>
+            {systemUpdates.length === 0 ? (
+              <p className="text-xs text-slate-500">No system updates or announcements at this time.</p>
+            ) : (
+              <div className="space-y-2.5">
+                {systemUpdates.map((u, idx) => (
+                  <div key={u.id || idx} className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                    <div className="text-xs font-bold text-slate-900">{u.title}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">{u.published_at}</div>
+                    <div className="text-xs text-slate-700 mt-1">{u.content}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white rounded-xl border border-slate-200 p-5">
+            <h2 className="text-[15px] font-bold text-slate-900 mb-3">Today&apos;s Tasks</h2>
+            {todaysTasks.length === 0 ? (
+              <p className="text-xs text-slate-500">No pending operational tasks for today.</p>
+            ) : (
+              <div className="space-y-2">
+                {todaysTasks.map((t) => (
+                  <div
+                    key={t.id}
+                    className={`px-3 py-2.5 rounded-lg border text-xs flex items-center justify-between gap-2 ${
+                      t.severity === 'warning'
+                        ? 'bg-amber-50 border-amber-200 text-amber-900'
+                        : 'bg-blue-50 border-blue-200 text-slate-800'
+                    }`}
+                  >
+                    <span className="font-semibold">{t.title}</span>
+                    <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-white/80 text-slate-600 shrink-0">
+                      {t.category}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Today's Bookings Table */}
         <div className="bg-white rounded-xl border border-slate-200 p-5">
-          <h2 className="text-[15px] font-bold text-slate-900 mb-3">Recent Reservations</h2>
-          {(data?.recent_bookings || []).length === 0 ? (
-            <p className="text-sm text-slate-500">No reservations found for this property.</p>
+          <h2 className="text-[15px] font-bold text-slate-900 mb-3">Today&apos;s Bookings</h2>
+          {todaysBookings.length === 0 ? (
+            <p className="text-sm text-slate-500">No bookings scheduled or created today for this property.</p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-[13px] min-w-[600px]">
+              <table className="w-full text-left border-collapse text-[13px] min-w-[780px]">
                 <thead>
                   <tr className="border-b border-slate-200 text-xs text-slate-500 uppercase">
                     <th className="py-2 pr-3">Booking ID</th>
-                    <th className="py-2 px-3">Guest</th>
-                    <th className="py-2 px-3">Dates</th>
-                    <th className="py-2 px-3">Amount</th>
-                    <th className="py-2 pl-3">State</th>
+                    <th className="py-2 px-3">Source</th>
+                    <th className="py-2 px-3">Guest Name</th>
+                    <th className="py-2 px-3">Check In</th>
+                    <th className="py-2 px-3">Check Out</th>
+                    <th className="py-2 px-3">Room Name</th>
+                    <th className="py-2 px-3">Room Assigned</th>
+                    <th className="py-2 pl-3">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {data.recent_bookings.map((b) => (
-                    <tr key={b.id}>
+                  {todaysBookings.map((b) => (
+                    <tr key={b.id || b.booking_id}>
                       <td className="py-2.5 pr-3 font-semibold text-[#1D63C6]">#{b.booking_id}</td>
-                      <td className="py-2.5 px-3">{b.customer_name}</td>
-                      <td className="py-2.5 px-3 text-slate-600">
-                        {b.checkin_date} → {b.checkout_date}
-                      </td>
-                      <td className="py-2.5 px-3 font-semibold">
-                        ₹{Number(b.amount_after_tax || 0).toLocaleString('en-IN')}
-                      </td>
+                      <td className="py-2.5 px-3 text-slate-700">{b.source}</td>
+                      <td className="py-2.5 px-3 font-medium text-slate-900">{b.guest_name}</td>
+                      <td className="py-2.5 px-3 text-slate-600">{b.check_in}</td>
+                      <td className="py-2.5 px-3 text-slate-600">{b.check_out}</td>
+                      <td className="py-2.5 px-3 text-slate-700">{b.room_name}</td>
+                      <td className="py-2.5 px-3 text-slate-600">{b.room_assigned}</td>
                       <td className="py-2.5 pl-3">
-                        <StatusBadge label={b.state} variant="green" />
+                        <StatusBadge
+                          label={b.status}
+                          variant={b.status === 'cancelled' ? 'red' : 'green'}
+                        />
                       </td>
                     </tr>
                   ))}
