@@ -368,6 +368,13 @@ def rotate_auth_session_refresh(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Session has expired or been logged out.",
         )
+    if getattr(session_row, "user_source", "users") == "super_admin_users":
+        from app.services.super_admin_users_service import resolve_super_admin_session_user
+
+        sa_user = resolve_super_admin_session_user(db, session_row)
+        if sa_user is not None:
+            user = sa_user
+
     if str(user.id) != str(sub):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -500,6 +507,13 @@ def decode_and_validate_session(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Session has expired or been logged out.",
         )
+
+    if getattr(session_row, "user_source", "users") == "super_admin_users":
+        from app.services.super_admin_users_service import resolve_super_admin_session_user
+
+        sa_user = resolve_super_admin_session_user(db, session_row)
+        if sa_user is not None:
+            user = sa_user
 
     if str(user.id) != str(sub):
         raise HTTPException(

@@ -376,6 +376,22 @@ def login(
     user_pw_ok = user is not None and verify_password(payload.password, user.password_hash)
     sub_pw_ok = sub_user is not None and verify_password(payload.password, sub_user.password_hash)
 
+    user_source = "users"
+    if not user_pw_ok:
+        from app.services.super_admin_users_service import authenticate_super_admin_user
+
+        sa_user = authenticate_super_admin_user(db, identifier=identifier, password=payload.password)
+        if sa_user is not None:
+            if sa_user.legacy_user_id is not None:
+                legacy_u = db.get(User, sa_user.legacy_user_id)
+                if legacy_u is not None:
+                    user = legacy_u
+                    user_pw_ok = True
+            else:
+                user = sa_user
+                user_pw_ok = True
+                user_source = "super_admin_users"
+
     if user_pw_ok and sub_pw_ok:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

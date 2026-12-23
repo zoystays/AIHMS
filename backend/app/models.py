@@ -142,6 +142,7 @@ class DailyInventory(Base):
         DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
     )
 
+
     room_type: Mapped["RoomType"] = relationship(back_populates="daily_inventory")
 
 
@@ -158,6 +159,7 @@ class DailyRate(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
     )
+
 
     rate_plan: Mapped["RatePlan"] = relationship(back_populates="daily_rates")
 
@@ -189,6 +191,7 @@ class DailyRestriction(Base):
         DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
     )
 
+
     rate_plan: Mapped["RatePlan"] = relationship()
 
 
@@ -213,6 +216,7 @@ class DailyInventoryRestriction(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
     )
+
 
     room_type: Mapped["RoomType"] = relationship()
 
@@ -378,6 +382,7 @@ class UserAccount(Base):
     )
 
 
+
 class User(Base):
     """Authenticated AIHMS central user account with RBAC role, status, and Argon2 hash."""
 
@@ -437,6 +442,7 @@ class User(Base):
     )
 
 
+
 class AuthSession(Base):
     """Server-side JWT session registry enabling immediate revocation on logout/reset."""
 
@@ -448,13 +454,21 @@ class AuthSession(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     jti: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
-    user_id: Mapped[int] = mapped_column(
+    user_id: Mapped[int | None] = mapped_column(
         Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
         ForeignKey("users.user_id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
+    )
+    super_admin_user_id: Mapped[int | None] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        ForeignKey("super_admin_users.id", ondelete="CASCADE"),
+        nullable=True,
     )
     session_scope: Mapped[str] = mapped_column(
         String(30), nullable=False, server_default=text("'core'"), deferred=True
+    )
+    user_source: Mapped[str] = mapped_column(
+        String(30), nullable=False, server_default=text("'users'")
     )
     property_id: Mapped[int | None] = mapped_column(
         Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
@@ -507,6 +521,7 @@ class HotelOwnership(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
     )
+
 
 
 class UserPermissionOverride(Base):
@@ -617,6 +632,7 @@ class PlatformRole(Base):
         DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
     )
 
+
     role_permissions: Mapped[list["PlatformRolePermission"]] = relationship(
         back_populates="role", cascade="all, delete-orphan"
     )
@@ -662,13 +678,12 @@ class PlatformSubUser(Base):
     phone_number: Mapped[str] = mapped_column(String(40), nullable=False, default="")
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     account_status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending")
-    designation: Mapped[str] = mapped_column(String(120), nullable=False, default="")
-    password_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
     )
+
 
     role: Mapped["PlatformRole"] = relationship(back_populates="sub_users")
     user_permissions: Mapped[list["PlatformUserPermission"]] = relationship(
@@ -751,6 +766,7 @@ class HotelRole(Base):
         DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
     )
 
+
     role_permissions: Mapped[list["HotelRolePermission"]] = relationship(
         back_populates="role", cascade="all, delete-orphan"
     )
@@ -807,6 +823,7 @@ class HotelSubUser(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
     )
+
 
     role: Mapped["HotelRole"] = relationship(back_populates="sub_users")
     user_permissions: Mapped[list["HotelUserPermission"]] = relationship(
@@ -921,6 +938,7 @@ class RoomBlock(Base):
         DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
     )
 
+
     room_type: Mapped["RoomType"] = relationship()
 
 
@@ -967,6 +985,7 @@ class BookingEngineSettings(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
     )
+
 
     property: Mapped["Property"] = relationship()
 
@@ -1062,3 +1081,51 @@ class OtaRatePlanMapping(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow
     )
+
+
+class SuperAdminUser(Base):
+    """Unified platform-level SUPER_ADMIN and ADMIN accounts."""
+
+    __tablename__ = "super_admin_users"
+
+    id: Mapped[int] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        primary_key=True,
+        autoincrement=True,
+    )
+    legacy_user_id: Mapped[int | None] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        nullable=True,
+        unique=True,
+    )
+    legacy_platform_sub_user_id: Mapped[int | None] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        nullable=True,
+        unique=True,
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    email: Mapped[str] = mapped_column(String(160), nullable=False, index=True)
+    username: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    phone_number: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    designation: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    password_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    role: Mapped[str] = mapped_column(String(30), nullable=False, default="ADMIN")
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="active")
+    created_by: Mapped[int | None] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        ForeignKey("super_admin_users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    @property
+    def full_name(self) -> str:
+        return self.name
+
+    @property
+    def account_status(self) -> str:
+        return self.status

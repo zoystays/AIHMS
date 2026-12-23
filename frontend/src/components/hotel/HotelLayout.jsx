@@ -117,6 +117,8 @@ export default function HotelLayout() {
       p.startsWith('/hotel/rates')
     ) {
       setOpenDropdown('myProperty');
+    } else if (p.startsWith('/hotel/pms')) {
+      setOpenDropdown('pms');
     } else if (p.startsWith('/hotel/reports')) {
       setOpenDropdown('reports');
     } else if (p.startsWith('/hotel/guests') || p.startsWith('/hotel/staff-management')) {
@@ -430,6 +432,31 @@ export default function HotelLayout() {
                   }`}
                 />
               </button>
+              {openDropdown === 'pms' && (
+                <div className="mt-1 ml-2 pl-3 border-l border-slate-700/80 space-y-1">
+                  {[
+                    { to: '/hotel/pms/make-reservation', label: 'Make A Reservation' },
+                    { to: '/hotel/pms/hold-booking', label: 'Hold Booking' },
+                    { to: '/hotel/pms/booking-report', label: 'Booking Report' },
+                    { to: '/hotel/pms/today-checkin', label: 'Today Check-in (In-Out)' },
+                    { to: '/hotel/pms/credit-report', label: 'Credit Report' },
+                  ].map((item) => (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      className={({ isActive }) =>
+                        `flex items-center justify-between px-3 py-1.5 rounded-lg text-[12px] font-medium transition-colors ${
+                          isActive
+                            ? 'bg-blue-600/20 text-blue-300 border border-blue-500/30'
+                            : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                        }`
+                      }
+                    >
+                      <span>{item.label}</span>
+                    </NavLink>
+                  ))}
+                </div>
+              )}
 
               <button
                 type="button"

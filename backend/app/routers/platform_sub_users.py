@@ -54,6 +54,7 @@ class PlatformSubUserCreateRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=80)
     email: str = Field(..., min_length=5, max_length=160)
     phone_number: str = Field(default="", max_length=40)
+    designation: str = Field(default="", max_length=120)
     password: str = Field(..., min_length=8, max_length=128)
     role_id: int | None = None
     grants: list[str] = Field(default_factory=list)
@@ -317,6 +318,13 @@ def delete_platform_role(
 
 @router.get("/sub-users")
 def list_platform_sub_users(db: Session = Depends(get_db)) -> dict[str, Any]:
+    from app.services.super_admin_users_service import (
+        has_super_admin_users_table,
+        list_super_admin_users,
+    )
+
+    if has_super_admin_users_table(db):
+        return {"sub_users": list_super_admin_users(db)}
     ensure_platform_permissions_seeded(db)
     rows = list(
         db.scalars(
@@ -345,6 +353,20 @@ def create_platform_sub_user(
     pw_err = validate_password_strength(payload.password)
     if pw_err:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=pw_err)
+
+    from app.services.super_admin_users_service import (
+        create_super_admin_admin_user,
+        has_super_admin_users_table,
+        resolve_super_admin_creator_id,
+    )
+
+    if has_super_admin_users_table(db):
+        created = create_super_admin_admin_user(
+            db,
+            payload=payload.model_dump(),
+            created_by_id=resolve_super_admin_creator_id(db, admin),
+        )
+        return {"sub_user": created}
 
     if payload.role_id is not None:
         role = db.get(PlatformRole, payload.role_id)
@@ -418,6 +440,18 @@ def update_platform_sub_user(
     admin: Any = Depends(require_super_admin_or_admin),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    from app.services.super_admin_users_service import (
+        has_super_admin_users_table,
+        update_super_admin_user,
+    )
+
+    if has_super_admin_users_table(db):
+        updated = update_super_admin_user(
+            db,
+            user_id=sub_user_id,
+            payload=payload.model_dump(exclude_unset=True),
+        )
+        return {"sub_user": updated}
     sub_user = db.scalar(
         select(PlatformSubUser)
         .options(
@@ -539,3 +573,26 @@ def list_platform_sub_user_audit_logs(db: Session = Depends(get_db)) -> dict[str
             for r in rows
         ]
     }
+
+
+@router.delete("/sub-users/{sub_user_id}")
+def delete_platform_sub_user(
+    sub_user_id: int,
+    admin: Any = Depends(require_super_admin_or_admin),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    from app.services.super_admin_users_service import (
+        delete_super_admin_user,
+        has_super_admin_users_table,
+    )
+
+    if has_super_admin_users_table(db):
+        delete_super_admin_user(db, user_id=sub_user_id)
+        return {"message": "System user deleted."}
+
+    row = db.get(PlatformSubUser, sub_user_id)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="System user not found.")
+    db.delete(row)
+    db.commit()
+    return {"message": "System user deleted."}

@@ -791,6 +791,22 @@ export const hotelOwnerApi = {
     return request(withOwnerProperty(`/hotel-admin/booking-engine/bookings?${params.toString()}`));
   },
 
+  async createLiveBooking(payload) {
+    const propertyId = getActiveOwnerPropertyId();
+    const body = {
+      ...payload,
+      ...(propertyId && !payload?.property_id ? { property_id: Number(propertyId) } : {}),
+    };
+    const res = await request('/bookings/live', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+    invalidateApiCache('/hotel-admin/bookings');
+    invalidateApiCache('/hotel-admin/rates');
+    invalidateApiCache('/rates');
+    return res;
+  },
+
   async getBookingEngineSettings() {
     return request(withOwnerProperty('/hotel-admin/booking-engine/settings'));
   },

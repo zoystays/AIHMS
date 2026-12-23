@@ -26,6 +26,7 @@ const UpdateRatesPage = lazy(() => import('./pages/UpdateRatesPage'));
 const UpdateRoomsPage = lazy(() => import('./pages/UpdateRoomsPage'));
 const BookingEngineCmsSectionPage = lazy(() => import('./pages/hotel/BookingEngineCmsSectionPage'));
 const HotelSectionPlaceholderPage = lazy(() => import('./pages/hotel/HotelSectionPlaceholderPage'));
+const MakeReservationPage = lazy(() => import('./pages/hotel/MakeReservationPage'));
 const HotelOtaPage = lazy(() => import('./pages/hotel/HotelOtaPage'));
 const HotelRoomsRatesPage = lazy(() => import('./pages/hotel/HotelRoomsRatesPage'));
 const BookingsPage = lazy(() => import('./pages/BookingsPage'));
@@ -183,6 +184,11 @@ export default function App() {
                 <Route path="manage-rates-inventory" element={<UpdateRoomsPage />} />
                 <Route path="guests" element={<HotelGuestsPage />} />
                 <Route path="reports" element={<HotelReportsPage />} />
+                <Route path="pms/make-reservation" element={<MakeReservationPage />} />
+                <Route path="pms/hold-booking" element={<HotelSectionPlaceholderPage title="Hold Booking" />} />
+                <Route path="pms/booking-report" element={<HotelSectionPlaceholderPage title="Booking Report" />} />
+                <Route path="pms/today-checkin" element={<HotelSectionPlaceholderPage title="Today Check-in (In-Out)" />} />
+                <Route path="pms/credit-report" element={<HotelSectionPlaceholderPage title="Credit Report" />} />
                 <Route path="reports/revenue" element={<HotelSectionPlaceholderPage title="Revenue Report" />} />
                 <Route path="reports/occupancy" element={<HotelSectionPlaceholderPage title="Occupancy Report" />} />
                 <Route path="reports/inventory-logs" element={<HotelSectionPlaceholderPage title="Inventory Logs" />} />
