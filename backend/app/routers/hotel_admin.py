@@ -1335,3 +1335,96 @@ def owner_delete_booking_engine_media(
         )
     delete_property_media_file(prop.id, filename)
     return {"message": "Media deleted."}
+
+
+# ── OTA Management (strict HOTEL_OWNER only) ────────────────────────────────
+
+@router.get("/ota/credentials")
+def get_ota_credentials_endpoint(
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+    db: Session = Depends(get_db),
+):
+    from app.services.ota_service import list_ota_credentials, require_strict_hotel_owner
+
+    user, prop = ctx
+    require_strict_hotel_owner(user)
+    return {"credentials": list_ota_credentials(db, prop=prop), "property_id": prop.id}
+
+
+@router.post("/ota/credentials", status_code=201)
+def create_ota_credential_endpoint(
+    payload: dict,
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+    db: Session = Depends(get_db),
+):
+    from app.services.ota_service import create_ota_credential, require_strict_hotel_owner
+
+    user, prop = ctx
+    require_strict_hotel_owner(user)
+    return create_ota_credential(db, prop=prop, payload=payload)
+
+
+@router.put("/ota/credentials/{credential_id}")
+def update_ota_credential_endpoint(
+    credential_id: int,
+    payload: dict,
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+    db: Session = Depends(get_db),
+):
+    from app.services.ota_service import require_strict_hotel_owner, update_ota_credential
+
+    user, prop = ctx
+    require_strict_hotel_owner(user)
+    return update_ota_credential(db, prop=prop, credential_id=credential_id, payload=payload)
+
+
+@router.get("/ota/room-mappings")
+def get_ota_room_mappings_endpoint(
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+    db: Session = Depends(get_db),
+):
+    from app.services.ota_service import get_ota_room_mappings, require_strict_hotel_owner
+
+    user, prop = ctx
+    require_strict_hotel_owner(user)
+    return get_ota_room_mappings(db, prop=prop)
+
+
+@router.put("/ota/room-mappings")
+def save_ota_room_mappings_endpoint(
+    payload: dict,
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+    db: Session = Depends(get_db),
+):
+    from app.services.ota_service import require_strict_hotel_owner, upsert_ota_room_mappings
+
+    user, prop = ctx
+    require_strict_hotel_owner(user)
+    items = payload.get("mappings") if isinstance(payload, dict) else []
+    return upsert_ota_room_mappings(db, prop=prop, items=items or [])
+
+
+@router.get("/ota/rate-plan-mappings")
+def get_ota_rate_plan_mappings_endpoint(
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+    db: Session = Depends(get_db),
+):
+    from app.services.ota_service import get_ota_rate_plan_mappings, require_strict_hotel_owner
+
+    user, prop = ctx
+    require_strict_hotel_owner(user)
+    return get_ota_rate_plan_mappings(db, prop=prop)
+
+
+@router.put("/ota/rate-plan-mappings")
+def save_ota_rate_plan_mappings_endpoint(
+    payload: dict,
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+    db: Session = Depends(get_db),
+):
+    from app.services.ota_service import require_strict_hotel_owner, upsert_ota_rate_plan_mappings
+
+    user, prop = ctx
+    require_strict_hotel_owner(user)
+    items = payload.get("mappings") if isinstance(payload, dict) else []
+    return upsert_ota_rate_plan_mappings(db, prop=prop, items=items or [])

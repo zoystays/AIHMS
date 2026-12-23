@@ -36,25 +36,25 @@ function formatDateCol(iso) {
   };
 }
 
-function getAvailabilityTone(available, sellableCapacity) {
+function getAvailabilityTone(available) {
   if (available <= 0) {
     return {
-      bg: 'bg-red-50 hover:bg-red-100 border-red-200',
-      text: 'text-red-700',
+      bg: 'bg-red-500 hover:bg-red-600 border-red-600',
+      text: 'text-white',
       label: 'Sold Out',
     };
   }
-  if (sellableCapacity > 0 && available >= sellableCapacity) {
+  if (available >= 1 && available <= 4) {
     return {
-      bg: 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200',
-      text: 'text-emerald-700',
-      label: 'Full',
+      bg: 'bg-yellow-400 hover:bg-yellow-500 border-yellow-500',
+      text: 'text-gray-900',
+      label: 'Low',
     };
   }
   return {
-    bg: 'bg-amber-50 hover:bg-amber-100 border-amber-200',
-    text: 'text-amber-700',
-    label: 'Partial',
+    bg: 'bg-emerald-500 hover:bg-emerald-600 border-emerald-600',
+    text: 'text-white',
+    label: 'Available',
   };
 }
 
@@ -141,8 +141,8 @@ export default function UpdateRoomsPage() {
         totalBlocked += blocked;
         totalAvailable += Math.max(0, avail);
       }
-      const sellable = Math.max(0, totalCapacity - totalBlocked);
-      const occupancyPct = sellable > 0 ? Math.round((totalBooked / sellable) * 100) : 0;
+      const occupancyPct =
+        totalCapacity > 0 ? Math.round(((totalBooked + totalBlocked) / totalCapacity) * 100) : 0;
       map[d] = { totalAvailable, occupancyPct };
     }
     return map;
@@ -371,8 +371,7 @@ export default function UpdateRoomsPage() {
                           const cellKey = `${rt.id}|${d}`;
                           const pending = pendingEdits[cellKey];
                           const displayAvail = pending ? Number(pending.value || 0) : origAvail;
-                          const sellable = Math.max(0, total - blocked);
-                          const tone = getAvailabilityTone(displayAvail, sellable);
+                          const tone = getAvailabilityTone(displayAvail);
                           const isEditing = activeCellKey === cellKey;
                           const maxAllowed = Math.max(0, total - booked);
                           return (

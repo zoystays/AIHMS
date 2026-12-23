@@ -53,6 +53,7 @@ class HotelSubUserCreateRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=80)
     email: str = Field(..., min_length=5, max_length=160)
     phone_number: str = Field(default="", max_length=40)
+    designation: str = Field(default="", max_length=120)
     password: str = Field(..., min_length=8, max_length=128)
     role_id: int
     grants: list[str] = Field(default_factory=list)
@@ -62,11 +63,53 @@ class HotelSubUserCreateRequest(BaseModel):
 class HotelSubUserUpdateRequest(BaseModel):
     full_name: str | None = Field(default=None, min_length=2, max_length=120)
     phone_number: str | None = Field(default=None, max_length=40)
+    designation: str | None = Field(default=None, max_length=120)
     role_id: int | None = None
     account_status: Literal["pending", "active", "inactive", "suspended"] | None = None
     password: str | None = Field(default=None, min_length=8, max_length=128)
     grants: list[str] | None = None
     revokes: list[str] | None = None
+
+
+def _get_staff_fernet():
+    import os
+    from pathlib import Path
+    from cryptography.fernet import Fernet
+    from dotenv import load_dotenv
+
+    raw_key = os.getenv("STAFF_ENCRYPTION_KEY", "").strip()
+    if not raw_key:
+        env_path = Path(__file__).resolve().parents[2] / ".env"
+        if env_path.is_file():
+            load_dotenv(env_path, override=False)
+            raw_key = os.getenv("STAFF_ENCRYPTION_KEY", "").strip()
+    if not raw_key:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="STAFF_ENCRYPTION_KEY is not configured.",
+        )
+    try:
+        return Fernet(raw_key.encode("utf-8"))
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="STAFF_ENCRYPTION_KEY is invalid.",
+        ) from exc
+
+
+def _encrypt_staff_password(plain: str) -> str:
+    return _get_staff_fernet().encrypt(plain.encode("utf-8")).decode("utf-8")
+
+
+def _decrypt_staff_password(enc: str | None) -> str | None:
+    if not enc:
+        return None
+    from cryptography.fernet import InvalidToken
+
+    try:
+        return _get_staff_fernet().decrypt(enc.encode("utf-8")).decode("utf-8")
+    except (InvalidToken, HTTPException):
+        return None
 
 
 def _serialize_role(role: HotelRole) -> dict[str, Any]:
@@ -108,6 +151,8 @@ def _serialize_staff(db: Session, u: HotelSubUser) -> dict[str, Any]:
         "username": u.username,
         "email": u.email,
         "phone_number": u.phone_number,
+        "designation": getattr(u, "designation", "") or "",
+        "display_password": _decrypt_staff_password(getattr(u, "password_encrypted", None)),
         "account_status": u.account_status,
         "role_id": u.role_id,
         "role_name": u.role.name if u.role else "",
@@ -414,7 +459,9 @@ def create_hotel_staff(
         username=username_clean,
         email=email_clean,
         phone_number=payload.phone_number.strip(),
+        designation=payload.designation.strip(),
         password_hash=hash_password(payload.password),
+        password_encrypted=_encrypt_staff_password(payload.password),
         account_status="pending",
     )
     db.add(sub_user)
@@ -475,6 +522,8 @@ def update_hotel_staff(
         sub_user.full_name = payload.full_name.strip()
     if payload.phone_number is not None:
         sub_user.phone_number = payload.phone_number.strip()
+    if payload.designation is not None:
+        sub_user.designation = payload.designation.strip()
     if payload.role_id is not None:
         role = db.scalar(
             select(HotelRole).where(HotelRole.id == payload.role_id, HotelRole.property_id == prop.id)
@@ -496,6 +545,7 @@ def update_hotel_staff(
         if pw_err:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=pw_err)
         sub_user.password_hash = hash_password(payload.password)
+        sub_user.password_encrypted = _encrypt_staff_password(payload.password)
         revoke_sessions = True
 
     if payload.grants is not None or payload.revokes is not None:

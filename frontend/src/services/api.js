@@ -885,6 +885,54 @@ export const hotelOwnerApi = {
     return res;
   },
 
+  async getOtaCredentials() {
+    return request(withOwnerProperty('/hotel-admin/ota/credentials'));
+  },
+
+  async createOtaCredential(payload) {
+    const res = await request(withOwnerProperty('/hotel-admin/ota/credentials'), {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    invalidateApiCache('/hotel-admin/ota/');
+    return res;
+  },
+
+  async updateOtaCredential(credentialId, payload) {
+    const res = await request(withOwnerProperty(`/hotel-admin/ota/credentials/${credentialId}`), {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    invalidateApiCache('/hotel-admin/ota/');
+    return res;
+  },
+
+  async getOtaRoomMappings() {
+    return request(withOwnerProperty('/hotel-admin/ota/room-mappings'));
+  },
+
+  async saveOtaRoomMappings(mappings) {
+    const res = await request(withOwnerProperty('/hotel-admin/ota/room-mappings'), {
+      method: 'PUT',
+      body: JSON.stringify({ mappings }),
+    });
+    invalidateApiCache('/hotel-admin/ota/');
+    return res;
+  },
+
+  async getOtaRatePlanMappings() {
+    return request(withOwnerProperty('/hotel-admin/ota/rate-plan-mappings'));
+  },
+
+  async saveOtaRatePlanMappings(mappings) {
+    const res = await request(withOwnerProperty('/hotel-admin/ota/rate-plan-mappings'), {
+      method: 'PUT',
+      body: JSON.stringify({ mappings }),
+    });
+    invalidateApiCache('/hotel-admin/ota/');
+    return res;
+  },
+
   async getStaffPermissions() {
     return request('/hotel-owner/permissions');
   },

@@ -119,6 +119,8 @@ export default function HotelLayout() {
       setOpenDropdown('myProperty');
     } else if (p.startsWith('/hotel/reports')) {
       setOpenDropdown('reports');
+    } else if (p.startsWith('/hotel/guests') || p.startsWith('/hotel/staff-management')) {
+      setOpenDropdown('userManagement');
     }
   }, [location.pathname]);
   const [ownedProperties, setOwnedProperties] = useState(() => user?.owned_properties || []);
@@ -264,10 +266,10 @@ export default function HotelLayout() {
   };
 
   const navClass = ({ isActive }) =>
-    `flex items-center gap-3 px-3 py-2.5 rounded-lg text-[13px] font-medium transition-colors ${
+    `flex items-center gap-3 px-3 py-2.5 text-[13px] font-medium transition-colors ${
       isActive
-        ? 'bg-[#0E63C6] text-white shadow-sm'
-        : 'text-slate-300 hover:text-white hover:bg-white/[0.06]'
+        ? 'rounded-none bg-[#0E63C6] text-white shadow-sm'
+        : 'rounded-lg text-slate-300 hover:text-white hover:bg-white/[0.06]'
     }`;
 
   return (
@@ -337,16 +339,6 @@ export default function HotelLayout() {
                 <CalendarCheck className="w-4 h-4 shrink-0" />
                 <span>Reservations</span>
               </NavLink>
-              <NavLink
-                to="/hotel/booking-engine"
-                onClick={closeSidebarOnMobile}
-                onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/booking-engine']?.()}
-                onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/booking-engine']?.()}
-                className={navClass}
-              >
-                <Globe className="w-4 h-4 shrink-0" />
-                <span>Booking Engine</span>
-              </NavLink>
 
               <div className="my-3 border-t border-white/10" role="separator" />
 
@@ -388,7 +380,7 @@ export default function HotelLayout() {
                     className={navClass}
                   >
                     <IndianRupee className="w-4 h-4 shrink-0" />
-                    <span>Updates Rates</span>
+                    <span>Update Rates</span>
                   </NavLink>
                   <NavLink
                     to="/hotel/ota"
@@ -403,83 +395,81 @@ export default function HotelLayout() {
 
               <button
                 type="button"
-                aria-expanded={openDropdown === 'myProperty'}
+                aria-expanded={openDropdown === 'pos'}
                 onClick={() =>
-                  setOpenDropdown((prev) => (prev === 'myProperty' ? null : 'myProperty'))
+                  setOpenDropdown((prev) => (prev === 'pos' ? null : 'pos'))
+                }
+                className="w-full flex items-center justify-between px-3 py-2 text-[12px] font-medium text-[#60A5FA] hover:text-blue-300 transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>Point of Sale</span>
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${
+                    openDropdown === 'pos' ? 'rotate-0' : '-rotate-90'
+                  }`}
+                />
+              </button>
+
+              <button
+                type="button"
+                aria-expanded={openDropdown === 'pms'}
+                onClick={() =>
+                  setOpenDropdown((prev) => (prev === 'pms' ? null : 'pms'))
                 }
                 className="w-full flex items-center justify-between px-3 py-2 text-[12px] font-medium text-[#60A5FA] hover:text-blue-300 transition-colors cursor-pointer"
               >
                 <span className="flex items-center gap-2">
                   <Building2 className="w-3.5 h-3.5" />
-                  <span>My Property</span>
+                  <span>PMS</span>
                 </span>
                 <ChevronDown
                   className={`w-3.5 h-3.5 transition-transform ${
-                    openDropdown === 'myProperty' ? 'rotate-0' : '-rotate-90'
+                    openDropdown === 'pms' ? 'rotate-0' : '-rotate-90'
                   }`}
                 />
               </button>
-              {openDropdown === 'myProperty' && (
-                <div className="space-y-1 pl-4">
-                  <button
-                    type="button"
-                    aria-expanded={openPropertyDetails}
-                    onClick={() => setOpenPropertyDetails((prev) => !prev)}
-                    className="w-full flex items-center justify-between px-3 py-2 text-[12px] font-medium text-slate-300 hover:text-white transition-colors cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2">
-                      <Building2 className="w-4 h-4 shrink-0" />
-                      <span>Property Details</span>
-                    </span>
-                    <ChevronDown
-                      className={`w-3.5 h-3.5 transition-transform ${
-                        openPropertyDetails ? 'rotate-0' : '-rotate-90'
-                      }`}
-                    />
-                  </button>
-                  {openPropertyDetails && (
-                    <div className="space-y-1 pl-3">
-                      {[
-                        { label: 'Hotel Profile & Branding', to: '/hotel/booking-engine/profile' },
-                        { label: 'Homepage Banner', to: '/hotel/booking-engine/banner' },
-                        { label: 'Photo Gallery', to: '/hotel/booking-engine/gallery' },
-                        { label: 'Rooms Content', to: '/hotel/booking-engine/rooms' },
-                        { label: 'Amenities', to: '/hotel/booking-engine/amenities' },
-                        { label: 'Policies', to: '/hotel/booking-engine/policies' },
-                        { label: 'Contact & Location', to: '/hotel/booking-engine/contact' },
-                        { label: 'Preview & Publish', to: '/hotel/booking-engine/preview' },
-                      ].map((item) => (
-                        <NavLink
-                          key={item.to}
-                          to={item.to}
-                          onClick={closeSidebarOnMobile}
-                          className={navClass}
-                        >
-                          <span className="text-xs">{item.label}</span>
-                        </NavLink>
-                      ))}
-                    </div>
-                  )}
-                  <NavLink
-                    to="/hotel/rooms"
-                    onClick={closeSidebarOnMobile}
-                    onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/rooms']?.()}
-                    onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/rooms']?.()}
-                    className={navClass}
-                  >
-                    <BedDouble className="w-4 h-4 shrink-0" />
-                    <span>Rooms</span>
-                  </NavLink>
-                  <NavLink
-                    to="/hotel/rates"
-                    onClick={closeSidebarOnMobile}
-                    onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/rates']?.()}
-                    onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/rates']?.()}
-                    className={navClass}
-                  >
-                    <IndianRupee className="w-4 h-4 shrink-0" />
-                    <span>Rates</span>
-                  </NavLink>
+
+              <button
+                type="button"
+                aria-expanded={openDropdown === 'propertyDetails'}
+                onClick={() =>
+                  setOpenDropdown((prev) => (prev === 'propertyDetails' ? null : 'propertyDetails'))
+                }
+                className="w-full flex items-center justify-between px-3 py-2 text-[12px] font-medium text-[#60A5FA] hover:text-blue-300 transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <Building2 className="w-3.5 h-3.5" />
+                  <span>Property Details</span>
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${
+                    openDropdown === 'propertyDetails' ? 'rotate-0' : '-rotate-90'
+                  }`}
+                />
+              </button>
+              {openDropdown === 'propertyDetails' && (
+                <div className="space-y-1 pt-0.5 pl-4">
+                  {[
+                    { label: 'Hotel Profile & Branding', to: '/hotel/booking-engine/profile' },
+                    { label: 'Homepage Banner', to: '/hotel/booking-engine/banner' },
+                    { label: 'Photo Gallery', to: '/hotel/booking-engine/gallery' },
+                    { label: 'Rooms Content', to: '/hotel/booking-engine/rooms' },
+                    { label: 'Amenities', to: '/hotel/booking-engine/amenities' },
+                    { label: 'Policies', to: '/hotel/booking-engine/policies' },
+                    { label: 'Contact & Location', to: '/hotel/booking-engine/contact' },
+                    { label: 'Preview & Publish', to: '/hotel/booking-engine/preview' },
+                  ].map((item) => (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      onClick={closeSidebarOnMobile}
+                      className={navClass}
+                    >
+                      <span className="text-xs">{item.label}</span>
+                    </NavLink>
+                  ))}
                 </div>
               )}
 
@@ -489,10 +479,10 @@ export default function HotelLayout() {
                 onClick={() =>
                   setOpenDropdown((prev) => (prev === 'reports' ? null : 'reports'))
                 }
-                className="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-[13px] font-medium text-slate-300 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+                className="w-full flex items-center justify-between px-3 py-2 text-[12px] font-medium text-[#60A5FA] hover:text-blue-300 transition-colors cursor-pointer"
               >
-                <span className="flex items-center gap-3">
-                  <BarChart3 className="w-4 h-4 shrink-0" />
+                <span className="flex items-center gap-2">
+                  <BarChart3 className="w-3.5 h-3.5" />
                   <span>Reports</span>
                 </span>
                 <ChevronDown
@@ -521,7 +511,7 @@ export default function HotelLayout() {
                       <span className="text-xs flex items-center gap-1.5">
                         <span>{item.label}</span>
                         {item.isNew && (
-                          <span className="px-1.5 py-0.2 text-[10px] font-semibold bg-red-500 text-white rounded">
+                          <span className="px-1.5 py-0.2 text-[10px] font-semibold bg-red-500 text-white">
                             New
                           </span>
                         )}
@@ -530,6 +520,57 @@ export default function HotelLayout() {
                   ))}
                 </div>
               )}
+
+              <button
+                type="button"
+                aria-expanded={openDropdown === 'userManagement'}
+                onClick={() =>
+                  setOpenDropdown((prev) => (prev === 'userManagement' ? null : 'userManagement'))
+                }
+                className="w-full flex items-center justify-between px-3 py-2 text-[12px] font-medium text-[#60A5FA] hover:text-blue-300 transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <Users className="w-3.5 h-3.5" />
+                  <span>User Management</span>
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${
+                    openDropdown === 'userManagement' ? 'rotate-0' : '-rotate-90'
+                  }`}
+                />
+              </button>
+              {openDropdown === 'userManagement' && (
+                <div className="space-y-1 pt-0.5 pl-4">
+                  <NavLink
+                    to="/hotel/guests"
+                    onClick={closeSidebarOnMobile}
+                    onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/guests']?.()}
+                    onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/guests']?.()}
+                    className={navClass}
+                  >
+                    <Users className="w-4 h-4 shrink-0" />
+                    <span>Guest Management</span>
+                  </NavLink>
+                  <NavLink
+                    to="/hotel/staff-management"
+                    onClick={closeSidebarOnMobile}
+                    className={navClass}
+                  >
+                    <UserCog className="w-4 h-4 shrink-0" />
+                    <span>In House Users</span>
+                  </NavLink>
+                </div>
+              )}
+
+              <NavLink
+                to="/hotel/rooms-rates"
+                onClick={closeSidebarOnMobile}
+                className={navClass}
+              >
+                <BedDouble className="w-4 h-4 shrink-0" />
+                <span>Rooms &amp; Rates</span>
+              </NavLink>
+
               <NavLink
                 to="/hotel/payment-request"
                 onClick={closeSidebarOnMobile}
@@ -537,42 +578,6 @@ export default function HotelLayout() {
               >
                 <IndianRupee className="w-4 h-4 shrink-0" />
                 <span>Payments Gateway</span>
-              </NavLink>
-              <NavLink
-                to="/hotel/hotels"
-                onClick={closeSidebarOnMobile}
-                className={navClass}
-              >
-                <Building2 className="w-4 h-4 shrink-0" />
-                <span>Hotels</span>
-              </NavLink>
-              <NavLink
-                to="/hotel/staff-management"
-                onClick={closeSidebarOnMobile}
-                className={navClass}
-              >
-                <Users className="w-4 h-4 shrink-0" />
-                <span>User Management</span>
-              </NavLink>
-              <NavLink
-                to="/hotel/guests"
-                onClick={closeSidebarOnMobile}
-                onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/guests']?.()}
-                onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/guests']?.()}
-                className={navClass}
-              >
-                <Users className="w-4 h-4 shrink-0" />
-                <span>Guests</span>
-              </NavLink>
-              <NavLink
-                to="/hotel/profile"
-                onClick={closeSidebarOnMobile}
-                onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/profile']?.()}
-                onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/profile']?.()}
-                className={navClass}
-              >
-                <UserCog className="w-4 h-4 shrink-0" />
-                <span>Profile / Settings</span>
               </NavLink>
             </>
           ) : (
@@ -841,11 +846,11 @@ export default function HotelLayout() {
                         type="button"
                         onClick={() => {
                           setSwitcherOpen(false);
-                          navigate('/hotel/hotels');
+                          navigate('/hotel/onboard');
                         }}
                         className="w-full text-center text-xs font-semibold text-[#0E63C6] hover:underline cursor-pointer"
                       >
-                        Manage All Hotels
+                        Add Hotel
                       </button>
                     </div>
                   </div>

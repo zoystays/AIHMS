@@ -662,6 +662,8 @@ class PlatformSubUser(Base):
     phone_number: Mapped[str] = mapped_column(String(40), nullable=False, default="")
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     account_status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending")
+    designation: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    password_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -798,6 +800,8 @@ class HotelSubUser(Base):
     phone_number: Mapped[str] = mapped_column(String(40), nullable=False, default="")
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     account_status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending")
+    designation: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    password_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -965,3 +969,96 @@ class BookingEngineSettings(Base):
     )
 
     property: Mapped["Property"] = relationship()
+
+
+class OtaCredential(Base):
+    """Property-scoped OTA portal credentials encrypted at rest."""
+
+    __tablename__ = "ota_credentials"
+
+    id: Mapped[int] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        primary_key=True,
+        autoincrement=True,
+    )
+    property_id: Mapped[int] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        ForeignKey("properties.property_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    channel_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    hotel_id_code: Mapped[str] = mapped_column(String(100), nullable=False)
+    username: Mapped[str] = mapped_column(String(160), nullable=False)
+    password_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    portal_url: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+
+class OtaRoomMapping(Base):
+    """Maps AIHMS room types to OTA room types per property and channel."""
+
+    __tablename__ = "ota_room_mappings"
+    __table_args__ = (
+        UniqueConstraint("property_id", "room_type_id", "channel_name", name="uq_ota_room_map"),
+    )
+
+    id: Mapped[int] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        primary_key=True,
+        autoincrement=True,
+    )
+    property_id: Mapped[int] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        ForeignKey("properties.property_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    room_type_id: Mapped[int] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        ForeignKey("room_types.room_type_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    channel_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    ota_room_id: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    ota_room_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+
+class OtaRatePlanMapping(Base):
+    """Maps AIHMS rate plans to OTA rate plans per property and channel."""
+
+    __tablename__ = "ota_rate_plan_mappings"
+    __table_args__ = (
+        UniqueConstraint("property_id", "rate_plan_id", "channel_name", name="uq_ota_rp_map"),
+    )
+
+    id: Mapped[int] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        primary_key=True,
+        autoincrement=True,
+    )
+    property_id: Mapped[int] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        ForeignKey("properties.property_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    rate_plan_id: Mapped[int] = mapped_column(
+        Integer().with_variant(BIGINT(unsigned=True), "mysql", "mariadb"),
+        ForeignKey("rate_plans.rate_plan_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    channel_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    ota_rate_plan_id: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    ota_rate_plan_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow
+    )

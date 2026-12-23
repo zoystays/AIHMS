@@ -22,3 +22,21 @@
 .sidebar-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.25);
 }
+
+html,
+body,
+#root {
+  font-family: 'Roboto', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+/* Global sharp 90-degree corners for rectangular/square UI elements (preserving circular avatars & Kanippu Thevai) */
+*:not(.rounded-full):not(.kanippu-thevai):not(.kanippu-thevai *) {
+  border-radius: 0 !important;
+}
