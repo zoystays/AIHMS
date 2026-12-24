@@ -33,6 +33,7 @@ const HotelRoomsRatesPage = lazy(() => import('./pages/hotel/HotelRoomsRatesPage
 const BookingsPage = lazy(() => import('./pages/BookingsPage'));
 const UsersPage = lazy(() => import('./pages/UsersPage'));
 const PlatformSubUsersPage = lazy(() => import('./pages/PlatformSubUsersPage'));
+const MasterRatePlansPage = lazy(() => import('./pages/MasterRatePlansPage'));
 const LogsPage = lazy(() => import('./pages/LogsPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 
@@ -130,6 +131,7 @@ export default function App() {
                 <Route path="bookings" element={<BookingsPage />} />
                 <Route path="users" element={<UsersPage />} />
                 <Route path="sub-users" element={<PlatformSubUsersPage />} />
+                <Route path="master/rate-plans" element={<MasterRatePlansPage />} />
                 <Route path="logs" element={<LogsPage />} />
                 <Route path="settings" element={<SettingsPage />} />
               </Route>

@@ -632,6 +632,32 @@ def owner_dashboard(
             "category": "Front Desk",
             "status": "pending",
         })
+    from urllib.parse import quote
+    for b in bookings:
+        b_state = str(getattr(b, "state", "") or "").strip().lower()
+        if b_state in {"cancelled", "expired", "checked_out", "checked-out", "no_show"}:
+            continue
+        if b_state == "tentative" and getattr(b, "hold_expires_at", None) and b.hold_expires_at <= datetime.utcnow():
+            continue
+        if getattr(b, "checkout_date", None) == today_local:
+            ref = (
+                getattr(b, "booking_reference", None)
+                or getattr(b, "reservation_id", None)
+                or f"BK-{b.id}"
+            )
+            guest = (getattr(b, "customer_name", None) or "Guest").strip()
+            todays_tasks.append({
+                "id": f"checkout-{b.id}",
+                "title": f"CREATE CHECKOUT FOR: {guest.upper()} (ID: {ref})",
+                "category": "Check-out",
+                "status": "pending",
+                "booking_id": b.id,
+                "booking_reference": ref,
+                "guest_name": guest,
+                "checkout_date": today_local.isoformat(),
+                "route": f"/hotel/reservations?search={quote(str(ref), safe='')}",
+            })
+
     if pending_be_reservations > 0:
         todays_tasks.append({
             "id": "pending-be",

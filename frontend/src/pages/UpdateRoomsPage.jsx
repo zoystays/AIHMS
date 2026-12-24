@@ -36,25 +36,34 @@ function formatDateCol(iso) {
   };
 }
 
-function getAvailabilityTone(available) {
-  if (available <= 0) {
+function getAvailabilityTone(available, total) {
+  const availNum = Number.isFinite(Number(available)) ? Number(available) : 0;
+  const totalNum = Number.isFinite(Number(total)) ? Number(total) : 0;
+  if (availNum <= 0) {
     return {
       bg: 'bg-red-500 hover:bg-red-600 border-red-600',
       text: 'text-white',
       label: 'Sold Out',
     };
   }
-  if (available >= 1 && available <= 4) {
+  if (totalNum > 0 && availNum < totalNum) {
     return {
       bg: 'bg-yellow-400 hover:bg-yellow-500 border-yellow-500',
       text: 'text-gray-900',
-      label: 'Low',
+      label: 'Medium',
+    };
+  }
+  if (totalNum > 0 && availNum >= totalNum) {
+    return {
+      bg: 'bg-emerald-500 hover:bg-emerald-600 border-emerald-600',
+      text: 'text-white',
+      label: 'Full',
     };
   }
   return {
-    bg: 'bg-emerald-500 hover:bg-emerald-600 border-emerald-600',
-    text: 'text-white',
-    label: 'Available',
+    bg: 'bg-yellow-400 hover:bg-yellow-500 border-yellow-500',
+    text: 'text-gray-900',
+    label: 'Medium',
   };
 }
 
@@ -142,7 +151,12 @@ export default function UpdateRoomsPage() {
         totalAvailable += Math.max(0, avail);
       }
       const occupancyPct =
-        totalCapacity > 0 ? Math.round(((totalBooked + totalBlocked) / totalCapacity) * 100) : 0;
+        totalCapacity > 0
+          ? Math.min(
+              100,
+              Math.max(0, Math.round(((totalBooked + totalBlocked) / totalCapacity) * 100))
+            )
+          : 0;
       map[d] = { totalAvailable, occupancyPct };
     }
     return map;
@@ -371,7 +385,7 @@ export default function UpdateRoomsPage() {
                           const cellKey = `${rt.id}|${d}`;
                           const pending = pendingEdits[cellKey];
                           const displayAvail = pending ? Number(pending.value || 0) : origAvail;
-                          const tone = getAvailabilityTone(displayAvail);
+                          const tone = getAvailabilityTone(displayAvail, total);
                           const isEditing = activeCellKey === cellKey;
                           const maxAllowed = Math.max(0, total - booked);
                           return (

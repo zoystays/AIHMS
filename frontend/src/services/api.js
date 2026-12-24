@@ -797,6 +797,10 @@ export const hotelOwnerApi = {
     return request(withOwnerProperty(`/hotel-admin/room-chart?${params.toString()}`));
   },
 
+  async getMasterRatePlans() {
+    return request('/super-admin/master/rate-plans');
+  },
+
   async createLiveBooking(payload) {
     const propertyId = getActiveOwnerPropertyId();
     const body = {

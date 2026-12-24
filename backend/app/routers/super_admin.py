@@ -1139,6 +1139,14 @@ def list_hotel_access_logs(
         except OSError:
             entries = []
 
+
+@router.get("/master/rate-plans")
+def get_master_rate_plans() -> dict[str, Any]:
+    """Fetch centralized master rate plans from the external GET API."""
+    from app.services.master_rate_plans_service import fetch_master_rate_plans
+
+    return fetch_master_rate_plans()
+
     total = len(entries)
     start = (page - 1) * page_size
     paged = entries[start : start + page_size]

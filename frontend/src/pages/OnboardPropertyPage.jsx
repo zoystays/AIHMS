@@ -33,15 +33,11 @@ function formatSlugFromName(name) {
     .slice(0, 48);
 }
 
-const RATE_TYPES = [
-  { code: 'EP'  },
-  { code: 'CP' },
-  { code: 'MAP' },
-  { code: 'AP' },
-  { code: 'AI' },
-  { code: 'UAI' },
-  { code: 'BBP'},
-  { code: 'DP' },
+const DEFAULT_MASTER_RATE_TYPES = [
+  { code: 'EP', name: 'Room Only', description: 'Room Only', rate_plan_id: '1' },
+  { code: 'CP', name: 'Room + Breakfast', description: 'Room + Breakfast', rate_plan_id: '2' },
+  { code: 'MAP', name: 'Rooms + Two Meals', description: 'Rooms + Two Meals', rate_plan_id: '3' },
+  { code: 'AP', name: 'Rooms + All Meals', description: 'Rooms + All Meals', rate_plan_id: '4' },
 ];
 
 const DEFAULT_TEMP_PASSWORD = 'Admin2123';
@@ -63,6 +59,31 @@ const createEmptyRoom = () => ({
 });
 
 export default function OnboardPropertyPage() {
+  const [rateTypeOptions, setRateTypeOptions] = useState(DEFAULT_MASTER_RATE_TYPES);
+
+  useEffect(() => {
+    let active = true;
+    hotelOwnerApi
+      .getMasterRatePlans()
+      .then((res) => {
+        if (!active) return;
+        const plans = Array.isArray(res?.rate_plans) ? res.rate_plans : [];
+        if (plans.length > 0) {
+          setRateTypeOptions(
+            plans.map((rp) => ({
+              code: rp.rate_plan_code,
+              name: rp.rate_plan_name || rp.rate_plan_code,
+              description: rp.rate_plan_name || '',
+              rate_plan_id: rp.rate_plan_id,
+            }))
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
   const navigate = useNavigate();
   const { isHotelOwner, authLoading, refreshOwnerProperties } = useAuth();
   const [isOwnerMode, setIsOwnerMode] = useState(false);
@@ -742,7 +763,7 @@ export default function OnboardPropertyPage() {
                     Meal Plans <span className="text-red-500">*</span>
                   </label>
                   <MealPlanMultiSelect
-                    options={RATE_TYPES}
+                    options={rateTypeOptions}
                     selectedPlans={row.rate_plans || []}
                     onToggle={(rt) => toggleRoomRateType(idx, rt)}
                     onRemove={(code) => removeRoomRateType(idx, code)}

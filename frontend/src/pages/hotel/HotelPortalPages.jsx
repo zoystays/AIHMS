@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, Save } from 'lucide-react';
 import { hotelOwnerApi } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
@@ -121,12 +121,22 @@ export function HotelDashboardOverview() {
             {todaysTasks.length === 0 ? (
               <p className="text-xs text-slate-500">No pending operational tasks for today.</p>
             ) : (
-              <div className="space-y-2">
+              <div className="max-h-60 overflow-y-auto pr-1 space-y-2">
                 {todaysTasks.map((t) => (
-                  <div
+                  <button
                     key={t.id}
-                    className={`px-3 py-2.5 rounded-lg border text-xs flex items-center justify-between gap-2 ${
-                      t.severity === 'warning'
+                    type="button"
+                    onClick={() => {
+                      if (t.route) {
+                        navigate(t.route);
+                      } else if (t.id === 'missing-ota-mapping') {
+                        navigate('/hotel/ota');
+                      } else {
+                        navigate('/hotel/reservations');
+                      }
+                    }}
+                    className={`w-full text-left px-3 py-2.5 rounded-lg border text-xs flex items-center justify-between gap-2 cursor-pointer hover:opacity-90 transition-opacity ${
+                      t.severity === 'warning' || t.status === 'attention'
                         ? 'bg-amber-50 border-amber-200 text-amber-900'
                         : 'bg-blue-50 border-blue-200 text-slate-800'
                     }`}
@@ -135,7 +145,7 @@ export function HotelDashboardOverview() {
                     <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-white/80 text-slate-600 shrink-0">
                       {t.category}
                     </span>
-                  </div>
+                  </button>
                 ))}
               </div>
             )}
@@ -532,6 +542,8 @@ export function HotelRatesPage() {
 }
 
 export function HotelReservationsPage() {
+  const [searchParams] = useSearchParams();
+  const [search, setSearch] = useState(() => searchParams.get('search') || '');
   const [bookings, setBookings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -544,9 +556,29 @@ export function HotelReservationsPage() {
       .finally(() => setLoading(false));
   }, []);
 
+  const filteredBookings = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return bookings;
+    return bookings.filter((b) => {
+      const ref = String(b.booking_reference || b.reservation_id || b.booking_id || b.id || '').toLowerCase();
+      const guest = String(b.customer_name || b.guest_name || '').toLowerCase();
+      const idStr = String(b.id || '').toLowerCase();
+      return ref.includes(q) || guest.includes(q) || idStr.includes(q);
+    });
+  }, [bookings, search]);
+
   return (
     <div className="space-y-5 max-w-[1440px] mx-auto">
-      <h1 className="text-[22px] font-bold text-slate-900">Reservations</h1>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <h1 className="text-[22px] font-bold text-slate-900">Reservations</h1>
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search by booking ID, reference, or guest..."
+          className="w-full sm:w-72 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-800 focus:border-blue-500 focus:outline-none"
+        />
+      </div>
       <PageState loading={loading} error={error}>
         <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
           <div className="overflow-x-auto">
@@ -569,7 +601,7 @@ export function HotelReservationsPage() {
                     </td>
                   </tr>
                 ) : (
-                  bookings.map((b) => (
+                  filteredBookings.map((b) => (
                     <tr key={b.id}>
                       <td className="py-3 px-4 font-semibold text-[#1D63C6]">#{b.booking_id}</td>
                       <td className="py-3 px-4">{b.channel}</td>

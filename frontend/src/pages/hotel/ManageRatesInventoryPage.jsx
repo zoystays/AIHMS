@@ -547,10 +547,12 @@ export default function ManageRatesInventoryPage() {
                         (sum, rt) => sum + Number(rt.availByDate[d]?.blocked_rooms ?? 0),
                         0
                       );
-                      const sellableRooms = Math.max(0, totalRooms - blockedRooms);
                       const occPct =
-                        sellableRooms > 0
-                          ? Math.min(100, Math.max(0, Math.round((soldRooms / sellableRooms) * 100)))
+                        totalRooms > 0
+                          ? Math.min(
+                              100,
+                              Math.max(0, Math.round(((soldRooms + blockedRooms) / totalRooms) * 100))
+                            )
                           : 0;
                       return (
                         <td
@@ -896,8 +898,21 @@ function FragmentRoomGroup({
           const cellKey = `inv|${editKey}`;
           const isEditing = editingCell === cellKey;
           const currentVal = isDirty ? invEdits[editKey] : origAvail;
-          const numericAvail = currentVal === '' ? 0 : Number(currentVal);
+          const numericAvail = Number.isFinite(Number(currentVal)) && currentVal !== '' ? Number(currentVal) : 0;
           const isLocked = numericAvail <= 0 && total > 0;
+
+          let availCellCls = '';
+          let availStatus = 'Sold Out';
+          if (numericAvail <= 0) {
+            availCellCls = 'bg-red-50/80 text-red-700 font-semibold';
+            availStatus = 'Sold Out';
+          } else if (total > 0 && numericAvail < total) {
+            availCellCls = 'bg-amber-50/80 text-amber-800 font-semibold';
+            availStatus = 'Medium';
+          } else if (total > 0 && numericAvail >= total) {
+            availCellCls = 'bg-emerald-50/80 text-emerald-700 font-semibold';
+            availStatus = 'Full';
+          }
 
           let soldColorCls = 'text-slate-400';
           if (isLocked) {
@@ -910,8 +925,9 @@ function FragmentRoomGroup({
             <td
               key={`${rt.id}-inv-${d}`}
               onClick={() => setEditingCell(cellKey)}
+              title={`Available: ${numericAvail} / ${total} (${availStatus})`}
               className={`py-2 px-2 text-center border-r border-slate-200 last:border-r-0 cursor-pointer ${
-                isDirty ? 'bg-blue-50/70' : isLocked ? 'bg-red-50/70' : ''
+                isDirty ? 'bg-blue-50/70' : availCellCls
               } ${topBorderCls}`}
             >
               {isEditing || isDirty ? (

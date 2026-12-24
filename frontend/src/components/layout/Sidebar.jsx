@@ -63,6 +63,7 @@ function prefetchAdminRoute(path) {
 
 const Sidebar = memo(function Sidebar({ isOpen, onClose, onPayNowClick }) {
   const [channelOpen, setChannelOpen] = useState(true);
+  const [masterOpen, setMasterOpen] = useState(false);
 
   const handleNavClick = () => {
     if (typeof window !== 'undefined' && window.innerWidth < 1024) {
@@ -200,6 +201,32 @@ const Sidebar = memo(function Sidebar({ isOpen, onClose, onPayNowClick }) {
               <Settings className="w-4 h-4 shrink-0" />
               <span>Settings</span>
             </NavLink>
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => setMasterOpen((prev) => !prev)}
+                className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-[13px] font-medium text-slate-300 hover:bg-white/5 hover:text-white transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Layers className="w-4 h-4 shrink-0" />
+                  <span>Master</span>
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${masterOpen ? 'rotate-0' : '-rotate-90'}`}
+                />
+              </button>
+              {masterOpen && (
+                <div className="mt-1 ml-3 pl-3 border-l border-white/10 space-y-1">
+                  <NavLink
+                    to="/admin/master/rate-plans"
+                    onClick={handleNavClick}
+                    className={navLinkClass}
+                  >
+                    <span>Rate Plan Updates</span>
+                  </NavLink>
+                </div>
+              )}
+            </div>
           </div>
         </nav>
 
