@@ -791,6 +791,12 @@ export const hotelOwnerApi = {
     return request(withOwnerProperty(`/hotel-admin/booking-engine/bookings?${params.toString()}`));
   },
 
+  async getRoomChart({ startDate, days = 15 } = {}) {
+    const params = new URLSearchParams({ days: String(days) });
+    if (startDate) params.set('start_date', startDate);
+    return request(withOwnerProperty(`/hotel-admin/room-chart?${params.toString()}`));
+  },
+
   async createLiveBooking(payload) {
     const propertyId = getActiveOwnerPropertyId();
     const body = {

@@ -1428,3 +1428,177 @@ def save_ota_rate_plan_mappings_endpoint(
     require_strict_hotel_owner(user)
     items = payload.get("mappings") if isinstance(payload, dict) else []
     return upsert_ota_rate_plan_mappings(db, prop=prop, items=items or [])
+
+
+def _map_room_chart_status(booking: Booking, today: date) -> str:
+    raw = str(getattr(booking, "state", "") or "").strip().lower()
+    if raw in {"checked_out", "checked-out"}:
+        return "checked_out"
+    if raw in {"checked_in", "checked-in", "in_house", "in-house"}:
+        return "in_house"
+    if raw in {"tentative", "hold", "on_hold"}:
+        return "hold_booking"
+    if getattr(booking, "checkin_date", None) == today:
+        return "check_in"
+    if getattr(booking, "checkout_date", None) == today:
+        return "check_out"
+    return "booking"
+
+
+@router.get("/room-chart")
+def get_hotel_room_chart(
+    start_date: date | None = Query(default=None),
+    days: int = Query(default=15, ge=7, le=31),
+    ctx: tuple[User, Property] = Depends(_resolve_owner_property),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return room types, physical rooms, daily availability, bookings, and blocks for Room Chart."""
+    from app.models import Booking, DailyInventory, PhysicalRoom, RoomBlock
+    from app.services.inventory_service import (
+        compute_room_inventory_metrics,
+        has_room_blocks_table,
+        room_total_count,
+    )
+
+    _user, prop = ctx
+
+    today = date.today()
+    chart_start = start_date or today
+    dates = [chart_start + timedelta(days=offset) for offset in range(days)]
+    chart_end = dates[-1]
+
+    room_types = db.scalars(
+        select(RoomType).where(RoomType.property_id == prop.id).order_by(RoomType.id.asc())
+    ).all()
+    room_ids = [rt.id for rt in room_types]
+
+    physical_rooms = (
+        db.scalars(
+            select(PhysicalRoom)
+            .where(PhysicalRoom.property_id == prop.id)
+            .order_by(PhysicalRoom.room_type_id.asc(), PhysicalRoom.room_number.asc())
+        ).all()
+        if room_ids
+        else []
+    )
+    rooms_by_type: dict[int, list[dict[str, Any]]] = {}
+    for pr in physical_rooms:
+        rooms_by_type.setdefault(pr.room_type_id, []).append(
+            {
+                "id": pr.id,
+                "room_number": pr.room_number,
+                "floor_label": pr.floor_label,
+                "housekeeping_status": pr.housekeeping_status,
+            }
+        )
+
+    inv_map: dict[tuple[int, date], int] = {}
+    if room_ids:
+        inv_rows = db.scalars(
+            select(DailyInventory).where(
+                DailyInventory.room_type_id.in_(room_ids),
+                DailyInventory.stay_date >= chart_start,
+                DailyInventory.stay_date <= chart_end,
+            )
+        ).all()
+        for row in inv_rows:
+            inv_map[(row.room_type_id, row.stay_date)] = int(row.available_rooms or 0)
+
+    metrics = compute_room_inventory_metrics(db, prop.id, room_types, dates, inv_map)
+
+    rt_payload = []
+    for rt in room_types:
+        total_rooms = room_total_count(rt)
+        daily_summary = {}
+        for d in dates:
+            key = (rt.id, d)
+            d_iso = d.isoformat()
+            daily_summary[d_iso] = {
+                "total": total_rooms,
+                "sold": int(metrics["sold"].get(key, 0)),
+                "blocked": int(metrics["blocked"].get(key, 0)),
+                "available": int(metrics["available"].get(key, total_rooms)),
+            }
+        rt_payload.append(
+            {
+                "id": rt.id,
+                "code": rt.code,
+                "name": rt.name,
+                "total_rooms": total_rooms,
+                "physical_rooms": rooms_by_type.get(rt.id, []),
+                "daily_summary": daily_summary,
+            }
+        )
+
+    bookings = db.scalars(
+        select(Booking)
+        .where(
+            Booking.property_id == prop.id,
+            Booking.checkin_date <= chart_end,
+            Booking.checkout_date > chart_start,
+        )
+        .order_by(Booking.checkin_date.asc(), Booking.id.asc())
+    ).all()
+
+    from datetime import datetime
+    now_dt = datetime.utcnow()
+    booking_payload = []
+    for b in bookings:
+        raw_status = str(b.state or "").strip().lower()
+        if raw_status in {"cancelled", "expired"}:
+            continue
+        if raw_status == "tentative" and b.hold_expires_at and b.hold_expires_at <= now_dt:
+            continue
+        booking_payload.append(
+            {
+                "id": b.id,
+                "booking_reference": getattr(b, "booking_reference", None) or getattr(b, "reservation_id", None) or f"BK-{b.id}",
+                "room_type_id": b.room_type_id,
+                "room_type_code": getattr(b, "room_type_code", None),
+                "room_number": getattr(b, "room_number", None),
+                "guest_name": b.customer_name,
+                "guest_phone": b.customer_phone,
+                "checkin_date": b.checkin_date.isoformat(),
+                "checkout_date": b.checkout_date.isoformat(),
+                "num_rooms": int(b.num_rooms or 1),
+                "status": raw_status,
+                "chart_status": _map_room_chart_status(b, today),
+                "source": b.channel or "Direct",
+                "total_amount": float(b.total_amount) if getattr(b, "total_amount", None) is not None else None,
+            }
+        )
+
+    block_payload = []
+    if has_room_blocks_table(db):
+        blocks = db.scalars(
+            select(RoomBlock)
+            .where(
+                RoomBlock.property_id == prop.id,
+                RoomBlock.status == "active",
+                RoomBlock.start_date <= chart_end,
+                RoomBlock.end_date > chart_start,
+            )
+            .order_by(RoomBlock.start_date.asc(), RoomBlock.id.asc())
+        ).all()
+        for blk in blocks:
+            block_payload.append(
+                {
+                    "id": blk.id,
+                    "room_type_id": blk.room_type_id,
+                    "start_date": blk.start_date.isoformat(),
+                    "end_date": blk.end_date.isoformat(),
+                    "blocked_rooms": int(blk.blocked_rooms or 1),
+                    "reason": blk.reason or "Blocked",
+                }
+            )
+
+    return {
+        "property_id": prop.id,
+        "property_name": prop.name,
+        "start_date": chart_start.isoformat(),
+        "days": days,
+        "dates": [d.isoformat() for d in dates],
+        "room_types": rt_payload,
+        "bookings": booking_payload,
+        "blocks": block_payload,
+    }

@@ -653,6 +653,19 @@ export default function HotelLayout() {
             >
               <Menu className="w-4 h-4" />
             </button>
+            <button
+              type="button"
+              onClick={() => navigate('/hotel/room-chart')}
+              title="Room Chart"
+              aria-label="Room Chart"
+              className={`w-9 h-9 rounded-lg border flex items-center justify-center cursor-pointer shrink-0 transition-colors ${
+                location.pathname === '/hotel/room-chart'
+                  ? 'border-blue-500 bg-blue-50 text-blue-600'
+                  : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-600'
+              }`}
+            >
+              <LayoutGrid className="w-4 h-4" />
+            </button>
             <div ref={searchRef} className="relative flex-1 min-w-0 max-w-xs hidden sm:block">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
