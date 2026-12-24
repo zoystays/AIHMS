@@ -29,18 +29,33 @@ def build_database_url() -> URL:
 
 # CA_CERT_PATH = Path(__file__).resolve().parent.parent / "isrgrootx1.pem"
 
+# engine = create_engine(
+#     build_database_url(),
+#     pool_size=int(os.getenv("DB_POOL_SIZE", "10")),
+#     max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "10")),
+#     pool_pre_ping=True,
+#     pool_recycle=int(os.getenv("DB_POOL_RECYCLE", "280")),
+#     future=True,
+#     # connect_args={
+#     #     "ssl": {
+#     #         "ca": str(CA_CERT_PATH)
+#     #     }
+#     # },
+# )
+
+
 engine = create_engine(
     build_database_url(),
-    pool_size=int(os.getenv("DB_POOL_SIZE", "10")),
-    max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "10")),
+    pool_size=3,
+    max_overflow=2,
+    pool_timeout=3,
+    pool_recycle=1800,
     pool_pre_ping=True,
-    pool_recycle=int(os.getenv("DB_POOL_RECYCLE", "280")),
-    future=True,
-    # connect_args={
-    #     "ssl": {
-    #         "ca": str(CA_CERT_PATH)
-    #     }
-    # },
+    connect_args={
+        "connect_timeout": 3,
+        "read_timeout": 3,
+        "write_timeout": 3
+    }
 )
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
