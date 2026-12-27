@@ -116,7 +116,9 @@ export default function HotelStaffManagementPage() {
     setError('');
     try {
       const [permRes, roleRes, staffRes] = await Promise.all([
-        hotelOwnerApi.getStaffPermissions(),
+        isSuperAdminHotelMode
+          ? Promise.resolve({ permissions: [] })
+          : hotelOwnerApi.getStaffPermissions(),
         hotelOwnerApi.getStaffRoles(),
         hotelOwnerApi.getStaffMembers(),
       ]);
