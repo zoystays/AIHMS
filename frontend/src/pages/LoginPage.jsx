@@ -15,11 +15,13 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  if (!authLoading && isAuthenticated) {
-    return <Navigate to="/admin/dashboard" replace />;
-  }
+  const from =
+    (location.state?.from?.pathname || '/admin/dashboard') +
+    (location.state?.from?.search || '');
 
-  const from = location.state?.from?.pathname || '/admin/dashboard';
+  if (!authLoading && isAuthenticated) {
+    return <Navigate to={from} replace />;
+  }
 
   const handleSubmit = async (e) => {
     e.preventDefault();

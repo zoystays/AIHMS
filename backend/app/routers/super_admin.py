@@ -15,6 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
 from app.database import get_db, get_schema_capabilities
+from app.security import require_super_admin_permission
 from app.models import (
     AuthSession,
     Booking,
@@ -211,7 +212,7 @@ def _collect_all_bookings(db: Session) -> list[dict[str, Any]]:
     return items
 
 
-@router.get("/dashboard")
+@router.get("/dashboard", dependencies=[Depends(require_super_admin_permission("dashboard.view"))])
 def get_dashboard(
     property_id: int | None = Query(default=None),
     db: Session = Depends(get_db),
@@ -557,7 +558,7 @@ def get_dashboard(
     }
 
 
-@router.get("/hotels")
+@router.get("/hotels", dependencies=[Depends(require_super_admin_permission("hotels.view"))])
 def list_hotels(
     search: str = Query(default=""),
     status_filter: Literal["all", "active", "inactive"] = Query(default="all"),
@@ -633,7 +634,7 @@ def list_hotels(
     return {"total": total, "page": page, "page_size": page_size, "hotels": hotels}
 
 
-@router.get("/hotels/{property_id}")
+@router.get("/hotels/{property_id}", dependencies=[Depends(require_super_admin_permission("hotels.view"))])
 def get_hotel_details(
     property_id: int,
     db: Session = Depends(get_db),
@@ -713,7 +714,7 @@ def get_hotel_details(
     }
 
 
-@router.patch("/hotels/{property_id}/status")
+@router.patch("/hotels/{property_id}/status", dependencies=[Depends(require_super_admin_permission("hotels.status"))])
 def update_hotel_status(
     property_id: int,
     payload: HotelStatusUpdateRequest,
@@ -728,7 +729,7 @@ def update_hotel_status(
     return {"hotel_id": prop.id, "is_active": bool(prop.is_active)}
 
 
-@router.patch("/hotels/{property_id}/approval")
+@router.patch("/hotels/{property_id}/approval", dependencies=[Depends(require_super_admin_permission("hotels.approve"))])
 def update_hotel_approval(
     property_id: int,
     payload: HotelApprovalUpdateRequest,
@@ -753,7 +754,7 @@ def update_hotel_approval(
     }
 
 
-@router.get("/rooms")
+@router.get("/rooms", dependencies=[Depends(require_super_admin_permission("rooms.view"))])
 def list_rooms_and_rate_plans(
     search: str = Query(default=""),
     property_id: int | None = Query(default=None),
@@ -827,7 +828,7 @@ def list_rooms_and_rate_plans(
     return {"total": total, "page": page, "page_size": page_size, "room_types": items}
 
 
-@router.get("/bookings")
+@router.get("/bookings", dependencies=[Depends(require_super_admin_permission("bookings.view"))])
 def list_all_bookings(
     search: str = Query(default=""),
     property_id: int | None = Query(default=None),
@@ -862,7 +863,7 @@ def list_all_bookings(
     return {"total": total, "page": page, "page_size": page_size, "bookings": paged}
 
 
-@router.get("/booking-engine/bookings")
+@router.get("/booking-engine/bookings", dependencies=[Depends(require_super_admin_permission("booking_engine.view"))])
 def list_booking_engine_bookings_readonly(
     search: str = Query(default=""),
     property_id: int | None = Query(default=None),
@@ -945,7 +946,7 @@ def list_booking_engine_bookings_readonly(
     }
 
 
-@router.patch("/bookings/{booking_id}/status")
+@router.patch("/bookings/{booking_id}/status", dependencies=[Depends(require_super_admin_permission("reservations.edit"))])
 def update_booking_status(
     booking_id: str,
     payload: SuperAdminBookingStatusRequest,
@@ -978,7 +979,7 @@ def update_booking_status(
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found.")
 
 
-@router.get("/logs")
+@router.get("/logs", dependencies=[Depends(require_super_admin_permission("logs.view"))])
 def list_audit_logs(
     search: str = Query(default=""),
     property_id: int | None = Query(default=None),
@@ -1022,7 +1023,7 @@ def list_audit_logs(
     return {"total": total, "page": page, "page_size": page_size, "logs": paged}
 
 
-@router.post("/hotels/{property_id}/access")
+@router.post("/hotels/{property_id}/access", dependencies=[Depends(require_super_admin_permission("hotels.access"))])
 def enter_hotel_access_mode(
     property_id: int,
     request: Request,
@@ -1032,10 +1033,10 @@ def enter_hotel_access_mode(
 ) -> dict[str, Any]:
     """Activate backend-validated Super Admin Hotel Access Mode via signed HttpOnly cookie."""
     user, session_row = session_ctx
-    if normalize_role(user.role) != "SUPER_ADMIN":
+    if normalize_role(user.role) not in ("SUPER_ADMIN", "ADMIN"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only Super Admin can enter Hotel Access Mode.",
+            detail="Only Super Admin or authorized Admin can enter Hotel Access Mode.",
         )
 
     prop = db.scalar(select(Property).where(Property.id == property_id))
@@ -1115,7 +1116,7 @@ def exit_hotel_access_mode(
     return {"message": "Returned to Super Admin mode.", "hotel_access": None}
 
 
-@router.get("/hotel-access-logs")
+@router.get("/hotel-access-logs", dependencies=[Depends(require_super_admin_permission("logs.view"))])
 def list_hotel_access_logs(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
@@ -1140,7 +1141,7 @@ def list_hotel_access_logs(
             entries = []
 
 
-@router.get("/master/rate-plans")
+@router.get("/master/rate-plans", dependencies=[Depends(require_super_admin_permission("master.rate_plans.view"))])
 def get_master_rate_plans() -> dict[str, Any]:
     """Fetch centralized master rate plans from the external GET API."""
     from app.services.master_rate_plans_service import fetch_master_rate_plans

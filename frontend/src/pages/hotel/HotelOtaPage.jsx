@@ -31,7 +31,7 @@ export default function HotelOtaPage() {
   const [ratePlans, setRatePlans] = useState([]);
   const [ratePlanMappings, setRatePlanMappings] = useState([]);
 
-  const isStrictOwner = (user?.role || '').toUpperCase() === 'HOTEL_OWNER';
+  const isStrictOwner = ['HOTEL_OWNER', 'SUPER_ADMIN'].includes((user?.role || '').toUpperCase());
 
   const loadData = useCallback(async () => {
     if (!isStrictOwner) {

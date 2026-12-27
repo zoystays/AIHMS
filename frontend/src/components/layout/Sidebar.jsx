@@ -1,6 +1,7 @@
 import { memo, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import { prefetchGet } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 import {
   LayoutGrid,
   Building2,
@@ -16,14 +17,14 @@ import {
 } from 'lucide-react';
 
 const PRIMARY_NAV = [
-  { label: 'Dashboard', to: '/admin/dashboard', icon: LayoutGrid },
-  { label: 'Hotels', to: '/admin/hotels', icon: Building2 },
-  { label: 'Rooms', to: '/admin/rooms', icon: BedDouble },
+  { label: 'Dashboard', to: '/admin/dashboard', icon: LayoutGrid, perm: 'dashboard.view' },
+  { label: 'Hotels', to: '/admin/hotels', icon: Building2, perm: 'hotels.view' },
+  { label: 'Rooms', to: '/admin/rooms', icon: BedDouble, perm: 'rooms.view' },
 ];
 
 const CHANNEL_MANAGER_NAV = [
-  { label: 'Live Bookings', to: '/admin/bookings', icon: Layers },
-  { label: 'Logs', to: '/admin/logs', icon: History },
+  { label: 'Live Bookings', to: '/admin/bookings', icon: Layers, perm: 'bookings.view' },
+  { label: 'Logs', to: '/admin/logs', icon: History, perm: 'logs.view' },
 ];
 
 const ADMIN_PREFETCH_ROUTES = {
@@ -62,8 +63,15 @@ function prefetchAdminRoute(path) {
 }
 
 const Sidebar = memo(function Sidebar({ isOpen, onClose, onPayNowClick }) {
+  const { user } = useAuth();
   const [channelOpen, setChannelOpen] = useState(true);
   const [masterOpen, setMasterOpen] = useState(false);
+
+  const isRestrictedAdmin = user?.role === 'ADMIN';
+  const grantedPerms = Array.isArray(user?.permissions) ? user.permissions : [];
+  const hasPerm = (code) => !isRestrictedAdmin || grantedPerms.includes(code);
+  const visiblePrimaryNav = PRIMARY_NAV.filter((item) => hasPerm(item.perm));
+  const visibleChannelNav = CHANNEL_MANAGER_NAV.filter((item) => hasPerm(item.perm));
 
   const handleNavClick = () => {
     if (typeof window !== 'undefined' && window.innerWidth < 1024) {

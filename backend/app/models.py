@@ -1110,6 +1110,7 @@ class SuperAdminUser(Base):
     designation: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     password_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    permissions_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     role: Mapped[str] = mapped_column(String(30), nullable=False, default="ADMIN")
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="active")
     created_by: Mapped[int | None] = mapped_column(

@@ -43,12 +43,12 @@ def decrypt_ota_password(encrypted_password: str) -> str:
 
 
 def require_strict_hotel_owner(user: User) -> None:
-    """Only authenticated HOTEL_OWNER users may access OTA credentials and mappings."""
+    """Only authenticated HOTEL_OWNER or SUPER_ADMIN users may access OTA credentials and mappings."""
     role = (getattr(user, "role", None) or "").strip().upper()
-    if role != "HOTEL_OWNER":
+    if role not in ("HOTEL_OWNER", "SUPER_ADMIN"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only authenticated Hotel Owners can access OTA Management.",
+            detail="Only authenticated Hotel Owners or Super Admins can access OTA Management.",
         )
 
 

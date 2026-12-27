@@ -72,7 +72,7 @@ const PERMISSION_MODULES = [
 
 export default function HotelStaffManagementPage() {
   const { isHotelOwner, isSuperAdminHotelMode } = useAuth();
-  const canManage = isHotelOwner && !isSuperAdminHotelMode;
+  const canManage = isHotelOwner || isSuperAdminHotelMode;
 
   const [permissions, setPermissions] = useState([]);
   const [roles, setRoles] = useState([]);

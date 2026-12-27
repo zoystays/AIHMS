@@ -46,28 +46,55 @@ def authenticate_super_admin_user(
     return None
 
 
+def _parse_permissions_json(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    try:
+        import json
+        parsed = json.loads(raw)
+        if isinstance(parsed, list):
+            return [str(c).strip() for c in parsed if str(c).strip()]
+    except (ValueError, TypeError):
+        pass
+    return []
+
+
+def _normalize_valid_permissions(db: Session, codes: Any) -> list[str]:
+    if not isinstance(codes, list):
+        return []
+    from app.services.sub_users import ensure_platform_permissions_seeded
+    catalog = ensure_platform_permissions_seeded(db)
+    valid_codes = set(catalog.keys())
+    return sorted({str(c).strip() for c in codes if str(c).strip() in valid_codes})
+
+
 def list_super_admin_users(db: Session) -> list[dict[str, Any]]:
     if not has_super_admin_users_table(db):
         return []
     rows = list(db.scalars(select(SuperAdminUser).order_by(SuperAdminUser.id.asc())))
-    return [
-        {
-            "id": r.id,
-            "legacy_user_id": r.legacy_user_id,
-            "legacy_platform_sub_user_id": r.legacy_platform_sub_user_id,
-            "full_name": r.name,
-            "name": r.name,
-            "email": r.email,
-            "username": r.username,
-            "phone_number": r.phone_number,
-            "designation": r.designation,
-            "role": r.role,
-            "account_status": r.status,
-            "status": r.status,
-            "created_at": r.created_at.isoformat() if r.created_at else None,
-        }
-        for r in rows
-    ]
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        perms = _parse_permissions_json(getattr(r, "permissions_json", None))
+        out.append(
+            {
+                "id": r.id,
+                "legacy_user_id": r.legacy_user_id,
+                "legacy_platform_sub_user_id": r.legacy_platform_sub_user_id,
+                "full_name": r.name,
+                "name": r.name,
+                "email": r.email,
+                "username": r.username,
+                "phone_number": r.phone_number,
+                "designation": r.designation,
+                "role": r.role,
+                "account_status": r.status,
+                "status": r.status,
+                "grants": perms,
+                "effective_permissions": perms,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+        )
+    return out
 
 
 def resolve_super_admin_creator_id(db: Session, admin: Any) -> int | None:
@@ -108,6 +135,8 @@ def create_super_admin_admin_user(
             status_code=status.HTTP_409_CONFLICT,
             detail="A user with that username already exists.",
         )
+    import json
+    perms = _normalize_valid_permissions(db, payload.get("grants", []))
     row = SuperAdminUser(
         name=name,
         email=email,
@@ -115,6 +144,7 @@ def create_super_admin_admin_user(
         phone_number=phone_number,
         designation=designation,
         password_hash=hash_password(password),
+        permissions_json=json.dumps(perms) if perms else None,
         role="ADMIN",
         status="active",
         created_by=created_by_id,
@@ -131,6 +161,8 @@ def create_super_admin_admin_user(
         "designation": row.designation,
         "role": row.role,
         "account_status": row.status,
+        "grants": perms,
+        "effective_permissions": perms,
     }
 
 
@@ -155,8 +187,13 @@ def update_super_admin_user(
         row.status = str(payload["account_status"]).strip()[:30]
     if "password" in payload and payload["password"]:
         row.password_hash = hash_password(str(payload["password"]))
+    if "grants" in payload and payload["grants"] is not None:
+        import json
+        perms = _normalize_valid_permissions(db, payload["grants"])
+        row.permissions_json = json.dumps(perms)
     db.commit()
     db.refresh(row)
+    perms_out = _parse_permissions_json(getattr(row, "permissions_json", None))
     return {
         "id": row.id,
         "full_name": row.name,
@@ -166,6 +203,8 @@ def update_super_admin_user(
         "designation": row.designation,
         "role": row.role,
         "account_status": row.status,
+        "grants": perms_out,
+        "effective_permissions": perms_out,
     }
 
 

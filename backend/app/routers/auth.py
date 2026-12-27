@@ -134,8 +134,8 @@ def _serialize_user(user: User, db: Session | None = None) -> AuthUserOut:
     )
     return AuthUserOut(
         id=user.id,
-        property_id=user.property_id,
-        full_name=user.full_name,
+        property_id=getattr(user, "property_id", None),
+        full_name=getattr(user, "full_name", None) or getattr(user, "name", "") or "",
         username=user.username or fallback_username,
         email=email_val,
         phone_number=user.phone_number or "",
@@ -421,22 +421,27 @@ def login(
                 detail="Your account is pending administrator approval.",
             )
         if user.account_status != "active":
+            acc_status = getattr(user, "account_status", None) or getattr(user, "status", "active")
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Your account is {user.account_status}. Contact an administrator.",
+                detail=f"Your account is {acc_status}. Contact an administrator.",
             )
 
-        if role_val == "ADMIN":
-            platform_role = (
-                db.get(PlatformRole, user.platform_role_id)
-                if user.platform_role_id is not None
-                else None
-            )
-            if platform_role is None or not platform_role.is_active:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Your assigned platform role is inactive.",
+        from app.models import SuperAdminUser
+
+        if role_val == "ADMIN" and not isinstance(user, SuperAdminUser):
+            platform_role = None
+            if hasattr(user, "platform_role_id"):
+                platform_role = (
+                    db.get(PlatformRole, user.platform_role_id)
+                    if user.platform_role_id is not None
+                    else None
                 )
+                if platform_role is None or not platform_role.is_active:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Your assigned platform role is inactive.",
+                    )
             clear_login_attempts(request, identifier)
             token, max_age, refresh_token, refresh_max_age = create_central_platform_session_pair(
                 db, user, remember_me=payload.remember_me
@@ -451,7 +456,11 @@ def login(
                 refresh_token=refresh_token,
                 refresh_max_age=refresh_max_age,
             )
-            perms = compute_central_platform_effective_permissions(db, user.id, platform_role.id)
+            perms = (
+                compute_central_platform_effective_permissions(db, user.id, platform_role.id)
+                if platform_role is not None
+                else []
+            )
             record_sub_user_audit(
                 db,
                 system_scope="platform",
@@ -473,19 +482,27 @@ def login(
                     "id": user.id,
                     "user_type": "platform_sub_user",
                     "role_code": "ADMIN",
-                    "full_name": user.full_name,
+                    "full_name": getattr(user, "full_name", None) or getattr(user, "name", ""),
                     "username": user.username,
                     "email": user.email,
                     "phone_number": user.phone_number or "",
-                    "account_status": user.account_status,
-                    "role": {
-                        "id": platform_role.id,
-                        "name": platform_role.name,
-                        "slug": platform_role.slug,
-                        "is_active": platform_role.is_active,
-                    },
+                    "account_status": getattr(user, "account_status", None) or getattr(user, "status", "active"),
+                    "role": (
+                        {
+                            "id": platform_role.id,
+                            "name": platform_role.name,
+                            "slug": platform_role.slug,
+                            "is_active": platform_role.is_active,
+                        }
+                        if platform_role is not None
+                        else {"id": 0, "name": "ADMIN", "slug": "admin", "is_active": True}
+                    ),
                     "permissions": perms,
-                    "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
+                    "last_login_at": (
+                        user.last_login_at.isoformat()
+                        if getattr(user, "last_login_at", None)
+                        else None
+                    ),
                     "created_at": user.created_at.isoformat() if user.created_at else None,
                 },
             )

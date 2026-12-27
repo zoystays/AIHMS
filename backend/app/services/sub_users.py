@@ -52,12 +52,22 @@ PLATFORM_PERMISSION_CATALOG: list[tuple[str, str, str, str, str]] = [
     ("hotels.create", "hotels", "create", "Create Hotels", "Create new hotel records"),
     ("hotels.edit", "hotels", "edit", "Edit Hotels", "Update hotel metadata and rooms"),
     ("hotels.status", "hotels", "status", "Toggle Hotel Status", "Activate or deactivate hotels"),
+    ("hotels.approve", "hotels", "approve", "Approve Hotels", "Approve or reject onboarded hotels"),
+    ("hotels.access", "hotels", "access", "Hotel Access Mode", "Enter hotel owner portal mode for a property"),
     ("rooms.view", "rooms", "view", "View Rooms & Rate Plans", "View room types across hotels"),
+    ("rooms.edit", "rooms", "edit", "Edit Rooms & Rates", "Modify room types and rates"),
+    ("bookings.view", "bookings", "view", "View Live Bookings", "View live bookings"),
     ("reservations.view", "reservations", "view", "View Reservations", "View multi-property reservations"),
     ("reservations.edit", "reservations", "edit", "Update Reservations", "Update reservation statuses"),
+    ("booking_engine.view", "booking_engine", "view", "View Booking Engine", "View booking engine configuration"),
+    ("booking_engine.edit", "booking_engine", "edit", "Edit Booking Engine", "Modify booking engine configuration"),
+    ("master.rate_plans.view", "master", "view", "View Master Rate Plans", "View centralized master rate plans"),
+    ("users.view", "users", "view", "View Users", "View platform users"),
+    ("sub_users.manage", "sub_users", "manage", "Manage System Users", "Create, edit, delete, and assign privileges to System Users"),
     ("logs.view", "logs", "view", "View Rate Publish Logs", "View channel manager publish logs"),
     ("settings.view", "settings", "view", "View Settings", "View property configuration"),
     ("settings.edit", "settings", "edit", "Edit Settings", "Modify property configuration"),
+    ("settings.manage", "settings", "manage", "Manage Settings", "Manage platform settings"),
 ]
 
 HOTEL_PERMISSION_CATALOG: list[tuple[str, str, str, str, str]] = [
@@ -427,13 +437,26 @@ def create_hotel_staff_session(
 def create_central_platform_session_pair(
     db: Session, user: User, remember_me: bool = False
 ) -> tuple[str, int, str, int]:
+    from app.models import SuperAdminUser
+
+    if isinstance(user, SuperAdminUser):
+        from app.security import create_session_pair
+
+        at, max_age, rt, rmax, _jti = create_session_pair(db, user, remember_me=remember_me)
+        return at, max_age, rt, rmax
+
     jti = secrets.token_hex(24)
     now_utc, access_exp, refresh_exp, access_max_age, refresh_max_age = _scoped_session_ttls(remember_me)
+    from app.models import SuperAdminUser
+
+    is_super_admin_user = isinstance(user, SuperAdminUser)
     payload = {
         "sub": str(user.id),
         "jti": jti,
-        "token_type": "platform_sub_user",
-        "role_id": user.platform_role_id or 0,
+        "token_type": "access" if is_super_admin_user else "platform_sub_user",
+        "role_id": getattr(user, "platform_role_id", None) or 0,
+        "role": getattr(user, "role", None),
+        "user_source": "super_admin_users" if is_super_admin_user else "users",
         "central_user": True,
         "iat": int(now_utc.timestamp()),
         "exp": int(access_exp.timestamp()),
@@ -442,7 +465,7 @@ def create_central_platform_session_pair(
     refresh_token = _encode_scoped_refresh_jwt(
         subject_id=user.id,
         jti=jti,
-        token_type="platform_sub_user",
+        token_type="refresh" if is_super_admin_user else "platform_sub_user",
         central_user=True,
         remember_me=remember_me,
         now_utc=now_utc,
@@ -451,13 +474,16 @@ def create_central_platform_session_pair(
     db.add(
         AuthSession(
             jti=jti,
-            user_id=user.id,
-            session_scope="platform_sub_user",
+            user_id=getattr(user, "legacy_user_id", None) if is_super_admin_user else user.id,
+            super_admin_user_id=user.id if is_super_admin_user else None,
+            user_source="super_admin_users" if is_super_admin_user else "users",
+            session_scope="core" if is_super_admin_user else "platform_sub_user",
             property_id=None,
             expires_at=refresh_exp.replace(tzinfo=None),
         )
     )
-    user.last_login_at = now_utc.replace(tzinfo=None)
+    if hasattr(user, "last_login_at"):
+        user.last_login_at = now_utc.replace(tzinfo=None)
     db.commit()
     return access_token, access_max_age, refresh_token, refresh_max_age
 
@@ -1204,7 +1230,14 @@ def require_super_admin_or_admin(
         try:
             user, sess = decode_and_validate_session(core_token, db)
             scope_ok = (not get_schema_capabilities(db).has_session_scope) or (sess.session_scope == "core")
-            if scope_ok and normalize_role(user.role) == "SUPER_ADMIN" and user.account_status == "active":
+            if (
+                scope_ok
+                and normalize_role(user.role) in ("SUPER_ADMIN", "ADMIN")
+                and (
+                    getattr(user, "account_status", None)
+                    or getattr(user, "status", None)
+                ) == "active"
+            ):
                 return user
         except HTTPException:
             if tab_scope == "core":

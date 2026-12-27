@@ -150,7 +150,25 @@ def get_effective_permissions(user: User) -> list[str]:
         return list(ALL_PERMISSIONS)
     if role_norm in ("HOTEL_ADMIN_USER", "HOTEL_OWNER"):
         return list(ROLE_DEFAULT_PERMISSIONS[role_norm])
-    if isinstance(user.permissions_json, list):
+    from app.models import SuperAdminUser
+    if isinstance(user, SuperAdminUser):
+        if str(user.role or "").upper() == "SUPER_ADMIN":
+            return sorted(ALL_PERMISSIONS)
+        raw_p = getattr(user, "permissions_json", None)
+        if isinstance(raw_p, list):
+            return [str(p).strip() for p in raw_p if str(p).strip()]
+        if isinstance(raw_p, str) and raw_p.strip():
+            try:
+                import json
+                parsed = json.loads(raw_p)
+                if isinstance(parsed, list):
+                    return [str(p).strip() for p in parsed if str(p).strip()]
+            except (ValueError, TypeError):
+                return []
+        return []
+
+    perms_json = getattr(user, "permissions_json", None)
+    if isinstance(perms_json, list):
         allowed = set(ROLE_DEFAULT_PERMISSIONS["HOTEL_ADMIN_USER"])
         return [p for p in user.permissions_json if p in allowed]
     return list(ROLE_DEFAULT_PERMISSIONS["HOTEL_USER"])
@@ -194,14 +212,31 @@ def clear_login_attempts(request: Request, identifier: str) -> None:
         _LOGIN_ATTEMPTS.pop(key, None)
 
 
+def require_super_admin_permission(permission_code: str):
+    """Enforce explicit permission for SuperAdminUser ADMIN accounts; SUPER_ADMIN is unrestricted."""
+    def _dep(user: Any = Depends(get_current_user)) -> Any:
+        from app.models import SuperAdminUser
+        if isinstance(user, SuperAdminUser) and str(user.role or "").upper() != "SUPER_ADMIN":
+            granted = set(get_effective_permissions(user))
+            if permission_code not in granted:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Missing required permission: {permission_code}",
+                )
+        return user
+    return _dep
+
+
 def _persist_auth_session_row(
     db: Session,
     *,
     jti: str,
-    user_id: int,
+    user_id: int | None,
     session_scope: str,
     expires_at_naive: datetime,
     property_id: int | None = None,
+    user_source: str = "users",
+    super_admin_user_id: int | None = None,
 ) -> AuthSession | None:
     """Persist an AuthSession row while staying compatible with unmigrated schemas."""
     caps = get_schema_capabilities(db)
@@ -209,6 +244,8 @@ def _persist_auth_session_row(
         row = AuthSession(
             jti=jti,
             user_id=user_id,
+            user_source=user_source,
+            super_admin_user_id=super_admin_user_id,
             session_scope=session_scope,
             property_id=property_id,
             expires_at=expires_at_naive,
@@ -288,10 +325,15 @@ def create_session_pair(
     refresh_token = _encode_refresh_jwt(
         user, jti, session_scope, now_utc, refresh_exp_utc, remember_me
     )
+    from app.models import SuperAdminUser
+
+    is_sa_user = isinstance(user, SuperAdminUser)
     _persist_auth_session_row(
         db,
         jti=jti,
-        user_id=user.id,
+        user_id=getattr(user, "legacy_user_id", None) if is_sa_user else user.id,
+        user_source="super_admin_users" if is_sa_user else "users",
+        super_admin_user_id=user.id if is_sa_user else None,
         session_scope=session_scope,
         property_id=property_id,
         expires_at_naive=refresh_exp_utc.replace(tzinfo=None),
@@ -347,7 +389,7 @@ def rotate_auth_session_refresh(
 
     row = db.execute(
         select(AuthSession, User)
-        .join(User, User.id == AuthSession.user_id)
+        .outerjoin(User, User.id == AuthSession.user_id)
         .where(AuthSession.jti == old_jti)
     ).first()
     if row is None:
@@ -368,19 +410,20 @@ def rotate_auth_session_refresh(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Session has expired or been logged out.",
         )
-    if getattr(session_row, "user_source", "users") == "super_admin_users":
+    if getattr(old_session, "user_source", "users") == "super_admin_users":
         from app.services.super_admin_users_service import resolve_super_admin_session_user
 
-        sa_user = resolve_super_admin_session_user(db, session_row)
+        sa_user = resolve_super_admin_session_user(db, old_session)
         if sa_user is not None:
             user = sa_user
 
-    if str(user.id) != str(sub):
+    if user is None or str(user.id) != str(sub):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid refresh token.",
         )
-    if user.account_status != "active":
+    acc_status = getattr(user, "account_status", None) or getattr(user, "status", "active")
+    if acc_status != "active":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Account is {user.account_status}.",
@@ -413,10 +456,13 @@ def rotate_auth_session_refresh(
     new_refresh_token = _encode_refresh_jwt(
         user, new_jti, expected_scope, now_utc, refresh_exp_utc, remember_me
     )
+    is_sa_user = getattr(old_session, "user_source", "users") == "super_admin_users"
     new_row = _persist_auth_session_row(
         db,
         jti=new_jti,
-        user_id=user.id,
+        user_id=getattr(user, "legacy_user_id", None) if is_sa_user else user.id,
+        user_source="super_admin_users" if is_sa_user else "users",
+        super_admin_user_id=user.id if is_sa_user else None,
         session_scope=expected_scope,
         property_id=getattr(old_session, "property_id", None)
         if get_schema_capabilities(db).has_session_scope
@@ -484,7 +530,7 @@ def decode_and_validate_session(
 
     row = db.execute(
         select(AuthSession, User)
-        .join(User, User.id == AuthSession.user_id)
+        .outerjoin(User, User.id == AuthSession.user_id)
         .where(AuthSession.jti == jti)
     ).first()
     now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -639,7 +685,7 @@ def get_active_hotel_access_property_id(
     session_row: AuthSession,
 ) -> int | None:
     """Decode and verify the signed HttpOnly hotel access cookie against the current AuthSession."""
-    if normalize_role(user.role) != "SUPER_ADMIN":
+    if normalize_role(user.role) not in ("SUPER_ADMIN", "ADMIN"):
         return None
     raw_token = request.cookies.get(HOTEL_ACCESS_COOKIE_NAME)
     if not raw_token:
@@ -813,7 +859,7 @@ def resolve_hotel_context(
 ) -> Property:
     """Resolve the single authorized Property for Hotel roles or Super Admin Hotel Access Mode."""
     role_norm = normalize_role(user.role)
-    if role_norm == "SUPER_ADMIN":
+    if role_norm in ("SUPER_ADMIN", "ADMIN"):
         if active_property_id is None:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -942,7 +988,27 @@ def require_permission(permission: str) -> Callable[[User], User]:
     """Dependency enforcing that the authenticated user holds the specified permission."""
 
     def _checker(user: User = Depends(get_current_user)) -> User:
-        if permission not in get_effective_permissions(user):
+        from app.models import SuperAdminUser
+
+        if isinstance(user, SuperAdminUser) and str(user.role or "").upper() == "SUPER_ADMIN":
+            return user
+        effective = set(get_effective_permissions(user))
+        if isinstance(user, SuperAdminUser):
+            _HOTEL_TO_PLATFORM_PERM = {
+                "update_rooms": ("rooms.view", "rooms.edit"),
+                "update_rates": ("rooms.view", "rooms.edit"),
+                "bulk_update": ("rooms.edit",),
+                "live_bookings": ("bookings.view", "reservations.view"),
+                "create_reservation": ("reservations.edit", "bookings.view"),
+                "settings": ("settings.view", "settings.edit", "settings.manage"),
+            }
+            if permission in effective or any(p in effective for p in _HOTEL_TO_PLATFORM_PERM.get(permission, ())):
+                return user
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to access this resource.",
+            )
+        if permission not in effective:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You do not have permission to access this resource.",

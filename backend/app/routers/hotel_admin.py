@@ -53,7 +53,7 @@ def _resolve_owner_property(
     """Resolve the authorized property for Hotel Owner/Admin or Super Admin Hotel Access Mode."""
     user, session_row = session_ctx
     role_norm = normalize_role(user.role)
-    if role_norm not in ("HOTEL_OWNER", "HOTEL_ADMIN_USER", "SUPER_ADMIN"):
+    if role_norm not in ("HOTEL_OWNER", "HOTEL_ADMIN_USER", "SUPER_ADMIN", "ADMIN"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not have permission to access Hotel Admin resources.",
@@ -74,7 +74,7 @@ def owner_list_properties(
     role_norm = normalize_role(user.role)
     if role_norm == "HOTEL_OWNER":
         props = get_owner_properties(db, user)
-    elif role_norm in ("HOTEL_ADMIN_USER", "SUPER_ADMIN"):
+    elif role_norm in ("HOTEL_ADMIN_USER", "SUPER_ADMIN", "ADMIN"):
         active_prop_id = get_active_hotel_access_property_id(request, user, session_row)
         props = [resolve_hotel_context(db, user, session_row, None, active_property_id=active_prop_id)]
     else:
@@ -633,7 +633,13 @@ def owner_dashboard(
             "status": "pending",
         })
     from urllib.parse import quote
-    for b in bookings:
+    checkout_bookings = db.scalars(
+        select(Booking).where(
+            Booking.property_id == prop.id,
+            Booking.checkout_date == today_local,
+        )
+    ).all()
+    for b in checkout_bookings:
         b_state = str(getattr(b, "state", "") or "").strip().lower()
         if b_state in {"cancelled", "expired", "checked_out", "checked-out", "no_show"}:
             continue
