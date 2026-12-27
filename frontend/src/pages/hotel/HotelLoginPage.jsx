@@ -23,10 +23,10 @@ export default function HotelLoginPage() {
   const [resetSuccess, setResetSuccess] = useState('');
 
   if (!authLoading && isHotelOwner) {
-    return <Navigate to="/hotel/dashboard" replace />;
+    return <Navigate to="/property/dashboard" replace />;
   }
 
-  const from = location.state?.from?.pathname || '/hotel/dashboard';
+  const from = location.state?.from?.pathname || '/property/dashboard';
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -42,7 +42,7 @@ export default function HotelLoginPage() {
     try {
       const res = await loginHotelOwner(email.trim(), password, rememberMe);
       if (res?.account_type === 'hotel_sub_user') {
-        navigate(res.redirect_to || '/hotel/staff/dashboard', { replace: true });
+        navigate(res.redirect_to || '/property/staff/dashboard', { replace: true });
       } else {
         navigate(from, { replace: true });
       }

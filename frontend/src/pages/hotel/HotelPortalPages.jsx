@@ -16,7 +16,7 @@ function PageState({ loading, error, showHotelsLink = false, children }) {
         <span>{error}</span>
         {showHotelsLink && (
           <Link
-            to="/hotel/hotels"
+            to="/property/hotels"
             className="px-3 py-1 rounded bg-red-700 text-white text-[11px] font-semibold hover:bg-red-800"
           >
             View My Hotels
@@ -130,9 +130,9 @@ export function HotelDashboardOverview() {
                       if (t.route) {
                         navigate(t.route);
                       } else if (t.id === 'missing-ota-mapping') {
-                        navigate('/hotel/ota');
+                        navigate('/property/ota');
                       } else {
-                        navigate('/hotel/reservations');
+                        navigate('/property/reservations');
                       }
                     }}
                     className={`w-full text-left px-3 py-2.5 rounded-lg border text-xs flex items-center justify-between gap-2 cursor-pointer hover:opacity-90 transition-opacity ${

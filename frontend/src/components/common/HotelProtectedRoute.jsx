@@ -22,7 +22,7 @@ export default function HotelProtectedRoute() {
     if (isAuthenticated && !isSuperAdminHotelMode) {
       return <Navigate to="/admin/hotels" replace />;
     }
-    return <Navigate to="/hotel/login" replace state={{ from: location }} />;
+    return <Navigate to="/property/login" replace state={{ from: location }} />;
   }
 
   return <Outlet />;

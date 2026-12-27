@@ -15,7 +15,7 @@ export default function HotelStaffLoginPage() {
 
   useEffect(() => {
     if (!authLoading && isAuthenticated) {
-      navigate('/hotel/staff/dashboard', { replace: true });
+      navigate('/property/staff/dashboard', { replace: true });
     }
   }, [authLoading, isAuthenticated, navigate]);
 
@@ -25,7 +25,7 @@ export default function HotelStaffLoginPage() {
     setSubmitting(true);
     try {
       await login(identifier.trim(), password, rememberMe);
-      const next = location.state?.from?.pathname || '/hotel/staff/dashboard';
+      const next = location.state?.from?.pathname || '/property/staff/dashboard';
       navigate(next, { replace: true });
     } catch (err) {
       setError(err?.message || 'Sign in failed.');

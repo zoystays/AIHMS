@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { PlatformAuthProvider } from './context/PlatformAuthContext';
 import { HotelStaffAuthProvider } from './context/HotelStaffAuthContext';
@@ -111,6 +111,12 @@ function RouteLoader() {
   );
 }
 
+function HotelToPropertyRedirect() {
+  const location = useLocation();
+  const nextPath = location.pathname.replace(/^\/hotel(?=\/|$)/, '/property');
+  return <Navigate to={`${nextPath}${location.search}${location.hash}`} replace state={location.state} />;
+}
+
 export default function App() {
   return (
     <AuthProvider>
@@ -137,12 +143,16 @@ export default function App() {
               </Route>
             </Route>
 
-            {/* Separate Hotel Admin / Hotel Owner Routes */}
-            <Route path="/hotel/login" element={<HotelLoginPage />} />
-            <Route path="/hotel/onboard" element={<OnboardPropertyPage />} />
+            {/* Legacy /hotel/* -> /property/* redirects (preserving path, query, hash, and state) */}
+            <Route path="/hotel" element={<HotelToPropertyRedirect />} />
+            <Route path="/hotel/*" element={<HotelToPropertyRedirect />} />
+
+            {/* Separate Property Admin / Property Owner Routes */}
+            <Route path="/property/login" element={<HotelLoginPage />} />
+            <Route path="/property/onboard" element={<OnboardPropertyPage />} />
             <Route
-              path="/hotel/staff/login"
-              element={<Navigate to="/hotel/login" replace />}
+              path="/property/staff/login"
+              element={<Navigate to="/property/login" replace />}
             />
             <Route
               element={
@@ -151,8 +161,8 @@ export default function App() {
                 </HotelStaffAuthProvider>
               }
             >
-              <Route path="/hotel/staff" element={<HotelStaffLayout />}>
-                <Route index element={<Navigate to="/hotel/staff/dashboard" replace />} />
+              <Route path="/property/staff" element={<HotelStaffLayout />}>
+                <Route index element={<Navigate to="/property/staff/dashboard" replace />} />
                 <Route path="dashboard" element={<HotelStaffDashboardPage />} />
                 <Route path="update-rooms" element={<HotelStaffUpdateRoomsPage />} />
                 <Route path="update-rates" element={<HotelStaffUpdateRatesPage />} />
@@ -161,11 +171,11 @@ export default function App() {
                 <Route path="reports" element={<HotelStaffReportsPage />} />
               </Route>
             </Route>
-            <Route path="/hotel/:slug" element={<PublicHotelPage />} />
+            <Route path="/property/:slug" element={<PublicHotelPage />} />
             <Route element={<HotelProtectedRoute />}>
-              <Route path="/hotel/change-password" element={<HotelChangePasswordPage />} />
-              <Route path="/hotel" element={<HotelLayout />}>
-                <Route index element={<Navigate to="/hotel/dashboard" replace />} />
+              <Route path="/property/change-password" element={<HotelChangePasswordPage />} />
+              <Route path="/property" element={<HotelLayout />}>
+                <Route index element={<Navigate to="/property/dashboard" replace />} />
                 <Route path="dashboard" element={<HotelDashboardOverview />} />
                 <Route path="hotels" element={<HotelOwnerHotelsPage />} />
                 <Route path="update-rooms" element={<ManageRatesInventoryPage />} />

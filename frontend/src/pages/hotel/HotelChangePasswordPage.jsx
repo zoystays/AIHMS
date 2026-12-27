@@ -39,7 +39,7 @@ export default function HotelChangePasswordPage() {
         confirmNewPassword: confirmPassword,
       });
       clearMustChangePassword();
-      navigate('/hotel/dashboard', { replace: true });
+      navigate('/property/dashboard', { replace: true });
     } catch (err) {
       setError(err?.message || 'Failed to update password.');
     } finally {
@@ -137,7 +137,7 @@ export default function HotelChangePasswordPage() {
             type="button"
             onClick={async () => {
               await logout();
-              navigate('/hotel/login', { replace: true });
+              navigate('/property/login', { replace: true });
             }}
             className="w-full py-2 text-xs font-medium text-slate-500 hover:text-slate-700 cursor-pointer"
           >

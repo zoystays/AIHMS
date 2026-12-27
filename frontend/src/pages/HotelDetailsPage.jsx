@@ -127,7 +127,7 @@ export default function HotelDetailsPage() {
                 <div>
                   <dt className="text-[11.5px] text-slate-500 font-medium">Onboarding Slug</dt>
                   <dd className="mt-0.5 font-mono text-xs text-slate-700">
-                    {hotel.slug ? `/hotel/${hotel.slug}` : '—'}
+                    {hotel.slug ? `/property/${hotel.slug}` : '—'}
                   </dd>
                 </div>
                 <div>

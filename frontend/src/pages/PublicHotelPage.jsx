@@ -41,7 +41,7 @@ export default function PublicHotelPage() {
             <h1 className="text-lg font-bold text-slate-900">Hotel Not Found</h1>
             <p className="text-xs text-slate-500">{error || 'Invalid hotel URL.'}</p>
             <Link
-              to="/hotel/login"
+              to="/property/login"
               className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-[#0E63C6] text-white text-xs font-semibold"
             >
               Hotel Owner Login
@@ -67,7 +67,7 @@ export default function PublicHotelPage() {
             </div>
             <div className="pt-2">
               <Link
-                to="/hotel/login"
+                to="/property/login"
                 className="inline-flex items-center justify-center px-4 py-2.5 rounded-lg bg-[#0E63C6] hover:bg-[#0B53A8] text-white text-xs font-semibold"
               >
                 Hotel Admin Portal Login

@@ -816,7 +816,7 @@ def hotel_owner_login(
             return UnifiedLoginResponse(
                 message="Signed in to Hotel Staff portal.",
                 account_type="hotel_sub_user",
-                redirect_to="/hotel/staff/dashboard",
+                redirect_to="/property/staff/dashboard",
                 hotel_staff_user={
                     "id": user.id,
                     "user_type": "hotel_sub_user",
@@ -860,7 +860,7 @@ def hotel_owner_login(
             refresh_max_age=refresh_max_age,
         )
         response.headers["Cache-Control"] = "no-store"
-        redirect_to = "/hotel/dashboard"
+        redirect_to = "/property/dashboard"
         return UnifiedLoginResponse(
             message="Hotel login successful.",
             account_type=role_val,  # type: ignore[arg-type]
@@ -924,7 +924,7 @@ def hotel_owner_login(
     return UnifiedLoginResponse(
         message="Signed in to Hotel Staff portal.",
         account_type="hotel_sub_user",
-        redirect_to="/hotel/staff/dashboard",
+        redirect_to="/property/staff/dashboard",
         hotel_staff_user=_serialize_hotel_staff(staff_user, staff_user.role, prop, perms),
     )
 

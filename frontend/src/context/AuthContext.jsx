@@ -205,7 +205,7 @@ export function AuthProvider({ children }) {
       updateSaHotelMode(false);
       return {
         account_type: 'hotel_sub_user',
-        redirect_to: result.redirect_to || '/hotel/staff/dashboard',
+        redirect_to: result.redirect_to || '/property/staff/dashboard',
         hotel_staff_user: result.hotel_staff_user,
       };
     }
@@ -226,7 +226,7 @@ export function AuthProvider({ children }) {
     setHotelOwnerUser(authenticatedUser);
     return {
       account_type: isAuthorizedHotelAdmin(authenticatedUser) ? 'HOTEL_ADMIN_USER' : 'HOTEL_OWNER',
-      redirect_to: result?.redirect_to || '/hotel/dashboard',
+      redirect_to: result?.redirect_to || '/property/dashboard',
       user: authenticatedUser,
     };
   }, [updateSaHotelMode]);

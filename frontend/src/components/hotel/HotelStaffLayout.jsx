@@ -15,12 +15,12 @@ import { useHotelStaffAuth } from '../../context/HotelStaffAuthContext';
 import { PageContentSkeleton } from '../common/Skeleton';
 
 const HOTEL_STAFF_NAV = [
-  { label: 'Dashboard', to: '/hotel/staff/dashboard', icon: LayoutGrid, perm: 'dashboard.view' },
-  { label: 'Update Rooms', to: '/hotel/staff/update-rooms', icon: BedDouble, perm: 'rooms.view' },
-  { label: 'Update Rates', to: '/hotel/staff/update-rates', icon: IndianRupee, perm: 'rates.view' },
-  { label: 'Reservations', to: '/hotel/staff/reservations', icon: CalendarCheck, perm: 'reservations.view' },
-  { label: 'Guests', to: '/hotel/staff/guests', icon: Users, perm: 'guests.view' },
-  { label: 'Reports', to: '/hotel/staff/reports', icon: BarChart3, perm: 'reports.view' },
+  { label: 'Dashboard', to: '/property/staff/dashboard', icon: LayoutGrid, perm: 'dashboard.view' },
+  { label: 'Update Rooms', to: '/property/staff/update-rooms', icon: BedDouble, perm: 'rooms.view' },
+  { label: 'Update Rates', to: '/property/staff/update-rates', icon: IndianRupee, perm: 'rates.view' },
+  { label: 'Reservations', to: '/property/staff/reservations', icon: CalendarCheck, perm: 'reservations.view' },
+  { label: 'Guests', to: '/property/staff/guests', icon: Users, perm: 'guests.view' },
+  { label: 'Reports', to: '/property/staff/reports', icon: BarChart3, perm: 'reports.view' },
 ];
 
 export default function HotelStaffLayout() {
@@ -32,7 +32,7 @@ export default function HotelStaffLayout() {
 
   const handleLogout = async () => {
     await logout();
-    navigate('/hotel/login', { replace: true });
+    navigate('/property/login', { replace: true });
   };
 
   const navClass = ({ isActive }) =>

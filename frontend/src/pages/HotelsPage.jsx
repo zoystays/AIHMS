@@ -101,7 +101,7 @@ export default function HotelsPage() {
     setEnteringHotelId(hotel.hotel_id);
     try {
       await enterHotelAccess(hotel.hotel_id);
-      navigate('/hotel/dashboard');
+      navigate('/property/dashboard');
     } catch (err) {
       setError(err?.message || 'Failed to open Hotel Admin dashboard.');
     } finally {

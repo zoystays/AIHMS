@@ -661,7 +661,7 @@ def owner_dashboard(
                 "booking_reference": ref,
                 "guest_name": guest,
                 "checkout_date": today_local.isoformat(),
-                "route": f"/hotel/reservations?search={quote(str(ref), safe='')}",
+                "route": f"/property/reservations?search={quote(str(ref), safe='')}",
             })
 
     if pending_be_reservations > 0:

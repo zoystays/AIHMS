@@ -40,7 +40,7 @@ export default function HotelOwnerHotelsPage() {
   const handleOpenDashboard = (prop) => {
     if (prop.approval_status !== 'approved') return;
     selectOwnerProperty(prop.property_id);
-    navigate('/hotel/dashboard');
+    navigate('/property/dashboard');
   };
 
   return (
@@ -67,7 +67,7 @@ export default function HotelOwnerHotelsPage() {
             onClick={async () => {
               try {
                 await hotelOwnerApi.authorizeAddHotelEntry();
-                navigate('/hotel/onboard');
+                navigate('/property/onboard');
               } catch (err) {
                 setError(err?.message || 'Unable to authorize Add Hotel onboarding.');
               }

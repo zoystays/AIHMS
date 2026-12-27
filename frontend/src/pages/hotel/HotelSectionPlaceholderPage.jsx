@@ -4,7 +4,7 @@ import { Clock } from 'lucide-react';
 export default function HotelSectionPlaceholderPage({
   title,
   description = 'This section is currently a navigation placeholder and is not yet integrated.',
-  backTo = '/hotel/dashboard',
+  backTo = '/property/dashboard',
   backLabel = 'Back to Dashboard',
 }) {
   return (
