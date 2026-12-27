@@ -415,7 +415,7 @@ export default function OnboardPropertyPage() {
   const labelCls = 'text-[13px] font-semibold text-slate-700 sm:w-44 shrink-0 pt-2 sm:pt-0';
 
   if (completed) {
-    const finalHotelUrl = `${window.location.origin}/hotel/${completed.slug}`;
+    const finalHotelUrl = `${window.location.origin}/property/${completed.slug}`;
     return (
       <div className="min-h-screen bg-[#F7F9FC] flex items-center justify-center p-6">
         <div className="max-w-md w-full bg-white rounded-xl border border-slate-200 p-7 text-center space-y-4">
@@ -443,7 +443,7 @@ export default function OnboardPropertyPage() {
           <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
             {isOwnerMode ? (
               <Link
-                to="/hotel/hotels"
+                to="/property/hotels"
                 className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-[#0E63C6] text-white text-xs font-semibold"
               >
                 Back to My Hotels
@@ -451,13 +451,13 @@ export default function OnboardPropertyPage() {
             ) : (
               <>
                 <Link
-                  to={`/hotel/${completed.slug}`}
+                  to={`/property/${completed.slug}`}
                   className="inline-flex items-center justify-center px-4 py-2 rounded-lg border border-slate-200 text-slate-700 text-xs font-semibold"
                 >
                   Open Hotel Page
                 </Link>
                 <Link
-                  to="/hotel/login"
+                  to="/property/login"
                   className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-[#0E63C6] text-white text-xs font-semibold"
                 >
                   Sign In to Hotel Portal
@@ -532,7 +532,7 @@ export default function OnboardPropertyPage() {
                   />
                   {effectiveSlug && (
                     <div className="text-[11px] text-slate-500 mt-1 font-mono">
-                      Public URL: /hotel/{effectiveSlug}
+                      Public URL: /property/{effectiveSlug}
                     </div>
                   )}
                 </div>
@@ -846,9 +846,6 @@ export default function OnboardPropertyPage() {
         <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
           <div className="px-5 py-3.5 bg-[#F4F6F9] border-b border-slate-200 flex items-center justify-between">
             <h2 className="text-[14px] font-bold text-slate-800">Hotel Owner Details</h2>
-            <span className="text-[11px] font-semibold text-[#1D63C6] bg-[#EBF3FF] px-2.5 py-0.5 rounded">
-              Role: HOTEL_OWNER
-            </span>
           </div>
 
           {isOwnerMode ? (
@@ -942,9 +939,9 @@ export default function OnboardPropertyPage() {
             onClick={async () => {
               if (isOwnerMode) {
                 await hotelOwnerApi.clearAddHotelEntry().catch(() => {});
-                navigate('/hotel/hotels');
+                navigate('/property/hotels');
               } else {
-                navigate('/hotel/login');
+                navigate('/property/login');
               }
             }}
             disabled={submitting}

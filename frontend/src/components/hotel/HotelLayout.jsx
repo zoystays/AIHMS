@@ -25,61 +25,61 @@ import {
 import { useAuth } from '../../context/AuthContext';
 
 const HOTEL_NAV = [
-  { label: 'Dashboard', to: '/hotel/dashboard', icon: LayoutGrid },
-  { label: 'Update Rooms', to: '/hotel/update-rooms', icon: BedDouble },
-  { label: 'Update Rates', to: '/hotel/update-rates', icon: IndianRupee },
-  { label: 'My Property', to: '/hotel/property', icon: Building2 },
-  { label: 'Rooms', to: '/hotel/rooms', icon: BedDouble },
-  { label: 'Rates', to: '/hotel/rates', icon: IndianRupee },
-  { label: 'Reservations', to: '/hotel/reservations', icon: CalendarCheck },
-  { label: 'Guests', to: '/hotel/guests', icon: Users },
-  { label: 'Reports', to: '/hotel/reports', icon: BarChart3 },
-  { label: 'Profile / Settings', to: '/hotel/profile', icon: UserCog },
+  { label: 'Dashboard', to: '/property/dashboard', icon: LayoutGrid },
+  { label: 'Update Rooms', to: '/property/update-rooms', icon: BedDouble },
+  { label: 'Update Rates', to: '/property/update-rates', icon: IndianRupee },
+  { label: 'My Property', to: '/property/property', icon: Building2 },
+  { label: 'Rooms', to: '/property/rooms', icon: BedDouble },
+  { label: 'Rates', to: '/property/rates', icon: IndianRupee },
+  { label: 'Reservations', to: '/property/reservations', icon: CalendarCheck },
+  { label: 'Guests', to: '/property/guests', icon: Users },
+  { label: 'Reports', to: '/property/reports', icon: BarChart3 },
+  { label: 'Profile / Settings', to: '/property/profile', icon: UserCog },
 ];
 
 const HOTEL_PREFETCH_ROUTES = {
-  '/hotel/dashboard': () => {
+  '/property/dashboard': () => {
     import('../../pages/hotel/HotelPortalPages');
     prefetchGet('/hotel-admin/dashboard');
   },
-  '/hotel/update-rooms': () => {
+  '/property/update-rooms': () => {
     import('../../pages/UpdateRoomsPage');
   },
-  '/hotel/update-rates': () => {
+  '/property/update-rates': () => {
     import('../../pages/UpdateRatesPage');
   },
-  '/hotel/property': () => {
+  '/property/property': () => {
     import('../../pages/hotel/HotelPortalPages');
     prefetchGet('/hotel-admin/property');
   },
-  '/hotel/rooms': () => {
+  '/property/rooms': () => {
     import('../../pages/hotel/HotelPortalPages');
     prefetchGet('/hotel-admin/rooms');
   },
-  '/hotel/rates': () => {
+  '/property/rates': () => {
     import('../../pages/hotel/HotelPortalPages');
     prefetchGet('/hotel-admin/rates');
   },
-  '/hotel/reservations': () => {
+  '/property/reservations': () => {
     import('../../pages/hotel/HotelPortalPages');
     prefetchGet('/hotel-admin/bookings');
   },
-  '/hotel/booking-engine': () => {
+  '/property/booking-engine': () => {
     import('../../pages/hotel/HotelBookingEnginePage');
     prefetchGet('/hotel-admin/booking-engine/bookings?search=&status_filter=all');
   },
-  '/hotel/manage-rates-inventory': () => {
+  '/property/manage-rates-inventory': () => {
     import('../../pages/hotel/ManageRatesInventoryPage');
   },
-  '/hotel/guests': () => {
+  '/property/guests': () => {
     import('../../pages/hotel/HotelPortalPages');
     prefetchGet('/hotel-admin/guests');
   },
-  '/hotel/reports': () => {
+  '/property/reports': () => {
     import('../../pages/hotel/HotelPortalPages');
     prefetchGet('/hotel-admin/reports');
   },
-  '/hotel/profile': () => {
+  '/property/profile': () => {
     import('../../pages/hotel/HotelPortalPages');
     prefetchGet('/hotel-admin/profile');
   },
@@ -108,20 +108,20 @@ export default function HotelLayout() {
 
   useEffect(() => {
     const p = location.pathname;
-    if (p.startsWith('/hotel/booking-engine/')) {
+    if (p.startsWith('/property/booking-engine/')) {
       setOpenDropdown('myProperty');
       setOpenPropertyDetails(true);
     } else if (
-      p.startsWith('/hotel/property') ||
-      p.startsWith('/hotel/rooms') ||
-      p.startsWith('/hotel/rates')
+      p.startsWith('/property/property') ||
+      p.startsWith('/property/rooms') ||
+      p.startsWith('/property/rates')
     ) {
       setOpenDropdown('myProperty');
-    } else if (p.startsWith('/hotel/pms')) {
+    } else if (p.startsWith('/property/pms')) {
       setOpenDropdown('pms');
-    } else if (p.startsWith('/hotel/reports')) {
+    } else if (p.startsWith('/property/reports')) {
       setOpenDropdown('reports');
-    } else if (p.startsWith('/hotel/guests') || p.startsWith('/hotel/staff-management')) {
+    } else if (p.startsWith('/property/guests') || p.startsWith('/property/staff-management')) {
       setOpenDropdown('userManagement');
     }
   }, [location.pathname]);
@@ -248,7 +248,7 @@ export default function HotelLayout() {
 
   const handleLogout = async () => {
     await logout();
-    navigate(isSuperAdminHotelMode ? '/login' : '/hotel/login', { replace: true });
+    navigate(isSuperAdminHotelMode ? '/login' : '/property/login', { replace: true });
   };
 
   const handleBackToSuperAdmin = async () => {
@@ -275,7 +275,7 @@ export default function HotelLayout() {
     }`;
 
   return (
-    <div className="min-h-screen flex bg-[#F7F9FC] text-slate-900">
+    <div className="h-screen overflow-hidden flex bg-[#F7F9FC] text-slate-900">
       {sidebarOpen && (
         <div
           className="fixed inset-0 z-40 bg-slate-900/50 lg:hidden"
@@ -308,34 +308,34 @@ export default function HotelLayout() {
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 space-y-1 py-2">
+        <nav className="flex-1 overflow-y-auto sidebar-scroll px-3 space-y-1 py-2">
           {isHotelOwner || isSuperAdminHotelMode ? (
             <>
               <NavLink
-                to="/hotel/dashboard"
+                to="/property/dashboard"
                 onClick={closeSidebarOnMobile}
-                onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/dashboard']?.()}
-                onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/dashboard']?.()}
+                onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/property/dashboard']?.()}
+                onFocus={() => HOTEL_PREFETCH_ROUTES['/property/dashboard']?.()}
                 className={navClass}
               >
                 <LayoutGrid className="w-4 h-4 shrink-0" />
                 <span>Dashboard</span>
               </NavLink>
               <NavLink
-                to="/hotel/manage-rates-inventory"
+                to="/property/manage-rates-inventory"
                 onClick={closeSidebarOnMobile}
-                onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/manage-rates-inventory']?.()}
-                onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/manage-rates-inventory']?.()}
+                onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/property/manage-rates-inventory']?.()}
+                onFocus={() => HOTEL_PREFETCH_ROUTES['/property/manage-rates-inventory']?.()}
                 className={navClass}
               >
                 <CalendarRange className="w-4 h-4 shrink-0" />
                 <span>Availability Calendar</span>
               </NavLink>
               <NavLink
-                to="/hotel/reservations"
+                to="/property/reservations"
                 onClick={closeSidebarOnMobile}
-                onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/reservations']?.()}
-                onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/reservations']?.()}
+                onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/property/reservations']?.()}
+                onFocus={() => HOTEL_PREFETCH_ROUTES['/property/reservations']?.()}
                 className={navClass}
               >
                 <CalendarCheck className="w-4 h-4 shrink-0" />
@@ -365,27 +365,27 @@ export default function HotelLayout() {
               {openDropdown === 'channel' && (
                 <div className="space-y-1 pt-0.5 pl-4">
                   <NavLink
-                    to="/hotel/update-rooms"
+                    to="/property/update-rooms"
                     onClick={closeSidebarOnMobile}
-                    onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/update-rooms']?.()}
-                    onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/update-rooms']?.()}
+                    onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/property/update-rooms']?.()}
+                    onFocus={() => HOTEL_PREFETCH_ROUTES['/property/update-rooms']?.()}
                     className={navClass}
                   >
                     <BedDouble className="w-4 h-4 shrink-0" />
                     <span>Update Rooms</span>
                   </NavLink>
                   <NavLink
-                    to="/hotel/update-rates"
+                    to="/property/update-rates"
                     onClick={closeSidebarOnMobile}
-                    onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/update-rates']?.()}
-                    onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/update-rates']?.()}
+                    onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/property/update-rates']?.()}
+                    onFocus={() => HOTEL_PREFETCH_ROUTES['/property/update-rates']?.()}
                     className={navClass}
                   >
                     <IndianRupee className="w-4 h-4 shrink-0" />
                     <span>Update Rates</span>
                   </NavLink>
                   <NavLink
-                    to="/hotel/ota"
+                    to="/property/ota"
                     onClick={closeSidebarOnMobile}
                     className={navClass}
                   >
@@ -435,11 +435,11 @@ export default function HotelLayout() {
               {openDropdown === 'pms' && (
                 <div className="mt-1 ml-2 pl-3 border-l border-slate-700/80 space-y-1">
                   {[
-                    { to: '/hotel/pms/make-reservation', label: 'Make A Reservation' },
-                    { to: '/hotel/pms/hold-booking', label: 'Hold Booking' },
-                    { to: '/hotel/pms/booking-report', label: 'Booking Report' },
-                    { to: '/hotel/pms/today-checkin', label: 'Today Check-in (In-Out)' },
-                    { to: '/hotel/pms/credit-report', label: 'Credit Report' },
+                    { to: '/property/pms/make-reservation', label: 'Make A Reservation' },
+                    { to: '/property/pms/hold-booking', label: 'Hold Booking' },
+                    { to: '/property/pms/booking-report', label: 'Booking Report' },
+                    { to: '/property/pms/today-checkin', label: 'Today Check-in (In-Out)' },
+                    { to: '/property/pms/credit-report', label: 'Credit Report' },
                   ].map((item) => (
                     <NavLink
                       key={item.to}
@@ -479,14 +479,14 @@ export default function HotelLayout() {
               {openDropdown === 'propertyDetails' && (
                 <div className="space-y-1 pt-0.5 pl-4">
                   {[
-                    { label: 'Hotel Profile & Branding', to: '/hotel/booking-engine/profile' },
-                    { label: 'Homepage Banner', to: '/hotel/booking-engine/banner' },
-                    { label: 'Photo Gallery', to: '/hotel/booking-engine/gallery' },
-                    { label: 'Rooms Content', to: '/hotel/booking-engine/rooms' },
-                    { label: 'Amenities', to: '/hotel/booking-engine/amenities' },
-                    { label: 'Policies', to: '/hotel/booking-engine/policies' },
-                    { label: 'Contact & Location', to: '/hotel/booking-engine/contact' },
-                    { label: 'Preview & Publish', to: '/hotel/booking-engine/preview' },
+                    { label: 'Hotel Profile & Branding', to: '/property/booking-engine/profile' },
+                    { label: 'Homepage Banner', to: '/property/booking-engine/banner' },
+                    { label: 'Photo Gallery', to: '/property/booking-engine/gallery' },
+                    { label: 'Rooms Content', to: '/property/booking-engine/rooms' },
+                    { label: 'Amenities', to: '/property/booking-engine/amenities' },
+                    { label: 'Policies', to: '/property/booking-engine/policies' },
+                    { label: 'Contact & Location', to: '/property/booking-engine/contact' },
+                    { label: 'Preview & Publish', to: '/property/booking-engine/preview' },
                   ].map((item) => (
                     <NavLink
                       key={item.to}
@@ -521,13 +521,13 @@ export default function HotelLayout() {
               {openDropdown === 'reports' && (
                 <div className="space-y-1 pt-0.5 pl-4">
                   {[
-                    { label: 'Revenue Report', to: '/hotel/reports/revenue', isNew: true },
-                    { label: 'Occupancy Report', to: '/hotel/reports/occupancy', isNew: true },
-                    { label: 'Inventory Logs', to: '/hotel/reports/inventory-logs' },
-                    { label: 'Rate Logs', to: '/hotel/reports/rate-logs' },
-                    { label: 'Booking Analytics', to: '/hotel/reports/booking-analytics' },
-                    { label: 'Administration Report', to: '/hotel/reports/administration' },
-                    { label: 'Payment Report', to: '/hotel/reports/payment' },
+                    { label: 'Revenue Report', to: '/property/reports/revenue', isNew: true },
+                    { label: 'Occupancy Report', to: '/property/reports/occupancy', isNew: true },
+                    { label: 'Inventory Logs', to: '/property/reports/inventory-logs' },
+                    { label: 'Rate Logs', to: '/property/reports/rate-logs' },
+                    { label: 'Booking Analytics', to: '/property/reports/booking-analytics' },
+                    { label: 'Administration Report', to: '/property/reports/administration' },
+                    { label: 'Payment Report', to: '/property/reports/payment' },
                   ].map((item) => (
                     <NavLink
                       key={item.to}
@@ -569,17 +569,17 @@ export default function HotelLayout() {
               {openDropdown === 'userManagement' && (
                 <div className="space-y-1 pt-0.5 pl-4">
                   <NavLink
-                    to="/hotel/guests"
+                    to="/property/guests"
                     onClick={closeSidebarOnMobile}
-                    onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/hotel/guests']?.()}
-                    onFocus={() => HOTEL_PREFETCH_ROUTES['/hotel/guests']?.()}
+                    onMouseEnter={() => HOTEL_PREFETCH_ROUTES['/property/guests']?.()}
+                    onFocus={() => HOTEL_PREFETCH_ROUTES['/property/guests']?.()}
                     className={navClass}
                   >
                     <Users className="w-4 h-4 shrink-0" />
                     <span>Guest Management</span>
                   </NavLink>
                   <NavLink
-                    to="/hotel/staff-management"
+                    to="/property/staff-management"
                     onClick={closeSidebarOnMobile}
                     className={navClass}
                   >
@@ -590,7 +590,7 @@ export default function HotelLayout() {
               )}
 
               <NavLink
-                to="/hotel/rooms-rates"
+                to="/property/rooms-rates"
                 onClick={closeSidebarOnMobile}
                 className={navClass}
               >
@@ -599,12 +599,12 @@ export default function HotelLayout() {
               </NavLink>
 
               <NavLink
-                to="/hotel/payment-request"
+                to="/property/payment-request"
                 onClick={closeSidebarOnMobile}
                 className={navClass}
               >
                 <IndianRupee className="w-4 h-4 shrink-0" />
-                <span>Payments Gateway</span>
+                <span>Payment Gateway</span>
               </NavLink>
             </>
           ) : (
@@ -655,11 +655,11 @@ export default function HotelLayout() {
             </button>
             <button
               type="button"
-              onClick={() => navigate('/hotel/room-chart')}
+              onClick={() => navigate('/property/room-chart')}
               title="Room Chart"
               aria-label="Room Chart"
               className={`w-9 h-9 rounded-lg border flex items-center justify-center cursor-pointer shrink-0 transition-colors ${
-                location.pathname === '/hotel/room-chart'
+                location.pathname === '/property/room-chart'
                   ? 'border-blue-500 bg-blue-50 text-blue-600'
                   : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-600'
               }`}
@@ -700,7 +700,7 @@ export default function HotelLayout() {
                               type="button"
                               onClick={() => {
                                 setSearchOpen(false);
-                                navigate('/hotel/reservations');
+                                navigate('/property/reservations');
                               }}
                               className="w-full px-3.5 py-2 text-left hover:bg-slate-50 flex items-center justify-between gap-2 cursor-pointer"
                             >
@@ -723,7 +723,7 @@ export default function HotelLayout() {
                               type="button"
                               onClick={() => {
                                 setSearchOpen(false);
-                                navigate('/hotel/rooms');
+                                navigate('/property/rooms');
                               }}
                               className="w-full px-3.5 py-2 text-left hover:bg-slate-50 flex items-center justify-between gap-2 cursor-pointer"
                             >
@@ -744,7 +744,7 @@ export default function HotelLayout() {
                               type="button"
                               onClick={() => {
                                 setSearchOpen(false);
-                                navigate('/hotel/rates');
+                                navigate('/property/rates');
                               }}
                               className="w-full px-3.5 py-2 text-left hover:bg-slate-50 flex items-center justify-between gap-2 cursor-pointer"
                             >
@@ -886,7 +886,7 @@ export default function HotelLayout() {
                         type="button"
                         onClick={() => {
                           setSwitcherOpen(false);
-                          navigate('/hotel/onboard');
+                          navigate('/property/onboard');
                         }}
                         className="w-full text-center text-xs font-semibold text-[#0E63C6] hover:underline cursor-pointer"
                       >
@@ -967,7 +967,7 @@ export default function HotelLayout() {
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 overflow-x-hidden">
+        <main className="flex-1 min-h-0 p-4 sm:p-6 overflow-y-auto overflow-x-hidden sidebar-scroll">
           <Suspense fallback={<PageContentSkeleton />}>
             <Outlet
               key={
