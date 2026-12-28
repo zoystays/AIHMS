@@ -136,16 +136,12 @@ def get_rates_grid(
     start_date: date = Query(default_factory=date.today),
     days: int = Query(default=14, ge=1, le=60),
     property_id: int | None = Query(default=None, ge=1),
+    _perm_user: User = Depends(require_permission("update_rates")),
     session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
     db: Session = Depends(get_db),
 ) -> RatesGridResponse:
     """Fetch room types, rate plans, daily availability, and daily rates for a date window."""
     _user, session_row = session_ctx
-    if "update_rates" not in get_effective_permissions(_user):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have permission to access this resource.",
-        )
     expire_tentative_bookings(db)
     active_prop_id = get_active_hotel_access_property_id(request, _user, session_row)
     prop = resolve_hotel_context(

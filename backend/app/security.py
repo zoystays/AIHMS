@@ -996,8 +996,8 @@ def require_permission(permission: str) -> Callable[[User], User]:
         if isinstance(user, SuperAdminUser):
             _HOTEL_TO_PLATFORM_PERM = {
                 "update_rooms": ("rooms.view", "rooms.edit"),
-                "update_rates": ("rooms.view", "rooms.edit"),
-                "bulk_update": ("rooms.edit",),
+                "update_rates": ("rates.view", "rates.edit", "rooms.view", "rooms.edit"),
+                "bulk_update": ("rooms.edit", "rates.edit"),
                 "live_bookings": ("bookings.view", "reservations.view"),
                 "create_reservation": ("reservations.edit", "bookings.view"),
                 "settings": ("settings.view", "settings.edit", "settings.manage"),

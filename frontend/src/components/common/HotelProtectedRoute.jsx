@@ -19,7 +19,7 @@ export default function HotelProtectedRoute() {
   }
 
   if (!canAccessHotelPortal) {
-    if (isAuthenticated && !isSuperAdminHotelMode) {
+    if (isAuthenticated) {
       return <Navigate to="/admin/hotels" replace />;
     }
     return <Navigate to="/login" replace state={{ from: location }} />;

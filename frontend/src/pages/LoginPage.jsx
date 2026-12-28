@@ -15,9 +15,10 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const from =
+  const rawFrom =
     (location.state?.from?.pathname || '/admin/dashboard') +
     (location.state?.from?.search || '');
+  const from = rawFrom.startsWith('/property') ? '/admin/dashboard' : rawFrom;
 
   if (!authLoading && isAuthenticated) {
     return <Navigate to={from} replace />;

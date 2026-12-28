@@ -125,10 +125,19 @@ export function AuthProvider({ children }) {
     let cancelled = false;
 
     const verifySessions = async () => {
-      const [saResult, hoResult] = await Promise.allSettled([
-        adminApi.fetchCurrentUser(),
-        hotelOwnerApi.fetchCurrentOwner(),
-      ]);
+      const saResult = await adminApi.fetchCurrentUser().then(
+        (value) => ({ status: 'fulfilled', value }),
+        (reason) => ({ status: 'rejected', reason })
+      );
+      const hasSaHotelMode = Boolean(
+        saResult.status === 'fulfilled' && saResult.value?.hotel_access?.is_super_admin_hotel_mode
+      );
+      const hoResult = hasSaHotelMode
+        ? { status: 'rejected', reason: null }
+        : await hotelOwnerApi.fetchCurrentOwner().then(
+            (value) => ({ status: 'fulfilled', value }),
+            (reason) => ({ status: 'rejected', reason })
+          );
 
       if (cancelled) return;
 

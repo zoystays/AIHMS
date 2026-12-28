@@ -1147,7 +1147,7 @@ def get_strict_hotel_owner_property(
     db: Session = Depends(get_db),
 ) -> tuple[User | SuperAdminUser, Property]:
     """Allow the respective Hotel Owner OR an active SUPER_ADMIN in Hotel Access mode."""
-    from app.security import get_active_hotel_access_property_id, get_current_session
+    from app.security import get_active_hotel_access_property_id, get_current_session, get_effective_permissions
 
     try:
         user, session_row = get_hotel_owner_session(request=request, db=db)
@@ -1164,10 +1164,12 @@ def get_strict_hotel_owner_property(
 
     user, session_row = get_current_session(request=request, db=db)
     user_status = getattr(user, "account_status", None) or getattr(user, "status", None)
-    if normalize_role(user.role) != "SUPER_ADMIN" or user_status != "active":
+    role_val = normalize_role(user.role)
+    is_authorized_admin = role_val == "ADMIN" and "hotels.access" in set(get_effective_permissions(user))
+    if (role_val != "SUPER_ADMIN" and not is_authorized_admin) or user_status != "active":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only the Hotel Owner or an active Super Admin in Hotel Access mode can manage hotel staff and roles.",
+            detail="Only the Hotel Owner, Super Admin, or authorized Admin in Hotel Access mode can manage hotel staff and roles.",
         )
     active_prop_id = get_active_hotel_access_property_id(request, user, session_row)
     if active_prop_id is None:

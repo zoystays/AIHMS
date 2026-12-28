@@ -694,7 +694,7 @@ def get_me(
         user, session_row = session_ctx
         hotel_access: HotelAccessContextOut | None = None
         active_prop_id = get_active_hotel_access_property_id(request, user, session_row)
-        if normalize_role(user.role) == "SUPER_ADMIN" and active_prop_id is not None:
+        if normalize_role(user.role) in ("SUPER_ADMIN", "ADMIN") and active_prop_id is not None:
             prop = db.scalar(select(Property).where(Property.id == active_prop_id))
             if prop is not None:
                 hotel_access = HotelAccessContextOut(
@@ -721,7 +721,7 @@ def get_me(
             if (not get_schema_capabilities(db).has_session_scope) or (session_row.session_scope == "core"):
                 hotel_access = None
                 active_prop_id = get_active_hotel_access_property_id(request, user, session_row)
-                if normalize_role(user.role) == "SUPER_ADMIN" and active_prop_id is not None:
+                if normalize_role(user.role) in ("SUPER_ADMIN", "ADMIN") and active_prop_id is not None:
                     prop = db.scalar(select(Property).where(Property.id == active_prop_id))
                     if prop is not None:
                         hotel_access = HotelAccessContextOut(
