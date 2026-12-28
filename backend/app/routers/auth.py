@@ -372,33 +372,47 @@ def login(
             )
         )
     )
+    staff_user = db.scalar(
+        select(HotelSubUser)
+        .options(selectinload(HotelSubUser.role))
+        .where(
+            or_(
+                func.lower(HotelSubUser.email) == identifier,
+                func.lower(HotelSubUser.username) == identifier,
+            )
+        )
+    )
+
+    from app.services.super_admin_users_service import authenticate_super_admin_user
 
     user_pw_ok = user is not None and verify_password(payload.password, user.password_hash)
     sub_pw_ok = sub_user is not None and verify_password(payload.password, sub_user.password_hash)
+    hotel_staff_pw_ok = staff_user is not None and verify_password(payload.password, staff_user.password_hash)
+    sa_user = authenticate_super_admin_user(db, identifier=identifier, password=payload.password)
+    sa_pw_ok = sa_user is not None and not (
+        user_pw_ok and user is not None and sa_user.legacy_user_id == user.id
+    )
 
-    user_source = "users"
-    if not user_pw_ok:
-        from app.services.super_admin_users_service import authenticate_super_admin_user
-
-        sa_user = authenticate_super_admin_user(db, identifier=identifier, password=payload.password)
-        if sa_user is not None:
-            if sa_user.legacy_user_id is not None:
-                legacy_u = db.get(User, sa_user.legacy_user_id)
-                if legacy_u is not None:
-                    user = legacy_u
-                    user_pw_ok = True
-            else:
-                user = sa_user
-                user_pw_ok = True
-                user_source = "super_admin_users"
-
-    if user_pw_ok and sub_pw_ok:
+    if sum([bool(user_pw_ok), bool(sa_pw_ok), bool(sub_pw_ok), bool(hotel_staff_pw_ok)]) > 1:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Account resolution is ambiguous. Please sign in with your unique email address.",
         )
 
-    if not user_pw_ok and not sub_pw_ok:
+    user_source = "users"
+    if sa_pw_ok:
+        assert sa_user is not None
+        if sa_user.legacy_user_id is not None:
+            legacy_u = db.get(User, sa_user.legacy_user_id)
+            if legacy_u is not None:
+                user = legacy_u
+                user_pw_ok = True
+        else:
+            user = sa_user
+            user_pw_ok = True
+            user_source = "super_admin_users"
+
+    if not user_pw_ok and not sub_pw_ok and not hotel_staff_pw_ok:
         record_failed_login(request, identifier)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -408,8 +422,7 @@ def login(
     if user_pw_ok:
         assert user is not None
         role_val = normalize_role(user.role)
-        # Login Page 1 allowlist: SUPER_ADMIN and ADMIN only; reject hotel roles generically.
-        if role_val not in ("SUPER_ADMIN", "ADMIN"):
+        if role_val not in ("SUPER_ADMIN", "ADMIN", "HOTEL_OWNER"):
             record_failed_login(request, identifier)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -425,6 +438,29 @@ def login(
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Your account is {acc_status}. Contact an administrator.",
+            )
+
+        if role_val == "HOTEL_OWNER":
+            clear_login_attempts(request, identifier)
+            token, max_age, refresh_token, refresh_max_age, _jti = create_session_pair(
+                db, user, remember_me=payload.remember_me, session_scope="hotel_owner"
+            )
+            _set_auth_cookie_pair(
+                request,
+                response,
+                access_cookie_name=HOTEL_OWNER_SESSION_COOKIE_NAME,
+                refresh_cookie_name=HOTEL_OWNER_REFRESH_COOKIE_NAME,
+                access_token=token,
+                access_max_age=max_age,
+                refresh_token=refresh_token,
+                refresh_max_age=refresh_max_age,
+            )
+            response.headers["Cache-Control"] = "no-store"
+            return UnifiedLoginResponse(
+                message="Hotel login successful.",
+                account_type=role_val,  # type: ignore[arg-type]
+                redirect_to="/property/dashboard",
+                user=_serialize_user(user, db=db),
             )
 
         from app.models import SuperAdminUser
@@ -527,6 +563,63 @@ def login(
             account_type="SUPER_ADMIN",
             redirect_to="/admin/dashboard",
             user=_serialize_user(user, db=db),
+        )
+
+    if hotel_staff_pw_ok:
+        assert staff_user is not None
+        if staff_user.account_status != "active":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    f"Your hotel staff account is {staff_user.account_status}. "
+                    "Contact the Hotel Owner."
+                ),
+            )
+        prop = db.get(Property, staff_user.property_id)
+        if prop is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your assigned property could not be found.",
+            )
+        if not staff_user.role or not staff_user.role.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your assigned hotel role is inactive.",
+            )
+        clear_login_attempts(request, identifier)
+        token, max_age, refresh_token, refresh_max_age = create_hotel_staff_session_pair(
+            db, staff_user, remember_me=payload.remember_me
+        )
+        _set_auth_cookie_pair(
+            request,
+            response,
+            access_cookie_name=HOTEL_STAFF_SESSION_COOKIE_NAME,
+            refresh_cookie_name=HOTEL_STAFF_REFRESH_COOKIE_NAME,
+            access_token=token,
+            access_max_age=max_age,
+            refresh_token=refresh_token,
+            refresh_max_age=refresh_max_age,
+        )
+        perms = compute_hotel_effective_permissions(db, staff_user.id, staff_user.role_id)
+        record_sub_user_audit(
+            db,
+            system_scope="hotel",
+            property_id=prop.id,
+            actor_type="hotel_sub_user",
+            actor_id=staff_user.id,
+            actor_identifier=staff_user.email,
+            action="hotel_sub_user.login",
+            target_type="hotel_sub_user",
+            target_id=staff_user.id,
+            request=request,
+        )
+        db.commit()
+        response.headers["Cache-Control"] = "no-store"
+        return UnifiedLoginResponse(
+            message="Signed in to Hotel Staff portal.",
+            account_type="hotel_sub_user",
+            redirect_to="/property/staff/dashboard",
+            hotel_staff_user=_serialize_hotel_staff(staff_user, staff_user.role, prop, perms),
         )
 
     assert sub_user is not None

@@ -18,7 +18,7 @@ export default function AdminLayout() {
   const outletContext = useMemo(() => ({ searchQuery }), [searchQuery]);
 
   return (
-    <div className="min-h-screen flex bg-[#F7F9FC] text-slate-900">
+    <div className="h-screen overflow-hidden flex bg-[#F7F9FC] text-slate-900">
       <Sidebar
         isOpen={sidebarOpen}
         onClose={handleCloseSidebar}
@@ -32,7 +32,7 @@ export default function AdminLayout() {
           onSearchChange={setSearchQuery}
         />
 
-        <main className="flex-1 p-4 sm:p-6 overflow-x-hidden">
+        <main className="flex-1 min-h-0 p-4 sm:p-6 overflow-y-auto overflow-x-hidden sidebar-scroll">
           <Suspense fallback={<PageContentSkeleton />}>
             <Outlet context={outletContext} />
           </Suspense>

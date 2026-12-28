@@ -1142,18 +1142,47 @@ def require_hotel_staff_permission(permission: str) -> Callable:
 
 
 def get_strict_hotel_owner_property(
+    request: Request,
     property_id: int | None = Query(default=None),
-    session_ctx: tuple[User, AuthSession] = Depends(get_hotel_owner_session),
     db: Session = Depends(get_db),
-) -> tuple[User, Property]:
-    """Allow ONLY the respective Hotel Owner (never Super Admin Hotel Access Mode or staff)."""
-    user, session_row = session_ctx
-    if normalize_role(user.role) != "HOTEL_OWNER":
+) -> tuple[User | SuperAdminUser, Property]:
+    """Allow the respective Hotel Owner OR an active SUPER_ADMIN in Hotel Access mode."""
+    from app.security import get_active_hotel_access_property_id, get_current_session
+
+    try:
+        user, session_row = get_hotel_owner_session(request=request, db=db)
+        if normalize_role(user.role) != "HOTEL_OWNER":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the Hotel Owner can manage hotel staff and roles.",
+            )
+        prop = resolve_hotel_context(db, user, session_row, property_id, active_property_id=None)
+        return user, prop
+    except HTTPException as owner_exc:
+        if owner_exc.status_code != status.HTTP_401_UNAUTHORIZED:
+            raise
+
+    user, session_row = get_current_session(request=request, db=db)
+    user_status = getattr(user, "account_status", None) or getattr(user, "status", None)
+    if normalize_role(user.role) != "SUPER_ADMIN" or user_status != "active":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only the Hotel Owner can manage hotel staff and roles.",
+            detail="Only the Hotel Owner or an active Super Admin in Hotel Access mode can manage hotel staff and roles.",
         )
-    prop = resolve_hotel_context(db, user, session_row, property_id, active_property_id=None)
+    active_prop_id = get_active_hotel_access_property_id(request, user, session_row)
+    if active_prop_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Active Hotel Access property context is required.",
+        )
+    if property_id is not None and int(property_id) != int(active_prop_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cross-property access is denied.",
+        )
+    prop = db.get(Property, int(active_prop_id))
+    if prop is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Property not found.")
     return user, prop
 
 

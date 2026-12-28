@@ -35,7 +35,17 @@ export default function LoginPage() {
     setLoading(true);
     try {
       const res = await login(email.trim(), password, rememberMe);
-      if (res?.account_type === 'platform_sub_user') {
+      if (res?.account_type === 'HOTEL_OWNER') {
+        const nextPath = location.state?.from?.pathname?.startsWith('/property')
+          ? location.state.from.pathname + (location.state.from.search || '')
+          : res.redirect_to || '/property/dashboard';
+        navigate(nextPath, { replace: true });
+      } else if (res?.account_type === 'hotel_sub_user') {
+        const nextPath = location.state?.from?.pathname?.startsWith('/property/staff')
+          ? location.state.from.pathname + (location.state.from.search || '')
+          : res.redirect_to || '/property/staff/dashboard';
+        navigate(nextPath, { replace: true });
+      } else if (res?.account_type === 'platform_sub_user') {
         navigate('/admin/dashboard', { replace: true });
       } else {
         navigate(from, { replace: true });

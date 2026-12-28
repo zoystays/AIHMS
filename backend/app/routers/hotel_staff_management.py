@@ -28,6 +28,12 @@ from app.services.sub_users import (
     slugify_role_name,
 )
 
+def _actor_meta(owner):
+    if owner.__class__.__name__ == 'SuperAdminUser':
+        return 'super_admin', getattr(owner, 'legacy_user_id', None)
+    return 'hotel_owner', owner.id
+
+
 router = APIRouter(
     prefix="/api/hotel-owner",
     tags=["Hotel Owner Staff Management"],
@@ -246,7 +252,7 @@ def create_hotel_role(
         slug=slug,
         description=payload.description.strip(),
         is_active=payload.is_active,
-        created_by_user_id=owner.id,
+        created_by_user_id=_actor_meta(owner)[1],
     )
     db.add(role)
     db.flush()
@@ -454,7 +460,7 @@ def create_hotel_staff(
     sub_user = HotelSubUser(
         property_id=prop.id,
         role_id=role.id,
-        created_by_user_id=owner.id,
+        created_by_user_id=_actor_meta(owner)[1],
         full_name=payload.full_name.strip(),
         username=username_clean,
         email=email_clean,

@@ -148,11 +148,11 @@ export default function App() {
             <Route path="/hotel/*" element={<HotelToPropertyRedirect />} />
 
             {/* Separate Property Admin / Property Owner Routes */}
-            <Route path="/property/login" element={<HotelLoginPage />} />
+            <Route path="/property/login" element={<Navigate to="/login" replace />} />
             <Route path="/property/onboard" element={<OnboardPropertyPage />} />
             <Route
               path="/property/staff/login"
-              element={<Navigate to="/property/login" replace />}
+              element={<Navigate to="/login" replace />}
             />
             <Route
               element={

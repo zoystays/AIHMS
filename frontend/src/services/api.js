@@ -170,7 +170,7 @@ function resolvePortalForRequest(endpoint) {
   }
   try {
     const pathname = window.location?.pathname || '';
-    if (pathname.startsWith('/hotel')) {
+    if (pathname.startsWith('/property') || pathname.startsWith('/hotel')) {
       const saHotelMode = window.sessionStorage?.getItem('aihms_sa_hotel_mode') === '1';
       return saHotelMode ? 'super_admin' : 'hotel_owner';
     }
