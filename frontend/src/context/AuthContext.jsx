@@ -98,6 +98,30 @@ export function AuthProvider({ children }) {
   }, [clearSuperAdminSession, clearHotelOwnerSession]);
 
   useEffect(() => {
+    const role = String(superAdminUser?.role || '').toUpperCase();
+    if (role !== 'ADMIN') return undefined;
+
+    const syncAdminPermissions = () => {
+      if (document.visibilityState && document.visibilityState !== 'visible') return;
+      adminApi
+        .fetchCurrentUser()
+        .then((res) => {
+          if (res?.authenticated && res?.user) {
+            setSuperAdminUser(res.user);
+          }
+        })
+        .catch(() => {});
+    };
+
+    window.addEventListener('focus', syncAdminPermissions);
+    document.addEventListener('visibilitychange', syncAdminPermissions);
+    return () => {
+      window.removeEventListener('focus', syncAdminPermissions);
+      document.removeEventListener('visibilitychange', syncAdminPermissions);
+    };
+  }, [superAdminUser?.role]);
+
+  useEffect(() => {
     let cancelled = false;
 
     const verifySessions = async () => {
@@ -172,6 +196,25 @@ export function AuthProvider({ children }) {
       };
     }
 
+    if (result?.account_type === 'HOTEL_OWNER' && result?.user) {
+      setHotelOwnerUser(result.user);
+      setHotelAccess(null);
+      updateSaHotelMode(false);
+      return {
+        account_type: 'HOTEL_OWNER',
+        redirect_to: result.redirect_to || '/property/dashboard',
+        user: result.user,
+      };
+    }
+
+    if (result?.account_type === 'hotel_sub_user' && result?.hotel_staff_user) {
+      return {
+        account_type: 'hotel_sub_user',
+        redirect_to: result.redirect_to || '/property/staff/dashboard',
+        hotel_staff_user: result.hotel_staff_user,
+      };
+    }
+
     const authenticatedUser = result?.user || null;
 
     if (!isAuthorizedSuperAdmin(authenticatedUser)) {
@@ -203,6 +246,25 @@ export function AuthProvider({ children }) {
     if (result?.account_type === 'hotel_sub_user' && result?.hotel_staff_user) {
       setHotelOwnerUser(null);
       updateSaHotelMode(false);
+      return {
+        account_type: 'hotel_sub_user',
+        redirect_to: result.redirect_to || '/property/staff/dashboard',
+        hotel_staff_user: result.hotel_staff_user,
+      };
+    }
+
+    if (result?.account_type === 'HOTEL_OWNER' && result?.user) {
+      setHotelOwnerUser(result.user);
+      setHotelAccess(null);
+      updateSaHotelMode(false);
+      return {
+        account_type: 'HOTEL_OWNER',
+        redirect_to: result.redirect_to || '/property/dashboard',
+        user: result.user,
+      };
+    }
+
+    if (result?.account_type === 'hotel_sub_user' && result?.hotel_staff_user) {
       return {
         account_type: 'hotel_sub_user',
         redirect_to: result.redirect_to || '/property/staff/dashboard',
@@ -298,7 +360,7 @@ export function AuthProvider({ children }) {
 
   const logout = useCallback(async (portalOverride) => {
     const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
-    const isHotelPath = pathname.startsWith('/hotel');
+    const isHotelPath = pathname.startsWith('/property') || pathname.startsWith('/hotel');
     const saHotelActive = Boolean(
       isAuthorizedSuperAdmin(superAdminUser) &&
         hotelAccess?.is_super_admin_hotel_mode &&
@@ -325,7 +387,7 @@ export function AuthProvider({ children }) {
 
   const clearMustChangePassword = useCallback(() => {
     const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
-    if (pathname.startsWith('/hotel')) {
+    if (pathname.startsWith('/property') || pathname.startsWith('/hotel')) {
       setHotelOwnerUser((prev) => (prev ? { ...prev, must_change_password: false } : prev));
     } else {
       setSuperAdminUser((prev) => (prev ? { ...prev, must_change_password: false } : prev));
@@ -343,7 +405,7 @@ export function AuthProvider({ children }) {
 
   const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
   const activeUser = useMemo(() => {
-    if (pathname.startsWith('/hotel')) {
+    if (pathname.startsWith('/property') || pathname.startsWith('/hotel')) {
       if (isSuperAdminHotelMode) {
         return superAdminUser;
       }
