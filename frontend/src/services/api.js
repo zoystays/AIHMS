@@ -794,7 +794,131 @@ export const hotelOwnerApi = {
   async getRoomChart({ startDate, days = 15 } = {}) {
     const params = new URLSearchParams({ days: String(days) });
     if (startDate) params.set('start_date', startDate);
-    return request(withOwnerProperty(`/hotel-admin/room-chart?${params.toString()}`));
+    return request(withOwnerProperty(`/hotel-admin/room-chart?${params.toString()}`), {
+      cache: 'no-store',
+    });
+  },
+
+  async getRoomBlocks() {
+    return request(withOwnerProperty('/rooms/blocks'));
+  },
+
+  async createRoomBlock(payload) {
+    return request(withOwnerProperty('/rooms/blocks'), {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteRoomBlock(blockId) {
+    return request(withOwnerProperty(`/rooms/blocks/${encodeURIComponent(blockId)}`), {
+      method: 'DELETE',
+    });
+  },
+
+  async getBookingConfirmation(bookingId) {
+    return request(withOwnerProperty(`/hotel-admin/bookings/${encodeURIComponent(bookingId)}/confirmation`));
+  },
+
+  async getBookingRemarks(bookingId) {
+    return request(withOwnerProperty(`/hotel-admin/bookings/${encodeURIComponent(bookingId)}/remarks`));
+  },
+
+  async addBookingRemark(bookingId, payload) {
+    return request(withOwnerProperty(`/hotel-admin/bookings/${encodeURIComponent(bookingId)}/remarks`), {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateBookingThrough(bookingId, bookingThrough) {
+    return request(withOwnerProperty(`/hotel-admin/bookings/${encodeURIComponent(bookingId)}/booking-through`), {
+      method: 'PATCH',
+      body: JSON.stringify({ booking_through: bookingThrough }),
+    });
+  },
+
+  async getBookingGuests(bookingId) {
+    return request(withOwnerProperty(`/hotel-admin/bookings/${encodeURIComponent(bookingId)}/guests`));
+  },
+
+  async addBookingGuest(bookingId, payload) {
+    return request(withOwnerProperty(`/hotel-admin/bookings/${encodeURIComponent(bookingId)}/guests`), {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateBookingGuest(bookingId, guestId, payload) {
+    return request(
+      withOwnerProperty(`/hotel-admin/bookings/${encodeURIComponent(bookingId)}/guests/${encodeURIComponent(guestId)}`),
+      { method: 'PUT', body: JSON.stringify(payload) }
+    );
+  },
+
+  async deleteBookingGuest(bookingId, guestId) {
+    return request(
+      withOwnerProperty(`/hotel-admin/bookings/${encodeURIComponent(bookingId)}/guests/${encodeURIComponent(guestId)}`),
+      { method: 'DELETE' }
+    );
+  },
+
+  async uploadGuestPhoto(bookingId, guestId, file, consent) {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('consent', consent ? 'true' : 'false');
+    const res = await fetch(`/api${withOwnerProperty(`/hotel-admin/bookings/${encodeURIComponent(bookingId)}/guests/${encodeURIComponent(guestId)}/photo`)}`, {
+      method: 'POST',
+      body: fd,
+      credentials: 'include',
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err?.detail || 'Failed to upload guest photo.');
+    }
+    return res.json();
+  },
+
+  async deleteGuestPhoto(bookingId, guestId) {
+    return request(
+      withOwnerProperty(`/hotel-admin/bookings/${encodeURIComponent(bookingId)}/guests/${encodeURIComponent(guestId)}/photo`),
+      { method: 'DELETE' }
+    );
+  },
+
+  async uploadGuestDocument(bookingId, guestId, file, docType, consent, docNumberMasked = '') {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('doc_type', docType);
+    fd.append('consent', consent ? 'true' : 'false');
+    if (docNumberMasked) fd.append('doc_number_masked', docNumberMasked);
+    const res = await fetch(`/api${withOwnerProperty(`/hotel-admin/bookings/${encodeURIComponent(bookingId)}/guests/${encodeURIComponent(guestId)}/documents`)}`, {
+      method: 'POST',
+      body: fd,
+      credentials: 'include',
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err?.detail || 'Failed to upload identity document.');
+    }
+    return res.json();
+  },
+
+  async deleteGuestDocument(bookingId, guestId, docId) {
+    return request(
+      withOwnerProperty(
+        `/hotel-admin/bookings/${encodeURIComponent(bookingId)}/guests/${encodeURIComponent(guestId)}/documents/${encodeURIComponent(docId)}`
+      ),
+      { method: 'DELETE' }
+    );
+  },
+
+  guestPhotoUrl(bookingId, guestId) {
+    return `/api${withOwnerProperty(`/hotel-admin/bookings/${encodeURIComponent(bookingId)}/guests/${encodeURIComponent(guestId)}/photo`)}`;
+  },
+
+  guestDocumentUrl(bookingId, guestId, docId) {
+    return `/api${withOwnerProperty(`/hotel-admin/bookings/${encodeURIComponent(bookingId)}/guests/${encodeURIComponent(guestId)}/documents/${encodeURIComponent(docId)}`)}`;
   },
 
   async getMasterRatePlans() {
@@ -1075,6 +1199,28 @@ export const platformManagementApi = {
     });
     invalidateApiCache('/super-admin/sub-users');
     return res;
+  },
+
+  async getHotelSubscription(propertyId) {
+    return request(`/super-admin/hotels/${encodeURIComponent(propertyId)}/subscription`);
+  },
+
+  async activateHotelSubscription(propertyId, payload) {
+    return request(`/super-admin/hotels/${encodeURIComponent(propertyId)}/subscription/activate`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async extendHotelSubscription(propertyId, payload) {
+    return request(`/super-admin/hotels/${encodeURIComponent(propertyId)}/subscription/extend`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getHotelSubscriptionAudit(propertyId) {
+    return request(`/super-admin/hotels/${encodeURIComponent(propertyId)}/subscription/audit`);
   },
 
   async getAuditLogs() {

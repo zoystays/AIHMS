@@ -13,6 +13,7 @@ from app.security import (
     get_active_hotel_access_property_id,
     get_current_session,
     get_effective_permissions,
+    require_permission,
     resolve_hotel_context,
 )
 from app.services.aiosell import check_sandbox_property_guard, push_dated_inventory_updates
@@ -353,16 +354,32 @@ def list_room_blocks(
     stmt = select(RoomBlock).where(RoomBlock.property_id == prop.id)
     if status_filter != "all":
         stmt = stmt.where(RoomBlock.status == status_filter)
+    from app.models import PhysicalRoom
+
     blocks = list(db.scalars(stmt.order_by(RoomBlock.start_date.asc(), RoomBlock.id.desc())))
+    pr_ids = {getattr(b, "physical_room_id", None) for b in blocks if getattr(b, "physical_room_id", None) is not None}
+    pr_map = (
+        {
+            pr.id: pr.room_number
+            for pr in db.scalars(
+                select(PhysicalRoom).where(PhysicalRoom.property_id == prop.id, PhysicalRoom.id.in_(pr_ids))
+            )
+        }
+        if pr_ids
+        else {}
+    )
     out: list[RoomBlockOut] = []
     for blk in blocks:
         rt = room_types.get(blk.room_type_id)
+        pr_id = getattr(blk, "physical_room_id", None)
         out.append(
             RoomBlockOut(
                 id=blk.id,
                 property_id=blk.property_id,
                 room_type_id=_rt_code(rt) if rt else str(blk.room_type_id),
                 room_name=rt.name if rt else f"Room #{blk.room_type_id}",
+                physical_room_id=pr_id,
+                room_number=pr_map.get(pr_id) if pr_id is not None else None,
                 quantity=blk.quantity,
                 start_date=blk.start_date,
                 end_date=blk.end_date,
@@ -381,28 +398,43 @@ def list_room_blocks(
 def create_property_room_block(
     payload: RoomBlockCreateRequest,
     request: Request,
+    _perm: User = Depends(require_permission("update_rooms")),
     session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
     db: Session = Depends(get_db),
 ) -> RoomBlockOut:
     """Block rooms for a room category and date range within the authenticated property."""
     _user, session_row = session_ctx
-    if "update_rooms" not in get_effective_permissions(_user):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have permission to access this resource.",
-        )
     active_prop_id = get_active_hotel_access_property_id(request, _user, session_row)
     prop = resolve_hotel_context(
         db, _user, session_row, payload.property_id, active_property_id=active_prop_id
     )
     room_types = list(db.scalars(select(RoomType).where(RoomType.property_id == prop.id)))
     rooms_by_code = {_rt_code(rt): rt for rt in room_types}
-    room = rooms_by_code.get(payload.room_type_id)
-    if room is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Unknown room type '{payload.room_type_id}'.",
+    physical_room_id = getattr(payload, "physical_room_id", None)
+    if physical_room_id is not None:
+        from app.models import PhysicalRoom
+
+        pr = db.scalar(
+            select(PhysicalRoom).where(
+                PhysicalRoom.id == int(physical_room_id),
+                PhysicalRoom.property_id == prop.id,
+            )
         )
+        if pr is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Physical room not found for this property.",
+            )
+        room = next((rt for rt in room_types if rt.id == pr.room_type_id), None)
+        if room is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Room type not found.")
+    else:
+        room = rooms_by_code.get(payload.room_type_id)
+        if room is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Unknown room type '{payload.room_type_id}'.",
+            )
 
     blk = create_room_block(
         db,
@@ -414,6 +446,7 @@ def create_property_room_block(
         end_date=payload.end_date,
         reason=payload.reason,
         notes=payload.notes,
+        physical_room_id=physical_room_id,
         request=request,
     )
     return RoomBlockOut(
@@ -478,21 +511,18 @@ def unblock_property_rooms(
     )
 
 
+@router.delete("/blocks/{block_id}", response_model=RoomBlockOut)
 @router.post("/blocks/{block_id}/release", response_model=RoomBlockOut)
 def release_property_room_block(
     block_id: int,
     request: Request,
     property_id: int | None = Query(default=None, ge=1),
     session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+    _perm_user: User = Depends(require_permission("update_rooms")),
     db: Session = Depends(get_db),
 ) -> RoomBlockOut:
     """Release an active room block and restore eligible inventory."""
     _user, session_row = session_ctx
-    if "update_rooms" not in get_effective_permissions(_user):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have permission to access this resource.",
-        )
     active_prop_id = get_active_hotel_access_property_id(request, _user, session_row)
     prop = resolve_hotel_context(
         db, _user, session_row, property_id, active_property_id=active_prop_id

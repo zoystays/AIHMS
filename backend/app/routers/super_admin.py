@@ -31,6 +31,7 @@ from app.models import (
 from app.schemas import HotelApprovalUpdateRequest
 from app.services.onboarding import extract_original_meal_plan
 from app.security import (
+    require_permission,
     HOTEL_ACCESS_COOKIE_NAME,
     cookie_security_params,
     create_hotel_access_token,
@@ -1157,3 +1158,104 @@ def get_master_rate_plans() -> dict[str, Any]:
         "page_size": page_size,
         "logs": paged,
     }
+
+
+from app.schemas import (
+    HotelSubscriptionActivateRequest,
+    HotelSubscriptionAuditOut,
+    HotelSubscriptionExtendRequest,
+)
+
+
+@router.get("/hotels/{property_id}/subscription")
+def get_hotel_subscription(
+    property_id: int,
+    _actor: User = Depends(require_permission("subscriptions.view")),
+    db: Session = Depends(get_db),
+):
+    """Return subscription summary for a hotel."""
+    from app.services.subscription_service import get_hotel_subscription_summary
+
+    prop = db.get(Property, property_id)
+    if prop is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Property not found.")
+    return get_hotel_subscription_summary(db, property_id)
+
+
+@router.post("/hotels/{property_id}/subscription/activate")
+def activate_hotel_subscription(
+    property_id: int,
+    payload: HotelSubscriptionActivateRequest,
+    actor: User = Depends(require_permission("subscriptions.manage")),
+    db: Session = Depends(get_db),
+):
+    """Activate a hotel subscription for N calendar months."""
+    from app.services.subscription_service import (
+        activate_or_extend_subscription,
+        evaluate_subscription_summary,
+    )
+
+    prop = db.get(Property, property_id)
+    if prop is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Property not found.")
+    sub = activate_or_extend_subscription(
+        db,
+        property_id=property_id,
+        months=payload.months,
+        action="activated",
+        reason=payload.reason.strip(),
+        actor_user_id=actor.id,
+        actor_identifier=actor.email or actor.username,
+    )
+    return evaluate_subscription_summary(sub)
+
+
+@router.post("/hotels/{property_id}/subscription/extend")
+def extend_hotel_subscription(
+    property_id: int,
+    payload: HotelSubscriptionExtendRequest,
+    actor: User = Depends(require_permission("subscriptions.manage")),
+    db: Session = Depends(get_db),
+):
+    """Extend or renew a hotel subscription, preserving start_date."""
+    from app.services.subscription_service import (
+        activate_or_extend_subscription,
+        evaluate_subscription_summary,
+    )
+
+    prop = db.get(Property, property_id)
+    if prop is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Property not found.")
+    sub = activate_or_extend_subscription(
+        db,
+        property_id=property_id,
+        months=payload.months,
+        action="extended",
+        reason=payload.reason.strip(),
+        actor_user_id=actor.id,
+        actor_identifier=actor.email or actor.username,
+    )
+    return evaluate_subscription_summary(sub)
+
+
+@router.get("/hotels/{property_id}/subscription/audit", response_model=list[HotelSubscriptionAuditOut])
+def list_hotel_subscription_audit(
+    property_id: int,
+    _actor: User = Depends(require_permission("subscriptions.view")),
+    db: Session = Depends(get_db),
+):
+    """List subscription audit history for a hotel."""
+    from app.models import HotelSubscriptionAuditLog
+    from app.services.subscription_service import has_subscription_tables
+
+    if not has_subscription_tables(db):
+        return []
+    rows = list(
+        db.scalars(
+            select(HotelSubscriptionAuditLog)
+            .where(HotelSubscriptionAuditLog.property_id == property_id)
+            .order_by(HotelSubscriptionAuditLog.id.desc())
+            .limit(50)
+        )
+    )
+    return rows

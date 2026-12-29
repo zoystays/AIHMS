@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db, get_schema_capabilities
+from app.services.subscription_service import ensure_active_hotel_subscription
 from app.models import AuthSession, HotelOwnership, Property, User
 
 SESSION_COOKIE_NAME = "aihms_session"
@@ -876,6 +877,7 @@ def resolve_hotel_context(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access denied for requested property.",
             )
+        ensure_active_hotel_subscription(db, user, prop.id)
         return prop
 
     if role_norm == "HOTEL_OWNER":
@@ -900,6 +902,7 @@ def resolve_hotel_context(
                     else "This property has been rejected and cannot open the operational dashboard."
                 )
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+            ensure_active_hotel_subscription(db, user, matched.id)
             return matched
         approved_owned = [p for p in owned if get_property_approval_status(db, p) == "approved"]
         if not approved_owned:
@@ -910,6 +913,7 @@ def resolve_hotel_context(
                 else "No approved property is available for operational access."
             )
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+        ensure_active_hotel_subscription(db, user, approved_owned[0].id)
         return approved_owned[0]
 
     if role_norm in ("HOTEL_ADMIN_USER", "HOTEL_USER"):
@@ -934,6 +938,7 @@ def resolve_hotel_context(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access denied for requested property.",
             )
+        ensure_active_hotel_subscription(db, user, prop.id)
         return prop
 
     raise HTTPException(

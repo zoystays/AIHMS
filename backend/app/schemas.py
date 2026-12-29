@@ -174,6 +174,7 @@ class RoomBlockCreateRequest(BaseModel):
 
     property_id: int | None = Field(default=None, ge=1)
     room_type_id: str = Field(..., min_length=1, max_length=50)
+    physical_room_id: int | None = Field(default=None, ge=1)
     quantity: int = Field(..., ge=1, le=500)
     start_date: date
     end_date: date
@@ -188,6 +189,8 @@ class RoomBlockOut(BaseModel):
     property_id: int
     room_type_id: str
     room_name: str
+    physical_room_id: int | None = None
+    room_number: str | None = None
     quantity: int
     start_date: date
     end_date: date
@@ -204,6 +207,7 @@ class RoomBlockUnblockRequest(BaseModel):
 
     property_id: int | None = Field(default=None, ge=1)
     room_type_id: str = Field(..., min_length=1, max_length=50)
+    physical_room_id: int | None = Field(default=None, ge=1)
     quantity: int = Field(..., ge=1, le=500)
     start_date: date
     end_date: date | None = None
@@ -664,6 +668,7 @@ class HotelApprovalUpdateRequest(BaseModel):
 
 
 class AuthUserOut(BaseModel):
+    subscription: HotelSubscriptionSummary | None = None
     """Authenticated user representation returned to the frontend (never includes password_hash)."""
 
     id: int
@@ -1005,6 +1010,8 @@ class InventoryRestrictionOut(BaseModel):
 
     room_type_id: str
     room_name: str
+    physical_room_id: int | None = None
+    room_number: str | None = None
     stay_date: date
     stop_sell: bool
     close_on_arrival: bool
@@ -1019,3 +1026,44 @@ class RestrictionLogsResponse(BaseModel):
 
     rate_restrictions: list[DailyRestrictionOut]
     inventory_restrictions: list[InventoryRestrictionOut]
+
+
+class HotelSubscriptionSummary(BaseModel):
+    """Subscription status summary returned in auth and Super Admin hotel responses."""
+
+    status: str
+    start_date: date | None = None
+    expiry_date: date | None = None
+    is_active: bool = False
+    days_remaining: int = 0
+
+
+class HotelSubscriptionActivateRequest(BaseModel):
+    """Payload to activate or set a hotel subscription."""
+
+    months: int = Field(default=1, ge=1, le=60)
+    reason: str = Field(default="", max_length=255)
+
+
+class HotelSubscriptionExtendRequest(BaseModel):
+    """Payload to extend/renew a hotel subscription."""
+
+    months: int = Field(default=1, ge=1, le=60)
+    reason: str = Field(default="", max_length=255)
+
+
+class HotelSubscriptionAuditOut(BaseModel):
+    """Audit log entry for hotel subscription changes."""
+
+    id: int
+    subscription_id: int
+    property_id: int
+    action: str
+    previous_expiry_date: date | None = None
+    new_expiry_date: date | None = None
+    previous_status: str | None = None
+    new_status: str | None = None
+    reason: str | None = None
+    changed_by_user_id: int | None = None
+    changed_by_identifier: str | None = None
+    created_at: datetime

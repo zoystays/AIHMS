@@ -4,6 +4,7 @@ import { CheckCircle2, Save } from 'lucide-react';
 import { hotelOwnerApi } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import StatusBadge from '../../components/common/StatusBadge';
+import BookingConfirmationModal from '../../components/hotel/BookingConfirmationModal';
 import { PageContentSkeleton } from '../../components/common/Skeleton';
 
 function PageState({ loading, error, showHotelsLink = false, children }) {
@@ -545,6 +546,7 @@ export function HotelReservationsPage() {
   const [searchParams] = useSearchParams();
   const [search, setSearch] = useState(() => searchParams.get('search') || '');
   const [bookings, setBookings] = useState([]);
+  const [activeBooking, setActiveBooking] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -603,7 +605,11 @@ export function HotelReservationsPage() {
                 ) : (
                   filteredBookings.map((b) => (
                     <tr key={b.id}>
-                      <td className="py-3 px-4 font-semibold text-[#1D63C6]">#{b.booking_id}</td>
+                      <td className="py-3 px-4 font-semibold text-[#1D63C6]">
+                        <button type="button" onClick={() => setActiveBooking(b)} className="hover:underline">
+                          #{b.booking_id}
+                        </button>
+                      </td>
                       <td className="py-3 px-4">{b.channel}</td>
                       <td className="py-3 px-4 text-slate-600">{b.checkin_date}</td>
                       <td className="py-3 px-4 text-slate-600">{b.checkout_date}</td>
@@ -621,6 +627,13 @@ export function HotelReservationsPage() {
           </div>
         </div>
       </PageState>
+      {activeBooking && (
+        <BookingConfirmationModal
+          booking={activeBooking}
+          property={null}
+          onClose={() => setActiveBooking(null)}
+        />
+      )}
     </div>
   );
 }

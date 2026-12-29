@@ -1612,14 +1612,18 @@ def get_hotel_room_chart(
             )
             .order_by(RoomBlock.start_date.asc(), RoomBlock.id.asc())
         ).all()
+        pr_num_by_id = {pr.id: pr.room_number for pr in physical_rooms}
         for blk in blocks:
+            pr_id = getattr(blk, "physical_room_id", None)
             block_payload.append(
                 {
                     "id": blk.id,
                     "room_type_id": blk.room_type_id,
+                    "physical_room_id": pr_id,
+                    "room_number": pr_num_by_id.get(pr_id) if pr_id is not None else None,
                     "start_date": blk.start_date.isoformat(),
                     "end_date": blk.end_date.isoformat(),
-                    "blocked_rooms": int(blk.blocked_rooms or 1),
+                    "blocked_rooms": int(blk.quantity or 1),
                     "reason": blk.reason or "Blocked",
                 }
             )

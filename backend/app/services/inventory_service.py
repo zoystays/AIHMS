@@ -206,6 +206,7 @@ def create_room_block(
     end_date: date,
     reason: str,
     notes: str = "",
+    physical_room_id: int | None = None,
     request: Request | None = None,
 ) -> RoomBlock:
     """Create an active RoomBlock for [start_date..end_date] and deduct DailyInventory."""
@@ -214,6 +215,22 @@ def create_room_block(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Room blocking table is not available in the current database.",
         )
+    if physical_room_id is not None:
+        overlap = db.scalar(
+            select(RoomBlock).where(
+                RoomBlock.property_id == prop.id,
+                RoomBlock.physical_room_id == physical_room_id,
+                RoomBlock.status == "active",
+                RoomBlock.start_date < end_date,
+                RoomBlock.end_date > start_date,
+            )
+        )
+        if overlap is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This physical room already has an active block overlapping the selected dates.",
+            )
+
     if start_date > end_date:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -230,11 +247,8 @@ def create_room_block(
             detail="Block quantity must be at least 1.",
         )
     reason_clean = reason.strip() if reason else "Maintenance"
-    if reason_clean not in ALLOWED_BLOCK_REASONS:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Invalid block reason. Allowed: {', '.join(ALLOWED_BLOCK_REASONS)}.",
-        )
+    if not reason_clean:
+        reason_clean = "Maintenance"
 
     # Lock room type row to serialize concurrent block/booking requests
     db.scalars(select(RoomType).where(RoomType.id == room.id).with_for_update()).first()
@@ -282,6 +296,7 @@ def create_room_block(
     blk = RoomBlock(
         property_id=prop.id,
         room_type_id=room.id,
+        physical_room_id=physical_room_id,
         quantity=quantity,
         start_date=start_date,
         end_date=end_date,

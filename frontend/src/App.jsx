@@ -5,6 +5,7 @@ import { PlatformAuthProvider } from './context/PlatformAuthContext';
 import { HotelStaffAuthProvider } from './context/HotelStaffAuthContext';
 import ProtectedRoute from './components/common/ProtectedRoute';
 import HotelProtectedRoute from './components/common/HotelProtectedRoute';
+import SubscriptionNoticePage from './pages/hotel/SubscriptionNoticePage';
 import PlatformProtectedRoute from './components/platform/PlatformProtectedRoute';
 import HotelStaffProtectedRoute from './components/hotel/HotelStaffProtectedRoute';
 import { PageContentSkeleton } from './components/common/Skeleton';
@@ -172,6 +173,7 @@ export default function App() {
               </Route>
             </Route>
             <Route path="/property/:slug" element={<PublicHotelPage />} />
+            <Route path="/property/subscription-notice" element={<SubscriptionNoticePage />} />
             <Route element={<HotelProtectedRoute />}>
               <Route path="/property/change-password" element={<HotelChangePasswordPage />} />
               <Route path="/property" element={<HotelLayout />}>

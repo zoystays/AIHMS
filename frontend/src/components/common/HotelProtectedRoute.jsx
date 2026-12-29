@@ -25,5 +25,14 @@ export default function HotelProtectedRoute() {
     return <Navigate to="/login" replace state={{ from: location }} />;
   }
 
+  if (
+    !isSuperAdminHotelMode &&
+    user?.subscription &&
+    user.subscription.is_active === false &&
+    location.pathname !== '/property/subscription-notice'
+  ) {
+    return <Navigate to="/property/subscription-notice" replace />;
+  }
+
   return <Outlet />;
 }

@@ -3,6 +3,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 from sqlalchemy import (
+    BigInteger,
     JSON,
     Boolean,
     Date,
@@ -311,6 +312,7 @@ class Booking(Base):
     payment_status: Mapped[str] = mapped_column(String(30), nullable=False, default="unpaid")
     is_tentative: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     tentative_expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    booking_through: Mapped[str | None] = mapped_column(String(40), nullable=True)
     inventory_deducted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     inventory_restored: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
@@ -916,6 +918,11 @@ class RoomBlock(Base):
         ForeignKey("room_types.room_type_id", ondelete="CASCADE"),
         nullable=False,
     )
+    physical_room_id: Mapped[int | None] = mapped_column(
+        ForeignKey("physical_rooms.room_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
     start_date: Mapped[date] = mapped_column(Date, nullable=False)
     end_date: Mapped[date] = mapped_column(Date, nullable=False)
@@ -1041,6 +1048,11 @@ class OtaRoomMapping(Base):
         ForeignKey("room_types.room_type_id", ondelete="CASCADE"),
         nullable=False,
     )
+    physical_room_id: Mapped[int | None] = mapped_column(
+        ForeignKey("physical_rooms.room_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     channel_name: Mapped[str] = mapped_column(String(100), nullable=False)
     ota_room_id: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     ota_room_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
@@ -1130,3 +1142,121 @@ class SuperAdminUser(Base):
     @property
     def account_status(self) -> str:
         return self.status
+
+
+class ReservationRemark(Base):
+    """Append-only / versioned remarks history for a booking."""
+
+    __tablename__ = "reservation_remarks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    property_id: Mapped[int] = mapped_column(
+        ForeignKey("properties.property_id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    booking_id: Mapped[int] = mapped_column(
+        ForeignKey("bookings.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    parent_remark_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    remark_text: Mapped[str] = mapped_column(Text, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_by_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_by_name: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+
+class ReservationGuest(Base):
+    """Occupied guest details (supports multiple guests per reservation)."""
+
+    __tablename__ = "reservation_guests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    property_id: Mapped[int] = mapped_column(
+        ForeignKey("properties.property_id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    booking_id: Mapped[int] = mapped_column(
+        ForeignKey("bookings.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    is_primary: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    guest_type: Mapped[str] = mapped_column(String(20), nullable=False, default="adult")
+    full_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    age: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    date_of_birth: Mapped[date | None] = mapped_column(Date, nullable=True)
+    phone_number: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    address: Mapped[str | None] = mapped_column(Text, nullable=True)
+    photo_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    photo_consent: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    photo_consent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+
+class GuestIdDocument(Base):
+    """Private identity proof metadata for an occupied guest."""
+
+    __tablename__ = "guest_id_documents"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    property_id: Mapped[int] = mapped_column(
+        ForeignKey("properties.property_id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    booking_id: Mapped[int] = mapped_column(
+        ForeignKey("bookings.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    guest_id: Mapped[int] = mapped_column(
+        ForeignKey("reservation_guests.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    doc_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    doc_number_masked: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    file_path: Mapped[str] = mapped_column(String(500), nullable=False)
+    mime_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    file_size: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    consent_given: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    consent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    uploaded_by_name: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class HotelSubscription(Base):
+    """Per-hotel subscription record initialized on first successful hotel login."""
+
+    __tablename__ = "hotel_subscriptions"
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    property_id: Mapped[int] = mapped_column(
+        ForeignKey("properties.property_id", ondelete="CASCADE"), nullable=False, unique=True, index=True
+    )
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    expiry_date: Mapped[date] = mapped_column(Date, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
+    created_by_user_id: Mapped[int | None] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), nullable=True)
+    updated_by_user_id: Mapped[int | None] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+
+class HotelSubscriptionAuditLog(Base):
+    """Immutable audit log of hotel subscription creations, activations, extensions, and status changes."""
+
+    __tablename__ = "hotel_subscription_audit_logs"
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    subscription_id: Mapped[int] = mapped_column(
+        ForeignKey("hotel_subscriptions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    property_id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), nullable=False, index=True)
+    action: Mapped[str] = mapped_column(String(40), nullable=False)
+    previous_expiry_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    new_expiry_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    previous_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    new_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    changed_by_user_id: Mapped[int | None] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), nullable=True)
+    changed_by_identifier: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)

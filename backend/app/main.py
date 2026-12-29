@@ -20,6 +20,7 @@ from app.routers.bookings import expire_tentative_bookings, router as bookings_r
 from app.routers.bulk import router as bulk_router
 from app.routers.hotels import router as hotels_router
 from app.routers.hotel_admin import router as hotel_admin_router
+from app.routers.pms_enhancements import router as pms_enhancements_router
 from app.routers.hotel_staff_auth import router as hotel_staff_auth_router
 from app.routers.hotel_staff_management import router as hotel_staff_management_router
 from app.routers.hotel_staff_portal import router as hotel_staff_portal_router
@@ -88,6 +89,7 @@ app.include_router(logs_router)
 app.include_router(webhooks_router)
 app.include_router(hotels_router)
 app.include_router(hotel_admin_router)
+app.include_router(pms_enhancements_router)
 app.include_router(super_admin_router)
 app.include_router(public_onboarding_router)
 app.include_router(platform_auth_router)

@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   ChevronLeft,
   ChevronRight,
@@ -51,21 +52,38 @@ const STATUS_STYLE_MAP = Object.fromEntries(STATUS_LEGEND.map((s) => [s.key, s])
 
 export default function RoomChartPage() {
   const [startDate, setStartDate] = useState(todayIso);
+  const navigate = useNavigate();
   const [chartData, setChartData] = useState(null);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const latestRequestIdRef = useRef(0);
+  const mutationVersionRef = useRef(0);
+  const [cellAction, setCellAction] = useState(null);
+  const [blockModal, setBlockModal] = useState(null);
+  const [blockSaving, setBlockSaving] = useState(false);
+  const [blockError, setBlockError] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedBooking, setSelectedBooking] = useState(null);
 
   const loadChart = useCallback(async (targetDate) => {
+    const reqId = ++latestRequestIdRef.current;
+    const mutVerAtStart = mutationVersionRef.current;
     setLoading(true);
     setError('');
     try {
       const res = await hotelOwnerApi.getRoomChart({ startDate: targetDate, days: 15 });
-      setChartData(res);
+      if (reqId === latestRequestIdRef.current && mutVerAtStart === mutationVersionRef.current) {
+        setChartData(res ? { ...res } : null);
+        setRefreshTick((t) => t + 1);
+      }
     } catch (err) {
-      setError(err?.message || 'Failed to load Room Chart.');
+      if (reqId === latestRequestIdRef.current) {
+        setError(err?.message || 'Failed to load Room Chart.');
+      }
     } finally {
-      setLoading(false);
+      if (reqId === latestRequestIdRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -167,7 +185,7 @@ export default function RoomChartPage() {
         </div>
       )}
 
-      <div className="rounded-xl border border-slate-300 bg-white shadow-xs overflow-hidden">
+      <div key={refreshTick} className="rounded-xl border border-slate-300 bg-white shadow-xs overflow-hidden">
         {loading && !chartData ? (
           <div className="flex items-center justify-center py-16 text-sm text-slate-500 gap-2">
             <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
@@ -243,6 +261,11 @@ export default function RoomChartPage() {
                             <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${badgeClass}`}>
                               {avail}
                             </span>
+                            {s.blocked > 0 && (
+                              <span className="ml-1 rounded px-1 py-0.5 text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-300">
+                                B:{s.blocked}
+                              </span>
+                            )}
                           </div>
                         );
                       })}
@@ -253,6 +276,11 @@ export default function RoomChartPage() {
                       rt.physical_rooms.map((pr) => {
                         const roomBookings = rtBookings.filter(
                           (b) => b.room_number && String(b.room_number) === String(pr.room_number)
+                        );
+                        const roomBlocks = rtBlocks.filter(
+                          (blk) =>
+                            (blk.physical_room_id && Number(blk.physical_room_id) === Number(pr.id)) ||
+                            (blk.room_number && String(blk.room_number) === String(pr.room_number))
                         );
                         return (
                           <div
@@ -270,9 +298,31 @@ export default function RoomChartPage() {
                                 gridTemplateColumns: `repeat(${dates.length}, minmax(64px, 1fr))`,
                               }}
                             >
-                              {dates.map((d) => (
-                                <div key={d} className="border-r border-slate-100 last:border-r-0 h-full" />
-                              ))}
+                              {dates.map((d) => {
+                                const blkForDate = (roomBlocks || []).find((blk) =>
+                                  blk.start_date === blk.end_date
+                                    ? d === blk.start_date
+                                    : blk.start_date <= d && d < blk.end_date
+                                );
+                                return (
+                                  <button
+                                    key={d}
+                                    type="button"
+                                    onClick={() => {
+                                      setBlockError('');
+                                      setCellAction({ room: pr, roomType: rt, date: d, block: blkForDate || null });
+                                    }}
+                                    title={blkForDate ? `Blocked: ${blkForDate.reason || 'Blocked'}` : `Room ${pr.room_number} • ${d}`}
+                                    className={`border-r border-slate-100 last:border-r-0 h-full w-full flex items-center justify-center cursor-pointer ${
+                                      blkForDate
+                                        ? 'bg-[#991B1B] text-white text-[10px] font-bold hover:bg-[#7F1D1D]'
+                                        : 'hover:bg-blue-50/60'
+                                    }`}
+                                  >
+                                    {blkForDate ? 'BLOCKED' : null}
+                                  </button>
+                                );
+                              })}
                               {roomBookings.map((b) => {
                                 const spanInfo = computeBarSpan(b.checkin_date, b.checkout_date);
                                 if (!spanInfo) return null;
@@ -340,44 +390,6 @@ export default function RoomChartPage() {
                           </div>
                         );
                       })}
-
-                    {/* Active Room Blocks */}
-                    {rtBlocks.map((blk) => {
-                      const spanInfo = computeBarSpan(blk.start_date, blk.end_date);
-                      if (!spanInfo) return null;
-                      return (
-                        <div
-                          key={`blk-${blk.id}`}
-                          className="grid border-b border-slate-100 last:border-b-0 min-h-[32px]"
-                          style={{ gridTemplateColumns: `200px repeat(${dates.length}, minmax(64px, 1fr))` }}
-                        >
-                          <div className="px-3 py-1.5 text-[11px] text-red-700 border-r border-slate-300 truncate">
-                            Blocked ({blk.blocked_rooms} rm)
-                          </div>
-                          <div
-                            className="relative grid"
-                            style={{
-                              gridColumn: `2 / span ${dates.length}`,
-                              gridTemplateColumns: `repeat(${dates.length}, minmax(64px, 1fr))`,
-                            }}
-                          >
-                            {dates.map((d) => (
-                              <div key={d} className="border-r border-slate-100 last:border-r-0 h-full" />
-                            ))}
-                            <div
-                              style={{
-                                gridColumn: `${spanInfo.startIdx + 1} / span ${spanInfo.span}`,
-                                gridRow: 1,
-                              }}
-                              className="m-1 px-2 py-0.5 rounded text-[11px] font-medium truncate bg-red-700 text-white"
-                              title={blk.reason}
-                            >
-                              {blk.reason}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
                   </div>
                 );
               })}
@@ -385,6 +397,233 @@ export default function RoomChartPage() {
           </div>
         )}
       </div>
+
+      {/* Cell Action Popup (Create Reservation / Block Inventory / Unblock) */}
+      {cellAction && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-slate-200 max-w-xs w-full p-4 space-y-3 shadow-lg">
+            <div className="text-xs font-bold text-slate-900">
+              {cellAction.roomType?.name} — Room {cellAction.room?.room_number} ({cellAction.date})
+            </div>
+            {cellAction.block ? (
+              <div className="space-y-2">
+                <p className="text-xs text-slate-600">
+                  Blocked: {cellAction.block.reason || 'Blocked'} ({cellAction.block.start_date} → {cellAction.block.end_date})
+                </p>
+                <button
+                  type="button"
+                  disabled={blockSaving}
+                  onClick={async () => {
+                    setBlockSaving(true);
+                    try {
+                      const targetBlock = cellAction.block;
+                      const releasedId = targetBlock.id;
+                      await hotelOwnerApi.deleteRoomBlock(releasedId);
+                      mutationVersionRef.current += 1;
+                      setCellAction(null);
+                      setChartData((prev) => {
+                        if (!prev) return prev;
+                        const nextBlocks = (prev.blocks || []).filter((b) => Number(b.id) !== Number(releasedId));
+                        const nextRoomTypes = (prev.room_types || []).map((rt) => {
+                          if (Number(rt.id) !== Number(targetBlock.room_type_id)) return rt;
+                          const nextSummary = { ...(rt.daily_summary || {}) };
+                          Object.keys(nextSummary).forEach((d) => {
+                            const inRange =
+                              targetBlock.start_date === targetBlock.end_date
+                                ? d === targetBlock.start_date
+                                : targetBlock.start_date <= d && d < targetBlock.end_date;
+                            if (inRange && nextSummary[d]) {
+                              const curBlocked = Number(nextSummary[d].blocked || 0);
+                              const curAvail = Number(nextSummary[d].available || 0);
+                              nextSummary[d] = {
+                                ...nextSummary[d],
+                                blocked: Math.max(0, curBlocked - 1),
+                                available: curAvail + 1,
+                              };
+                            }
+                          });
+                          return { ...rt, daily_summary: nextSummary };
+                        });
+                        return { ...prev, blocks: nextBlocks, room_types: nextRoomTypes };
+                      });
+                      setRefreshTick((t) => t + 1);
+                    } catch (err) {
+                      setBlockError(err?.message || 'Failed to unblock room.');
+                    } finally {
+                      setBlockSaving(false);
+                    }
+                  }}
+                  className="w-full text-xs font-semibold bg-emerald-600 text-white py-2 rounded-lg hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  {blockSaving ? 'Unblocking...' : 'Unblock Room'}
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCellAction(null);
+                    navigate(`/property/pms/make-reservation?checkin=${encodeURIComponent(cellAction.date)}`);
+                  }}
+                  className="w-full text-xs font-semibold bg-[#0E63C6] text-white py-2 rounded-lg hover:bg-[#0B52A5]"
+                >
+                  Create a Reservation
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextD = new Date(cellAction.date);
+                    nextD.setDate(nextD.getDate() + 1);
+                    setBlockModal({
+                      room: cellAction.room,
+                      roomType: cellAction.roomType,
+                      startDate: cellAction.date,
+                      endDate: nextD.toISOString().slice(0, 10),
+                      reason: '',
+                    });
+                    setCellAction(null);
+                  }}
+                  className="w-full text-xs font-semibold bg-[#991B1B] text-white py-2 rounded-lg hover:bg-[#7F1D1D]"
+                >
+                  Block Inventory
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setCellAction(null)}
+              className="w-full text-xs font-semibold text-slate-600 py-1.5 border border-slate-200 rounded-lg hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Block Inventory Confirmation Modal */}
+      {blockModal && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-slate-200 max-w-md w-full p-5 space-y-3 shadow-lg">
+            <h3 className="text-sm font-bold text-slate-900">
+              Block Room {blockModal.room?.room_number} ({blockModal.roomType?.name})
+            </h3>
+            {blockError && (
+              <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded px-3 py-2">{blockError}</div>
+            )}
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Start Date</label>
+                <input
+                  type="date"
+                  value={blockModal.startDate}
+                  onChange={(e) => setBlockModal({ ...blockModal, startDate: e.target.value })}
+                  className="w-full border border-slate-200 rounded px-2.5 py-1.5"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">End Date</label>
+                <input
+                  type="date"
+                  value={blockModal.endDate}
+                  onChange={(e) => setBlockModal({ ...blockModal, endDate: e.target.value })}
+                  className="w-full border border-slate-200 rounded px-2.5 py-1.5"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Reason</label>
+              <textarea
+                rows={2}
+                value={blockModal.reason}
+                onChange={(e) => setBlockModal({ ...blockModal, reason: e.target.value })}
+                placeholder="Enter block reason..."
+                className="w-full text-xs border border-slate-200 rounded px-2.5 py-1.5"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setBlockModal(null)}
+                className="text-xs font-semibold px-4 py-2 border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50"
+              >
+                NO
+              </button>
+              <button
+                type="button"
+                disabled={blockSaving}
+                onClick={async () => {
+                  setBlockSaving(true);
+                  setBlockError('');
+                  try {
+                    const created = await hotelOwnerApi.createRoomBlock({
+                      room_type_id: String(
+                        blockModal.roomType?.code || blockModal.roomType?.room_type_code || blockModal.roomType?.id || ''
+                      ),
+                      quantity: 1,
+                      physical_room_id: Number(blockModal.room.id),
+                      start_date: blockModal.startDate,
+                      end_date: blockModal.endDate,
+                      reason: blockModal.reason.trim() || 'Maintenance',
+                    });
+                    mutationVersionRef.current += 1;
+                    const rtId = blockModal.roomType?.id;
+                    const bStart = created?.start_date || blockModal.startDate;
+                    const bEnd = created?.end_date || blockModal.endDate;
+                    const bRoomId = Number(blockModal.room.id);
+                    const bRoomNum = blockModal.room.room_number;
+                    setBlockModal(null);
+                    if (created?.id) {
+                      setChartData((prev) => {
+                        if (!prev) return prev;
+                        const nextBlocks = [
+                          ...(prev.blocks || []),
+                          {
+                            id: created.id,
+                            room_type_id: rtId,
+                            physical_room_id: bRoomId,
+                            room_number: bRoomNum,
+                            start_date: bStart,
+                            end_date: bEnd,
+                            blocked_rooms: created.quantity || 1,
+                            reason: created.reason || 'Maintenance',
+                          },
+                        ];
+                        const nextRoomTypes = (prev.room_types || []).map((rt) => {
+                          if (Number(rt.id) !== Number(rtId)) return rt;
+                          const nextSummary = { ...(rt.daily_summary || {}) };
+                          Object.keys(nextSummary).forEach((d) => {
+                            const inRange = bStart === bEnd ? d === bStart : bStart <= d && d < bEnd;
+                            if (inRange && nextSummary[d]) {
+                              const curBlocked = Number(nextSummary[d].blocked || 0);
+                              const curAvail = Number(nextSummary[d].available || 0);
+                              nextSummary[d] = {
+                                ...nextSummary[d],
+                                blocked: curBlocked + 1,
+                                available: Math.max(0, curAvail - 1),
+                              };
+                            }
+                          });
+                          return { ...rt, daily_summary: nextSummary };
+                        });
+                        return { ...prev, blocks: nextBlocks, room_types: nextRoomTypes };
+                      });
+                      setRefreshTick((t) => t + 1);
+                    }
+                  } catch (err) {
+                    setBlockError(err?.message || 'Failed to block room.');
+                  } finally {
+                    setBlockSaving(false);
+                  }
+                }}
+                className="text-xs font-semibold px-4 py-2 bg-[#991B1B] text-white rounded-lg hover:bg-[#7F1D1D] disabled:opacity-50"
+              >
+                {blockSaving ? 'BLOCKING...' : 'YES BLOCK'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Booking Details Modal */}
       {selectedBooking && (

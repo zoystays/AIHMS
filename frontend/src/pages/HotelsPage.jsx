@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useOutletContext } from 'react-router-dom';
 import { Building2, MapPin, BedDouble, LogIn } from 'lucide-react';
 import { adminApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import HotelSubscriptionModal from '../components/admin/HotelSubscriptionModal';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import StatusBadge from '../components/common/StatusBadge';
 import { TableSkeleton } from '../components/common/Skeleton';
@@ -11,6 +12,10 @@ export default function HotelsPage() {
   const { searchQuery = '' } = useOutletContext() || {};
   const debouncedSearch = useDebouncedValue(searchQuery, 250);
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const [subHotel, setSubHotel] = useState(null);
+  const canViewSub = user?.role === 'SUPER_ADMIN' || (user?.permissions || []).includes('subscriptions.view');
+  const canManageSub = user?.role === 'SUPER_ADMIN' || (user?.permissions || []).includes('subscriptions.manage');
   const location = useLocation();
   const { enterHotelAccess } = useAuth();
 
@@ -164,7 +169,7 @@ export default function HotelsPage() {
                 <th className="py-3 px-4">Room Categories</th>
                 <th className="py-3 px-4">Total Units</th>
                 <th className="py-3 px-4">Currency / TZ</th>
-                <th className="py-3 px-4">Status</th>
+                <th className="py-3 px-4">is_subscription</th>
                 <th className="py-3 px-4">Login</th>
               </tr>
             </thead>
@@ -205,8 +210,54 @@ export default function HotelsPage() {
                             </div>
                             <div className="text-[11.5px] text-slate-500 flex flex-wrap items-center gap-1.5">
                               <span>{hotel.category || 'Hotel'}</span>
-                              <span>·</span>
-                              <span>{hotel.settings?.email || `Property #${hotel.hotel_id}`}</span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleActive(hotel);
+                                }}
+                                className="cursor-pointer"
+                                title="Click to toggle active status"
+                              >
+                                <StatusBadge
+                                  label={hotel.is_active ? 'Active' : 'Inactive'}
+                                  variant={hotel.is_active ? 'green' : 'gray'}
+                                />
+                              </button>
+                              {hotel.approval_status && hotel.approval_status !== 'approved' && (
+                                <StatusBadge
+                                  label={hotel.approval_status === 'rejected' ? 'Rejected' : 'Pending'}
+                                  variant={hotel.approval_status === 'rejected' ? 'red' : 'amber'}
+                                />
+                              )}
+                              {hotel.approval_status !== 'approved' && (
+                                <button
+                                  type="button"
+                                  disabled={updatingApprovalId === hotel.hotel_id}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleApprovalChange(hotel, 'approved');
+                                  }}
+                                  className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-[11px] font-semibold cursor-pointer"
+                                >
+                                  Approve
+                                </button>
+                              )}
+                              {hotel.approval_status !== 'rejected' && (
+                                <button
+                                  type="button"
+                                  disabled={updatingApprovalId === hotel.hotel_id}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleApprovalChange(hotel, 'rejected');
+                                  }}
+                                  className="px-2 py-0.5 rounded bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-[11px] font-semibold cursor-pointer"
+                                >
+                                  Reject
+                                </button>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -233,50 +284,16 @@ export default function HotelsPage() {
                       </td>
                       <td className="py-3.5 px-4">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleActive(hotel);
-                            }}
-                            className="cursor-pointer"
-                            title="Click to toggle active status"
-                          >
-                            <StatusBadge
-                              label={hotel.is_active ? 'Active' : 'Inactive'}
-                              variant={hotel.is_active ? 'green' : 'gray'}
-                            />
-                          </button>
-                          {hotel.approval_status && hotel.approval_status !== 'approved' && (
-                            <StatusBadge
-                              label={hotel.approval_status === 'rejected' ? 'Rejected' : 'Pending'}
-                              variant={hotel.approval_status === 'rejected' ? 'red' : 'amber'}
-                            />
-                          )}
-                          {hotel.approval_status !== 'approved' && (
+                          {canViewSub && (
                             <button
                               type="button"
-                              disabled={updatingApprovalId === hotel.hotel_id}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                handleApprovalChange(hotel, 'approved');
+                                setSubHotel({ id: hotel.hotel_id, name: hotel.name });
                               }}
-                              className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-[11px] font-semibold cursor-pointer"
+                              className="px-2 py-0.5 rounded bg-blue-50 hover:bg-blue-100 text-[#0E63C6] border border-blue-200 text-[11px] font-semibold cursor-pointer"
                             >
-                              Approve
-                            </button>
-                          )}
-                          {hotel.approval_status !== 'rejected' && (
-                            <button
-                              type="button"
-                              disabled={updatingApprovalId === hotel.hotel_id}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleApprovalChange(hotel, 'rejected');
-                              }}
-                              className="px-2 py-0.5 rounded bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-[11px] font-semibold cursor-pointer"
-                            >
-                              Reject
+                              Subscription
                             </button>
                           )}
                         </div>
@@ -329,6 +346,13 @@ export default function HotelsPage() {
           </div>
         )}
       </div>
+      {subHotel && (
+        <HotelSubscriptionModal
+          hotel={subHotel}
+          canManage={canManageSub}
+          onClose={() => setSubHotel(null)}
+        />
+      )}
     </div>
   );
 }

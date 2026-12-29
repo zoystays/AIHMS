@@ -15,6 +15,8 @@ const PLATFORM_PERMISSION_MODULES = [
       { label: 'Toggle Hotel Status', code: 'hotels.status' },
       { label: 'Hotel Approval', code: 'hotels.approve' },
       { label: 'Hotel Access Mode', code: 'hotels.access' },
+      { label: 'View Subscriptions', code: 'subscriptions.view' },
+      { label: 'Manage Subscriptions', code: 'subscriptions.manage' },
     ],
   },
   {

@@ -67,6 +67,7 @@ export default function MakeReservationPage() {
 
   // Step 3: Add-ons
   const [specialRequests, setSpecialRequests] = useState('');
+  const [bookingThrough, setBookingThrough] = useState('walk_in');
 
   // Step 4: Guest Details
   const [guestName, setGuestName] = useState('');
@@ -243,6 +244,10 @@ export default function MakeReservationPage() {
         special_requests: specialRequests.trim() || null,
         partial_payment_amount: Number(partialPaymentAmount) || 0,
       });
+      const createdId = res?.booking?.id || res?.id;
+      if (createdId && bookingThrough) {
+        await hotelOwnerApi.updateBookingThrough(createdId, bookingThrough).catch(() => {});
+      }
       markCompleted(5);
       setConfirmedBooking(res?.booking || res);
     } catch (err) {

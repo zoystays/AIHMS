@@ -24,6 +24,10 @@ from app.models import (
 )
 from app.routers.hotel_staff_auth import _serialize_hotel_staff
 from app.routers.platform_auth import _serialize_platform_sub_user
+from app.services.subscription_service import (
+    ensure_initial_hotel_subscription,
+    get_hotel_subscription_summary,
+)
 from app.schemas import (
     AdminCreateUserRequest,
     AdminUpdateUserRequest,
@@ -132,6 +136,20 @@ def _serialize_user(user: User, db: Session | None = None) -> AuthUserOut:
         if (caps is not None and caps.has_option_a_user_cols)
         else False
     )
+    sub_summary = None
+    if db is not None and role_val in ("HOTEL_OWNER", "HOTEL_ADMIN_USER", "HOTEL_USER"):
+        sub_prop_id = getattr(user, "property_id", None)
+        if not sub_prop_id and owned_summaries:
+            primary_prop = next((o for o in owned_summaries if o.is_primary), owned_summaries[0])
+            sub_prop_id = primary_prop.property_id
+        if sub_prop_id:
+            ensure_initial_hotel_subscription(
+                db,
+                sub_prop_id,
+                actor_user_id=user.id,
+                actor_identifier=email_val or fallback_username,
+            )
+            sub_summary = get_hotel_subscription_summary(db, sub_prop_id)
     return AuthUserOut(
         id=user.id,
         property_id=getattr(user, "property_id", None),
@@ -145,6 +163,7 @@ def _serialize_user(user: User, db: Session | None = None) -> AuthUserOut:
         must_change_password=bool(getattr(user, "must_change_password", False)),
         needs_property_assignment=needs_assign,
         owned_properties=owned_summaries,
+        subscription=sub_summary,
         created_at=user.created_at,
     )
 
