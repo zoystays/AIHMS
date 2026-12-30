@@ -995,7 +995,7 @@ def require_permission(permission: str) -> Callable[[User], User]:
     def _checker(user: User = Depends(get_current_user)) -> User:
         from app.models import SuperAdminUser
 
-        if isinstance(user, SuperAdminUser) and str(user.role or "").upper() == "SUPER_ADMIN":
+        if str(getattr(user, "role", "") or "").upper() == "SUPER_ADMIN":
             return user
         effective = set(get_effective_permissions(user))
         if isinstance(user, SuperAdminUser):

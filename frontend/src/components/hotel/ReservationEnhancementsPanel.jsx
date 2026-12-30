@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, FileText, MessageSquarePlus, Trash2, Upload, UserPlus, Users } from 'lucide-react';
+import { Camera, FileText, MessageSquarePlus, Trash2, Upload, UserPlus, Users, X } from 'lucide-react';
 import { hotelOwnerApi } from '../../services/api';
 
 const BOOKING_THROUGH_OPTIONS = [
@@ -26,6 +26,16 @@ export default function ReservationEnhancementsPanel({ booking, onUpdated }) {
   const [bookingThrough, setBookingThrough] = useState(booking?.booking_through || '');
   const [remarks, setRemarks] = useState([]);
   const [remarkInput, setRemarkInput] = useState('');
+  const [savingRemark, setSavingRemark] = useState(false);
+  const [addingGuest, setAddingGuest] = useState(false);
+  const [uploadingPhotoGuestId, setUploadingPhotoGuestId] = useState(null);
+  const [uploadingDocGuestId, setUploadingDocGuestId] = useState(null);
+  const [deletingKey, setDeletingKey] = useState('');
+  const [updatingBookingThrough, setUpdatingBookingThrough] = useState(false);
+  const [cameraStatus, setCameraStatus] = useState('');
+  const [editingGuestId, setEditingGuestId] = useState(null);
+  const [editGuestForm, setEditGuestForm] = useState({ full_name: '', guest_type: 'adult', phone_number: '' });
+  const [savingGuestEdit, setSavingGuestEdit] = useState(false);
   const [guests, setGuests] = useState([]);
   const [guestForm, setGuestForm] = useState({
     full_name: '',
@@ -44,6 +54,7 @@ export default function ReservationEnhancementsPanel({ booking, onUpdated }) {
   const [notice, setNotice] = useState('');
   const videoRef = useRef(null);
   const streamRef = useRef(null);
+  const mutationVersionRef = useRef(0);
 
   const loadAll = useCallback(async () => {
     if (!bookingId) return;
@@ -52,7 +63,19 @@ export default function ReservationEnhancementsPanel({ booking, onUpdated }) {
         hotelOwnerApi.getBookingRemarks(bookingId),
         hotelOwnerApi.getBookingGuests(bookingId),
       ]);
-      setRemarks(remRes?.remarks || []);
+      const rawRemarks = Array.isArray(remRes?.remarks) ? remRes.remarks : [];
+      const seen = new Set();
+      const uniqueRemarks = [];
+      for (const r of rawRemarks) {
+        const key = (r?.remark_text || '').trim().toLowerCase();
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        uniqueRemarks.push(r);
+      }
+      setRemarks(uniqueRemarks);
+      if (remRes?.booking_through !== undefined) {
+        setBookingThrough(remRes.booking_through || '');
+      }
       setGuests(guestRes?.guests || []);
     } catch (err) {
       setError(err?.message || 'Failed to load reservation details.');
@@ -60,8 +83,14 @@ export default function ReservationEnhancementsPanel({ booking, onUpdated }) {
   }, [bookingId]);
 
   useEffect(() => {
+    setNotice('');
+    setError('');
     setBookingThrough(booking?.booking_through || '');
     loadAll();
+    return () => {
+      setNotice('');
+      setError('');
+    };
   }, [booking?.booking_through, loadAll]);
 
   useEffect(() => {
@@ -86,21 +115,34 @@ export default function ReservationEnhancementsPanel({ booking, onUpdated }) {
 
   const handleAddRemark = async (e) => {
     e.preventDefault();
-    if (!remarkInput.trim()) return;
+    const cleaned = remarkInput.trim();
+    if (!cleaned || savingRemark) return;
+    if (remarks.some((r) => (r.remark_text || '').trim().toLowerCase() === cleaned.toLowerCase())) {
+      setError('This remark already exists. Please enter a different remark.');
+      return;
+    }
+    setSavingRemark(true);
     setError('');
     try {
-      await hotelOwnerApi.addBookingRemark(bookingId, { remark_text: remarkInput.trim() });
+      const created = await hotelOwnerApi.addBookingRemark(bookingId, { remark_text: cleaned });
+      mutationVersionRef.current += 1;
       setRemarkInput('');
+      setRemarks((prev) => [
+        ...prev,
+        created?.id ? created : { id: Date.now(), remark_text: cleaned },
+      ]);
       setNotice('Remark added.');
-      await loadAll();
     } catch (err) {
       setError(err?.message || 'Failed to add remark.');
+    } finally {
+      setSavingRemark(false);
     }
   };
 
   const handleAddGuest = async (e) => {
     e.preventDefault();
-    if (!guestForm.full_name.trim()) return;
+    if (!guestForm.full_name.trim() || addingGuest) return;
+    setAddingGuest(true);
     setError('');
     try {
       await hotelOwnerApi.addBookingGuest(bookingId, {
@@ -112,6 +154,8 @@ export default function ReservationEnhancementsPanel({ booking, onUpdated }) {
       await loadAll();
     } catch (err) {
       setError(err?.message || 'Failed to add guest.');
+    } finally {
+      setAddingGuest(false);
     }
   };
 
@@ -214,21 +258,54 @@ export default function ReservationEnhancementsPanel({ booking, onUpdated }) {
           <input
             type="text"
             value={remarkInput}
-            onChange={(e) => setRemarkInput(e.target.value)}
-            placeholder="e.g. Sea-facing room, extra bed, late arrival..."
+            onChange={(e) => {
+              setRemarkInput(e.target.value);
+              if (error) setError('');
+            }}
+            placeholder="Type your remark..."
             className="flex-1 text-xs border border-slate-200 rounded px-2.5 py-1.5"
           />
-          <button type="submit" className="text-xs font-semibold bg-[#0E63C6] text-white px-3 py-1.5 rounded">
-            Add Remark
+          <button
+            type="submit"
+            disabled={!remarkInput.trim() || savingRemark}
+            className="text-xs font-semibold bg-[#0E63C6] text-white px-3 py-1.5 rounded disabled:opacity-50"
+          >
+            {savingRemark ? 'Saving...' : 'Add'}
           </button>
         </form>
         {remarks.length > 0 && (
-          <div className="space-y-1 max-h-36 overflow-y-auto">
+          <div className="flex flex-wrap gap-1.5 pt-1">
             {remarks.map((r) => (
-              <div key={r.id} className="text-xs bg-slate-50 border border-slate-200 rounded px-2.5 py-1.5 flex justify-between">
+              <span
+                key={r.id}
+                className="inline-flex items-center gap-1 rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-[11px] font-medium text-[#0E63C6]"
+                title={r.created_by_name ? `Added by ${r.created_by_name}` : undefined}
+              >
                 <span>{r.remark_text}</span>
-                <span className="text-[11px] text-slate-400">{r.created_by_name}</span>
-              </div>
+                <button
+                  type="button"
+                  disabled={deletingKey === `remark-${r.id}`}
+                  onClick={async () => {
+                    if (!window.confirm(`Delete remark "${r.remark_text}"?`)) return;
+                    setDeletingKey(`remark-${r.id}`);
+                    setError('');
+                    try {
+                      await hotelOwnerApi.deleteBookingRemark(bookingId, r.id);
+                      mutationVersionRef.current += 1;
+                      setRemarks((prev) => prev.filter((item) => item.id !== r.id));
+                      setNotice('Remark deleted.');
+                    } catch (err) {
+                      setError(err?.message || 'Failed to delete remark.');
+                    } finally {
+                      setDeletingKey('');
+                    }
+                  }}
+                  className="hover:text-red-600 disabled:opacity-50"
+                  aria-label={`Remove ${r.remark_text}`}
+                >
+                  {deletingKey === `remark-${r.id}` ? '...' : <X className="w-3 h-3" />}
+                </button>
+              </span>
             ))}
           </div>
         )}
@@ -331,13 +408,100 @@ export default function ReservationEnhancementsPanel({ booking, onUpdated }) {
                 </label>
                 <button
                   type="button"
-                  onClick={async () => { await hotelOwnerApi.deleteBookingGuest(bookingId, g.id); await loadAll(); }}
-                  className="text-red-600 p-1"
+                  onClick={() => {
+                    setEditingGuestId(g.id);
+                    setEditGuestForm({
+                      full_name: g.full_name || '',
+                      guest_type: g.guest_type || 'adult',
+                      phone_number: g.phone_number || '',
+                    });
+                  }}
+                  className="text-[11px] px-2 py-1 border border-slate-200 rounded text-slate-700 hover:bg-slate-50"
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingKey === `guest-${g.id}`}
+                  onClick={async () => {
+                    if (!window.confirm(`Delete guest "${g.full_name}"?`)) return;
+                    setDeletingKey(`guest-${g.id}`);
+                    setError('');
+                    try {
+                      await hotelOwnerApi.deleteBookingGuest(bookingId, g.id);
+                      setNotice('Guest deleted.');
+                      await loadAll();
+                    } catch (err) {
+                      setError(err?.message || 'Failed to delete guest.');
+                    } finally {
+                      setDeletingKey('');
+                    }
+                  }}
+                  className="text-red-600 p-1 disabled:opacity-50 text-[11px] font-semibold inline-flex items-center gap-1"
                   title="Delete guest"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  {deletingKey === `guest-${g.id}` ? 'Deleting...' : <Trash2 className="w-3.5 h-3.5" />}
                 </button>
               </div>
+              {editingGuestId === g.id && (
+                <div className="mt-2 pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-4 gap-2 items-center">
+                  <input
+                    type="text"
+                    value={editGuestForm.full_name}
+                    onChange={(e) => setEditGuestForm((f) => ({ ...f, full_name: e.target.value }))}
+                    placeholder="Full name"
+                    className="text-xs border border-slate-200 rounded px-2 py-1"
+                  />
+                  <select
+                    value={editGuestForm.guest_type}
+                    onChange={(e) => setEditGuestForm((f) => ({ ...f, guest_type: e.target.value }))}
+                    className="text-xs border border-slate-200 rounded px-2 py-1"
+                  >
+                    <option value="adult">Adult</option>
+                    <option value="child">Child</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={editGuestForm.phone_number}
+                    onChange={(e) => setEditGuestForm((f) => ({ ...f, phone_number: e.target.value }))}
+                    placeholder="Mobile number"
+                    className="text-xs border border-slate-200 rounded px-2 py-1"
+                  />
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      disabled={savingGuestEdit || !editGuestForm.full_name.trim()}
+                      onClick={async () => {
+                        setSavingGuestEdit(true);
+                        setError('');
+                        try {
+                          const updated = await hotelOwnerApi.updateBookingGuest(bookingId, g.id, editGuestForm);
+                          setGuests((prev) =>
+                            prev.map((item) => (item.id === g.id ? { ...item, ...editGuestForm, ...(updated || {}) } : item))
+                          );
+                          setEditingGuestId(null);
+                          setNotice('Guest updated.');
+                          await loadAll();
+                        } catch (err) {
+                          setError(err?.message || 'Failed to update guest.');
+                        } finally {
+                          setSavingGuestEdit(false);
+                        }
+                      }}
+                      className="text-[11px] font-semibold bg-[#0E63C6] text-white px-2.5 py-1 rounded disabled:opacity-50"
+                    >
+                      {savingGuestEdit ? 'Saving...' : 'Save'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingGuestId(null)}
+                      className="text-[11px] px-2 py-1 border border-slate-200 rounded text-slate-600"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           ))}
         </div>

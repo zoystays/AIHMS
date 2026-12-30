@@ -389,6 +389,27 @@ export function setAdminTabScope(scope) {
 }
 
 export const adminApi = {
+  async getHotelSubscription(propertyId) {
+    return request(`/super-admin/hotels/${encodeURIComponent(propertyId)}/subscription`);
+  },
+
+  async activateHotelSubscription(propertyId, payload) {
+    return request(`/super-admin/hotels/${encodeURIComponent(propertyId)}/subscription/activate`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async extendHotelSubscription(propertyId, payload) {
+    return request(`/super-admin/hotels/${encodeURIComponent(propertyId)}/subscription/extend`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getHotelSubscriptionAudit(propertyId) {
+    return request(`/super-admin/hotels/${encodeURIComponent(propertyId)}/subscription/audit`);
+  },
   async login({ email, password, rememberMe }) {
     invalidateApiCache();
     return request('/auth/login', {
@@ -831,6 +852,13 @@ export const hotelOwnerApi = {
     });
   },
 
+  async deleteBookingRemark(bookingId, remarkId) {
+    return request(
+      withOwnerProperty(`/hotel-admin/bookings/${encodeURIComponent(bookingId)}/remarks/${encodeURIComponent(remarkId)}`),
+      { method: 'DELETE' }
+    );
+  },
+
   async updateBookingThrough(bookingId, bookingThrough) {
     return request(withOwnerProperty(`/hotel-admin/bookings/${encodeURIComponent(bookingId)}/booking-through`), {
       method: 'PATCH',
@@ -1199,28 +1227,6 @@ export const platformManagementApi = {
     });
     invalidateApiCache('/super-admin/sub-users');
     return res;
-  },
-
-  async getHotelSubscription(propertyId) {
-    return request(`/super-admin/hotels/${encodeURIComponent(propertyId)}/subscription`);
-  },
-
-  async activateHotelSubscription(propertyId, payload) {
-    return request(`/super-admin/hotels/${encodeURIComponent(propertyId)}/subscription/activate`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  },
-
-  async extendHotelSubscription(propertyId, payload) {
-    return request(`/super-admin/hotels/${encodeURIComponent(propertyId)}/subscription/extend`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  },
-
-  async getHotelSubscriptionAudit(propertyId) {
-    return request(`/super-admin/hotels/${encodeURIComponent(propertyId)}/subscription/audit`);
   },
 
   async getAuditLogs() {

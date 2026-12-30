@@ -5,6 +5,7 @@ import { hotelOwnerApi } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import StatusBadge from '../../components/common/StatusBadge';
 import BookingConfirmationModal from '../../components/hotel/BookingConfirmationModal';
+import ReservationEnhancementsPanel from '../../components/hotel/ReservationEnhancementsPanel';
 import { PageContentSkeleton } from '../../components/common/Skeleton';
 
 function PageState({ loading, error, showHotelsLink = false, children }) {
@@ -547,6 +548,7 @@ export function HotelReservationsPage() {
   const [search, setSearch] = useState(() => searchParams.get('search') || '');
   const [bookings, setBookings] = useState([]);
   const [activeBooking, setActiveBooking] = useState(null);
+  const [enhancementsBooking, setEnhancementsBooking] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -607,7 +609,14 @@ export function HotelReservationsPage() {
                     <tr key={b.id}>
                       <td className="py-3 px-4 font-semibold text-[#1D63C6]">
                         <button type="button" onClick={() => setActiveBooking(b)} className="hover:underline">
-                          #{b.booking_id}
+                          {b.booking_id || b.id}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEnhancementsBooking(b)}
+                          className="ml-2 px-2 py-0.5 rounded bg-blue-50 hover:bg-blue-100 text-[#0E63C6] border border-blue-200 text-[11px] font-semibold"
+                        >
+                          Guests &amp; Remarks
                         </button>
                       </td>
                       <td className="py-3 px-4">{b.channel}</td>
@@ -633,6 +642,27 @@ export function HotelReservationsPage() {
           property={null}
           onClose={() => setActiveBooking(null)}
         />
+      )}
+      {enhancementsBooking && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-3xl max-h-[85vh] overflow-y-auto rounded-2xl bg-white shadow-xl border border-slate-200 p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Reservation #{enhancementsBooking.booking_id || enhancementsBooking.id} — Guests &amp; Remarks
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEnhancementsBooking(null)}
+                className="px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                Close
+              </button>
+            </div>
+            <ReservationEnhancementsPanel booking={enhancementsBooking} />
+          </div>
+        </div>
       )}
     </div>
   );

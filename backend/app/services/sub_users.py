@@ -54,6 +54,8 @@ PLATFORM_PERMISSION_CATALOG: list[tuple[str, str, str, str, str]] = [
     ("hotels.status", "hotels", "status", "Toggle Hotel Status", "Activate or deactivate hotels"),
     ("hotels.approve", "hotels", "approve", "Approve Hotels", "Approve or reject onboarded hotels"),
     ("hotels.access", "hotels", "access", "Hotel Access Mode", "Enter hotel owner portal mode for a property"),
+    ("subscriptions.view", "subscriptions", "view", "View Subscriptions", "View hotel subscription details and audit history"),
+    ("subscriptions.manage", "subscriptions", "manage", "Manage Subscriptions", "Activate and extend hotel subscriptions"),
     ("rooms.view", "rooms", "view", "View Rooms & Rate Plans", "View room types across hotels"),
     ("rooms.edit", "rooms", "edit", "Edit Rooms & Rates", "Modify room types and rates"),
     ("bookings.view", "bookings", "view", "View Live Bookings", "View live bookings"),

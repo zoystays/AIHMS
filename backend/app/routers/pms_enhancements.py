@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -150,6 +150,7 @@ def list_reservation_remarks(
     )
     return {
         "booking_id": booking.id,
+        "booking_through": getattr(booking, "booking_through", None),
         "remarks": [
             {
                 "id": r.id,
@@ -575,3 +576,30 @@ def delete_guest_document(
     db.delete(doc)
     db.commit()
     return {"message": "Document deleted."}
+
+
+@router.delete("/bookings/{booking_id}/remarks/{remark_id}")
+def delete_booking_remark(
+    booking_id: str,
+    remark_id: int,
+    request: Request,
+    property_id: int | None = Query(default=None, ge=1),
+    session_ctx: tuple[User, AuthSession] = Depends(get_current_session),
+    _perm_user: User = Depends(require_permission("live_bookings")),
+    db: Session = Depends(get_db),
+):
+    """Delete a single reservation remark belonging to the authorized property and booking."""
+    _user, session_row = session_ctx
+    _resolved_user, prop, booking = _resolve_prop_and_booking(db, session_ctx, booking_id, property_id)
+    remark = db.scalar(
+        select(ReservationRemark).where(
+            ReservationRemark.id == remark_id,
+            ReservationRemark.booking_id == booking.id,
+            ReservationRemark.property_id == prop.id,
+        )
+    )
+    if remark is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Remark not found.")
+    db.delete(remark)
+    db.commit()
+    return {"deleted": True, "id": remark_id}
